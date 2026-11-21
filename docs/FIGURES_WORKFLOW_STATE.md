@@ -1880,3 +1880,11 @@ R1(CHAT 도형 맥락 실평가)·R2(22건 재평가): **NOT RUN — 오너 미�
 - **NOT VERIFIED — PHYSICAL DEVICE TEST REQUIRED**: 최종 보고 §8의 17항목 전부(그림 위 터치 스크롤, VoiceOver, Split View, iOS 하단 막대, Safari Tab 순환 등). WebKit 헤드리스는 Tab이 버튼에 가지 않아 "다시 풀기" 포커스 링은 Chromium으로만 확인.
 - 이월: MEDIUM-2(CAS 순서쌍 → 좌표 답 이어풀기 미저장·미표시), LOW-5·8·9(기록만, LOW-8은 같은 problemId에 solve·resume 공존 가능성을 개발자가 코드로 확인 — 결정 필요), 오버레이 뒤 목록 비침(결정 필요).
 - 하니스: 개발자 `run.mjs`를 scratchpad 복사본으로 그대로 실행해 §8.19.2 수치와 일치(콘솔 오류는 기존 suggestions 400뿐). 포트 5199·4199·54398만 사용, 종료·해제 확인. 오너 서버(5173·4000·8000) 무변경.
+
+### 8.21 긴 블록 수식 가로 넘침 수정 (development-agent, 2026-11-19, 커밋 안 함)
+
+- 증상: iPad Solve "풀이 결과" 패널에서 긴 KaTeX 블록 수식이 카드 밖으로 그려지고, 본문(`overflow-y-auto` → overflow-x도 auto로 계산)이 가로로 밀려 줄 앞부분이 잘림.
+- 변경: `shared/lib/katex/renderMathText.tsx` — 렌더 성공한 블록 수식의 바깥 span에만 `block max-w-full overflow-x-auto overflow-y-hidden overscroll-x-contain`(새 노드·KaTeX 옵션 변경 없음). 신규 `features/ai-solution/ResultPanelBody.tsx` — 본문 3곳(`ResultPanel`, `SolveLandscapePage` 진단 본문·로딩 본문) 공통, `overflow-x-hidden wrap-break-word` 추가.
+- **DOM 기준값 delta(장부)**: `resultDom.baseline.json`·`myPageDetailDom.baseline.json`은 덮어쓰지 않는다. `apps/web/src/test/mathOverflowDelta.ts`가 비교 직전 기준값의 (1) `.katex-display` 부모 span에 래퍼 5토큰, (2) `aria-live="polite"`+`overflow-y-auto` div에 `overflow-x-hidden wrap-break-word`만 더한다(대상 0개면 throw, 표지 없는 카드 단독·풀이 없는 상세 케이스는 미적용). 적용처: `resultDom.baseline.test.tsx`, `myPageDetailDom.baseline.test.tsx`, `MyPage.figures.test.tsx`(기준값 비교 1건). 그 밖의 차이 0(비교 통과).
+- 결정 필요: 가로 스크롤 표시(D2), 넘칠 때만 tabIndex(접근성 P2), 긴 인라인 수식(D4), 채팅 `**굵게**` 미렌더 — `docs/COMPONENT_MAP.md` Result Panel 행.
+- 실기기 미확인: iPad Safari에서 수식 가로 스와이프가 부모 `touch-pan-y`에 막히는지, 가운데 정렬 수식이 넘칠 때 왼쪽 끝 도달(헤드리스 Chromium·WebKit에선 시작 정렬·왼쪽 끝 도달 확인).

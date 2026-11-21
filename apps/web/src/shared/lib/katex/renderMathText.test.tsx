@@ -37,4 +37,43 @@ describe("renderMathText", () => {
     expect(container.querySelector(".katex")).toBeNull();
     expect(container.textContent).toContain("\\(\\frac{1\\)");
   });
+
+  describe("블록 수식 래퍼(2026-11-19, 긴 수식 가로 넘침 수정)", () => {
+    const WRAPPER_TOKENS = ["block", "max-w-full", "overflow-x-auto", "overflow-y-hidden", "overscroll-x-contain"];
+
+    it("블록 수식의 .katex-display 부모 span에만 수식 단위 가로 스크롤 클래스를 붙인다(새 노드 없음)", () => {
+      const { container } = render(<div>{renderMathText("앞 \\[x^2+1\\] 뒤")}</div>);
+
+      const display = container.querySelector(".katex-display");
+      const wrapper = display?.parentElement;
+      expect(wrapper?.tagName).toBe("SPAN");
+      expect(wrapper?.parentElement).toBe(container.firstElementChild);
+      expect([...(wrapper?.classList ?? [])].sort()).toEqual([...WRAPPER_TOKENS].sort());
+    });
+
+    it("$$...$$ 블록 수식도 같은 래퍼 클래스를 갖는다", () => {
+      const { container } = render(<div>{renderMathText("$$y=3$$")}</div>);
+
+      expect(container.querySelector(".katex-display")?.parentElement?.className).toContain("overflow-x-auto");
+    });
+
+    it("인라인 수식·텍스트 span에는 클래스가 없다", () => {
+      const { container } = render(<div>{renderMathText("정답은 \\(x=2\\)입니다. $y$")}</div>);
+
+      const spans = [...(container.firstElementChild?.children ?? [])];
+      expect(spans.length).toBe(4);
+      for (const span of spans) {
+        expect(span.getAttribute("class")).toBeNull();
+      }
+    });
+
+    it("블록 수식 렌더 실패 폴백 span에는 클래스가 없다", () => {
+      const { container } = render(<div>{renderMathText("\\[\\frac{1\\]")}</div>);
+
+      const [fallback] = [...(container.firstElementChild?.children ?? [])];
+      expect(fallback?.textContent).toBe("\\[\\frac{1\\]");
+      expect(fallback?.getAttribute("class")).toBeNull();
+      expect(container.querySelector(".overflow-x-auto")).toBeNull();
+    });
+  });
 });

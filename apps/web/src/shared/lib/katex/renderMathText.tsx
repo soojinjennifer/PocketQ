@@ -12,7 +12,8 @@ import "katex/dist/katex.min.css";
  * `features/ai-solution`(ResultCard/AnswerBox)과 `features/follow-up-chat`(ChatBubble) 두
  * feature가 모두 이 유틸을 재사용해야 해서 `shared/lib`로 옮겼다(`.claude/rules/frontend.md` §1
  * feature 간 직접 참조 금지 규칙 준수 — 원래 `features/ai-solution/renderMathText.tsx`였던 것을
- * 로직 변경 없이 파일 위치만 이동, 2026-08-16). 내부 렌더링 로직 자체는 수정하지 않는다.
+ * 로직 변경 없이 파일 위치만 이동, 2026-08-16). 블록 수식 래퍼 클래스만 추가(2026-11-19, 긴 수식 가로 넘침
+ * 수정) — KaTeX 옵션·분할 로직·폴백은 그대로다.
  */
 
 interface MathSegment {
@@ -57,6 +58,14 @@ function splitMathSegments(text: string): MathSegment[] {
   return segments;
 }
 
+/**
+ * 블록 수식(displayMode) 렌더 성공 시 바깥 `<span>`에만 붙이는 클래스. 긴 블록 수식이 카드 밖으로 넘치거나
+ * 본문 스크롤 영역을 가로로 밀지 않도록 수식 단위로 가로 스크롤시킨다(Figma 미정의, 기술 처리 —
+ * `docs/COMPONENT_MAP.md` Result Panel). `overflow-y-hidden`은 `overflow-x-auto`가 세로도 auto로 만드는 것을
+ * 막는다. 새 DOM 노드는 만들지 않고, 인라인 수식·텍스트·렌더 실패 폴백에는 붙이지 않는다.
+ */
+const BLOCK_MATH_WRAPPER_CLASS = "block max-w-full overflow-x-auto overflow-y-hidden overscroll-x-contain";
+
 /** 원본 구분자를 그대로 되살려서 렌더링 실패 시 폴백 텍스트로 보여준다. */
 function toRawMathText(content: string, displayMode: boolean): string {
   return displayMode ? `\\[${content}\\]` : `\\(${content}\\)`;
@@ -80,7 +89,13 @@ export function renderMathText(text: string): ReactNode {
         throwOnError: true,
       });
       // KaTeX가 생성한 HTML만 주입한다(사용자 입력을 직접 주입하지 않음).
-      return <span key={index} dangerouslySetInnerHTML={{ __html: html }} />;
+      return (
+        <span
+          key={index}
+          className={segment.displayMode ? BLOCK_MATH_WRAPPER_CLASS : undefined}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
     } catch {
       return <span key={index}>{toRawMathText(segment.content, segment.displayMode)}</span>;
     }

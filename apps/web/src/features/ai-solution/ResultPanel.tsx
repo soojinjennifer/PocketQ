@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { AnswerBox } from "./AnswerBox";
 import { RecognizedProblemBar } from "./RecognizedProblemBar";
 import { ResultCard } from "./ResultCard";
+import { ResultPanelBody } from "./ResultPanelBody";
 import { Badge } from "../../shared/ui/badge/Badge";
 import { FigureSlot } from "./FigureSlot";
 
@@ -77,10 +78,7 @@ export function ResultPanel({
         </div>
       </div>
 
-      <div
-        className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 pb-5 touch-pan-y"
-        aria-live="polite"
-      >
+      <ResultPanelBody>
         <RecognizedProblemBar recognizedText={recognizedText} onEdit={onEdit} editLabel={editLabel} />
         {conceptMd ? <ResultCard kind="concept" body={conceptMd} /> : null}
         {solutionMd ? <ResultCard kind="steps" body={solutionMd} currentStep={currentStep} /> : null}
@@ -88,7 +86,7 @@ export function ResultPanel({
         {answerMd !== null ? <AnswerBox answerMd={answerMd} /> : null}
         {resumeContent}
         {chatContent}
-      </div>
+      </ResultPanelBody>
 
       {chatFooter ? <div className="shrink-0 px-5 pt-2 pb-5">{chatFooter}</div> : null}
     </>

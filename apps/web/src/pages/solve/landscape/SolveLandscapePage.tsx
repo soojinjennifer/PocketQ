@@ -17,6 +17,7 @@ import { parseStreamingSolve } from "../../../features/ai-solution/parseStreamin
 import { RecognizedProblemBar } from "../../../features/ai-solution/RecognizedProblemBar";
 import { ResultCard } from "../../../features/ai-solution/ResultCard";
 import { ResultPanel } from "../../../features/ai-solution/ResultPanel";
+import { ResultPanelBody } from "../../../features/ai-solution/ResultPanelBody";
 import { ResultPanelShell, type ResultPanelWidth } from "../../../features/ai-solution/ResultPanelShell";
 import { ResumeModeBar } from "../../../features/ai-solution/ResumeModeBar";
 import { ResumeResultCard } from "../../../features/ai-solution/ResumeResultCard";
@@ -444,10 +445,7 @@ export function SolveLandscapePage() {
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3">
                 <h2 className="text-label-primary text-[17px] leading-[22px] font-[590]">풀이 결과</h2>
               </div>
-              <div
-                className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 pb-5 touch-pan-y"
-                aria-live="polite"
-              >
+              <ResultPanelBody>
                 {recognizedText ? (
                   <RecognizedProblemBar recognizedText={recognizedText} onEdit={handleRequestReinput} />
                 ) : null}
@@ -516,7 +514,7 @@ export function SolveLandscapePage() {
                     ))
                   : null}
                 <div ref={chatEndRef} />
-              </div>
+              </ResultPanelBody>
               {/* 후속 질문 입력창(`ChatFooter`) — solve-result 분기(`ResultPanel`의 `chatFooter` 슬롯)와
                   동일하게, 결과 준비 후(`isDiagnosisReady`)에만 보이도록 body와 형제로 둔다
                   (`ResultPanel.tsx`의 `chatFooter` 슬롯 렌더 패턴과 동일). */}
@@ -542,10 +540,7 @@ export function SolveLandscapePage() {
               </div>
             </>
           ) : (
-            <div
-              className="flex flex-1 flex-col gap-3 overflow-y-auto p-5 touch-pan-y"
-              aria-live="polite"
-            >
+            <ResultPanelBody padding="loading">
               {hasAnyStreamedSection ? (
                 <>
                   {recognizedText ? <RecognizedProblemBar recognizedText={recognizedText} /> : null}
@@ -566,7 +561,7 @@ export function SolveLandscapePage() {
                   }
                 />
               )}
-            </div>
+            </ResultPanelBody>
           )}
         </ResultPanelShell>
       ) : null}

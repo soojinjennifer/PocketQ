@@ -15,6 +15,7 @@ import type { ResumeSolution } from "shared-types";
 import { ResultCard } from "../ResultCard";
 import { ResultPanel } from "../ResultPanel";
 import { ResumeResultCard } from "../ResumeResultCard";
+import { applyMathOverflowDelta, hasMathOverflowTarget } from "../../../test/mathOverflowDelta";
 import { applyStage5OneLineDelta } from "../../../test/stage5OneLineDelta";
 import baselineJson from "./resultDom.baseline.json";
 import casesJson from "./resultDom.cases.json";
@@ -92,6 +93,10 @@ describe("결과 카드 DOM 기준값(변경 전 캡처, 단계 표지 없음)",
   it.each(cases.map((c) => [c.id, c] as const))("%s", (id, c) => {
     const { container } = render(element(c));
     // Stage 5: RecognizedProblemBar의 승인 클래스 변경(S5-V7·V8·V10)만 기준값에 적용한 뒤 비교한다(`test/stage5OneLineDelta.ts`, 장부 §8).
-    expect(normalizeClassOrder(container.innerHTML)).toBe(normalizeClassOrder(applyStage5OneLineDelta(baseline[id] ?? "")));
+    // 2026-11-19: 긴 블록 수식 가로 넘침 수정의 승인 토큰(블록 수식 래퍼·본문 스크롤 영역)만 추가로 적용한다(`test/mathOverflowDelta.ts`, 장부 §8.21).
+    // 대상 표지(블록 수식·본문)가 없는 카드 단독 케이스는 delta 없이 그대로 비교한다.
+    const expected = applyStage5OneLineDelta(baseline[id] ?? "");
+    const withMathDelta = hasMathOverflowTarget(expected) ? applyMathOverflowDelta(expected) : expected;
+    expect(normalizeClassOrder(container.innerHTML)).toBe(normalizeClassOrder(withMathDelta));
   });
 });
