@@ -10,6 +10,13 @@ function readString(value: string | undefined, fallback: string): string {
   return value === undefined || value === "" ? fallback : value;
 }
 
+function readOptionalNonNegativeInt(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  if (!/^\d+$/.test(value.trim())) return undefined;
+  const parsed = Number(value.trim());
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
 function readAiGateway(value: string | undefined): "runyour" | undefined {
   return value === "runyour" ? value : undefined;
 }
@@ -65,6 +72,26 @@ export const env = {
    * 저장·조회하지 않는다(`problemRepository.resumeTableAvailable`). off면 resume 라우터의 저장소 호출 0.
    */
   resumePersistEnabled: process.env["RESUME_PERSIST_ENABLED"] === "true",
+  /**
+   * 결제·구독 Phase 2(구독 신청·첫 결제) 서버 스위치. 정확히 "true"일 때만 켠다(기본 닫힘, Q-O1).
+   * 켜도 토스 키·암호화 키·웹 origin이 유효하고 DB `billing_settings.checkout_opens_at` 등이 채워져야 열린다
+   * (`modules/billing/checkoutAvailability.ts`). 닫혀 있으면 토스 클라이언트를 만들지도 부르지도 않는다.
+   */
+  billingCheckoutEnabled: process.env["BILLING_CHECKOUT_ENABLED"] === "true",
+  /** 토스페이먼츠 API 개별 연동 시크릿 키(`test_sk_`/`live_sk_`). 서버 밖으로 내보내거나 로그에 남기지 않는다. */
+  tossSecretKey: process.env["TOSS_SECRET_KEY"] ?? "",
+  /** 토스페이먼츠 API 개별 연동 클라이언트 키(`test_ck_`/`live_ck_`). 공개값 — checkout/start 응답으로 웹에 준다(Q-O6). */
+  tossClientKey: process.env["TOSS_CLIENT_KEY"] ?? "",
+  /** live 키 허용. 정확히 "true"가 아니면 live 키가 설정돼 있어도 결제를 닫는다(서버는 정상 기동). */
+  tossLiveKeysAllowed: process.env["TOSS_LIVE_KEYS_ALLOWED"] === "true",
+  /** 빌링키·보호자 연락처 암호화 키(base64, 32바이트). 틀리면 결제를 닫는다. */
+  billingEncryptionKey: process.env["BILLING_ENCRYPTION_KEY"] ?? "",
+  /** successUrl·failUrl·보호자 링크를 만들 웹 origin(예: https://pocketq.groundmoyo.com, 끝 슬래시 없음). */
+  billingWebOrigin: process.env["BILLING_WEB_ORIGIN"] ?? "",
+  /** 보호자 동의 발송기. "dev-outbox"(NODE_ENV≠production일 때만) 또는 비움(= 발송 불가, 503). */
+  guardianNotifier: process.env["GUARDIAN_NOTIFIER"] ?? "",
+  /** 정수일 때만 `app.set("trust proxy", n)`(F8). 비우면 설정하지 않는다(기존 동작). */
+  trustProxyHops: readOptionalNonNegativeInt(process.env["TRUST_PROXY_HOPS"]),
   rateLimitMax: readNumber(process.env["RATE_LIMIT_MAX"], 30),
   rateLimitWindowMs: readNumber(process.env["RATE_LIMIT_WINDOW_MS"], 60_000),
 } as const;

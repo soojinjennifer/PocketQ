@@ -116,3 +116,59 @@ describe.each([
     expect(env.figuresEnabled).toBe(process.env["FIGURES_ENABLED"] === "true");
   });
 });
+
+describe("결제 Phase 2 env", () => {
+  const NAMES = [
+    "BILLING_CHECKOUT_ENABLED",
+    "TOSS_SECRET_KEY",
+    "TOSS_CLIENT_KEY",
+    "TOSS_LIVE_KEYS_ALLOWED",
+    "BILLING_ENCRYPTION_KEY",
+    "BILLING_WEB_ORIGIN",
+    "GUARDIAN_NOTIFIER",
+    "TRUST_PROXY_HOPS",
+  ] as const;
+  const originals = Object.fromEntries(NAMES.map((name) => [name, process.env[name]]));
+
+  beforeEach(() => {
+    vi.resetModules();
+    for (const name of NAMES) delete process.env[name];
+  });
+
+  afterEach(() => {
+    for (const name of NAMES) {
+      const original = originals[name];
+      if (original === undefined) delete process.env[name];
+      else process.env[name] = original;
+    }
+    vi.resetModules();
+  });
+
+  it("기본은 모두 닫힘·빈 값, trust proxy 미설정", async () => {
+    const { env } = await import("./env");
+    expect(env.billingCheckoutEnabled).toBe(false);
+    expect(env.tossLiveKeysAllowed).toBe(false);
+    expect(env.tossSecretKey).toBe("");
+    expect(env.guardianNotifier).toBe("");
+    expect(env.trustProxyHops).toBeUndefined();
+  });
+
+  it.each(["1", "TRUE", " true"])("BILLING_CHECKOUT_ENABLED=%j는 닫힘(정확히 \"true\"만)", async (value) => {
+    process.env["BILLING_CHECKOUT_ENABLED"] = value;
+    const { env } = await import("./env");
+    expect(env.billingCheckoutEnabled).toBe(false);
+  });
+
+  it.each([
+    ["1", 1],
+    ["0", 0],
+    ["abc", undefined],
+    ["-1", undefined],
+    ["1.5", undefined],
+    ["", undefined],
+  ])("TRUST_PROXY_HOPS=%j → %j", async (value, expected) => {
+    process.env["TRUST_PROXY_HOPS"] = value;
+    const { env } = await import("./env");
+    expect(env.trustProxyHops).toBe(expected);
+  });
+});

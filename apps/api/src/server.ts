@@ -4,11 +4,14 @@ import { createServer as createHttpsServer } from "node:https";
 import { fileURLToPath } from "node:url";
 import { createApp } from "./app";
 import { env } from "./config/env";
+import { activateBillingCheckoutDatabase } from "./infrastructure/persistence/billingCheckoutRepository";
 import { activateBillingDatabase } from "./infrastructure/persistence/billingRepository";
 
 // 결제 판정이 billing_settings·profiles·subscriptions를 실제로 읽게 한다. createApp()만 쓰는 테스트·스크립트는 코드 기본값
 // (유료 전환 off = 모두 무료 운영)으로 동작하며 Supabase를 부르지 않는다(billingRepository 주석 참고).
 activateBillingDatabase();
+// 결제 Phase 2 설정(checkout_opens_at 등)도 기동 뒤에만 읽는다. 결제 스위치(env)가 닫혀 있으면 이 값과 무관하게 DB를 읽지 않는다.
+activateBillingCheckoutDatabase();
 
 const app = createApp();
 

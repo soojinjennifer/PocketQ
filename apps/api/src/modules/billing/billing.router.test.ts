@@ -68,6 +68,8 @@ describe("GET /api/billing/status", () => {
       notice: { kind: "trial", message: "무료 체험이 내일 15:00에 끝나요" },
       subscription: null,
       serverNow: "2026-12-30T00:00:00.000Z",
+      // 결제 Phase 2: 결제 열림 판정을 주지 않으면(1단계 구성) 닫힘.
+      checkoutAvailable: false,
     });
   });
 

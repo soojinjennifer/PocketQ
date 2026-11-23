@@ -38,3 +38,6 @@ Prompt/*_files/
 
 # 소스 트리 안 에이전트 메모(Stage 4 재작업 1, QA L-F). 루트 .claude/는 추적 대상이라 제외하지 않는다.
 apps/**/.claude/
+
+# 결제 Phase 2 보호자 안내 dev-outbox(링크 원문 포함, Q-O5) — 절대 커밋하지 않는다.
+apps/api/.dev-outbox/

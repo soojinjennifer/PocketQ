@@ -59,6 +59,13 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 | `FIGURES_PERSIST_ENABLED` | **설정하지 않음(= off)** | Stage 5 도형 저장. 정확히 `true`일 때만 on. `supabase/migrations/20261025000000_solution_figures.sql` 적용 **후** 켠다(적용 전에 켜도 컬럼 탐지 실패로 텍스트만 저장 — 안전). 적용 직후 서버 재시작 권장. **한번 켜면 끄지 않는 것을 권장**: 꺼진 동안 재풀이된 행에 이전 도형이 남아 다시 켰을 때 새 텍스트와 함께 보일 수 있다(오케스트레이터 결정, `docs/FIGURE_SPEC.md` §10) |
 | `RESUME_PERSIST_ENABLED` | **설정하지 않음(= off)** | Stage 5 이어풀기 결과 저장·마이페이지 재조회. 정확히 `true`일 때만 on. `20261025000100_resume_solutions.sql` 적용 후 켠다. CAS 검증 통과 결과만 저장. 위와 같은 이유로 켠 뒤에는 유지 권장 |
 | `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS` | `30` / `60000` | render.yaml 기본값 그대로 두면 됨(버스트 방지용, §3.37 소프트 캡과는 별개) |
+| `BILLING_CHECKOUT_ENABLED` | **설정하지 않음(= 결제 닫힘)** | 결제 Phase 2 서버 스위치. 정확히 `true`일 때만 켠다. 켜도 아래 키·DB 설정이 모두 유효해야 열린다(아래 "결제·구독 Phase 2 적용") |
+| `TOSS_SECRET_KEY` / `TOSS_CLIENT_KEY` | 토스페이먼츠 **API 개별 연동 키**(`test_sk_`/`test_ck_`) | 결제위젯 키(`gsk`/`gck`)가 아니다. 시크릿 키는 이 대시보드에만 넣는다(저장소·채팅·로그 금지) |
+| `TOSS_LIVE_KEYS_ALLOWED` | **설정하지 않음** | `live_` 키를 넣어도 이 값이 정확히 `true`가 아니면 결제가 닫힌다(실수로 실결제 방지) |
+| `BILLING_ENCRYPTION_KEY` | base64 32바이트 무작위 값 | 빌링키·보호자 연락처 암호화. **한 번 정하면 바꾸지 않는다**(바꾸면 저장된 빌링키를 못 연다). 생성 명령은 아래 절 참고 |
+| `BILLING_WEB_ORIGIN` | `https://pocketq.groundmoyo.com` | successUrl·failUrl·보호자 링크의 origin(끝 슬래시 없음) |
+| `GUARDIAN_NOTIFIER` | **설정하지 않음** | 운영 메일 발송 업체(Q19) 확정 전까지 비운다 → 만 19세 미만 보호자 동의 요청은 503. `dev-outbox`는 운영에서 무시된다 |
+| `TRUST_PROXY_HOPS` | 설정하지 않음(기본) / Render 프록시 홉 수 확인 후 `1` | 보호자 공개 링크의 IP 제한이 실제 IP 기준이 되게 한다. 비우면 기존 동작(프록시 IP 기준). Render 홉 수는 **확인 필요** |
 
 ### `pocketq-web` (Static Site)
 
@@ -198,6 +205,58 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
 **유료 전환(12/29 최종 점검 때)**: SQL Editor에서 `update billing_settings set paid_mode_enabled = true;`. 서버가 60초 캐시하므로 **늦어도 60초 뒤** 반영된다(재시작 불필요). 긴급히 되돌릴 때도 `false`로 바꾸면 60초 안에 모두 허용된다.
 
 **장애 시 동작**: 판정용 조회가 일시적으로 실패하면 AI 요청을 **허용**하고 서버 로그(`[requireEntitlement]`, `[billingRepository]`)만 남긴다(오너 결정 O2).
+
+## 결제·구독 Phase 2 적용 (L1_BILLING §9 Phase 2 — 구독 신청·첫 결제)
+
+**오너만 적용한다.** 개발자는 파일만 만든다. 2단계 코드는 **기본 닫힘**이라 API를 먼저 배포해도 결제는 열리지 않는다(SQL 미적용이어도 닫힘).
+
+### 적용 순서
+
+1. **스키마**: `supabase/migrations/20261201000000_billing_phase2_schema.sql`을 SQL Editor에 붙여넣어 실행(한 트랜잭션, 재실행 안전).
+   `billing_settings` 열기 컬럼 5개(모두 null = 닫힘), `profiles.age_declaration·age_declared_at`, `guardian_consents` 컬럼 7개(철회 토큰 해시·재발송·이름 시도·마스킹 연락처·철회 증빙), `payment_orders.order_name` + 사용자별 진행 중 주문 1건 인덱스, `billing_checkout_sessions`(RLS·권한 회수), RPC 4개(service_role만 실행), 1단계 제약 `subscriptions_toss_anchor_after_first_payment` 보정(결제 기준일 없는 expired 허용 — 보호자 철회로 incomplete → expired).
+2. **검증**: `supabase/checks/billing_phase2_verify.sql`의 W1~W7을 블록별로 실행(W5~W7은 `<회원 uuid>`를 실제 id로 바꿔 실행, 모두 rollback).
+   - W1 새 컬럼 15행 / W2 열기 컬럼 모두 null / W3 새 테이블 RLS on·권한 없음·정책 0, RPC 4개 authenticated·anon 실행 불가·service_role 가능·security definer
+   - W4 authenticated로 RPC·세션 테이블 → `42501` / W5 진행 중 주문 2건 → `23505` / W6 열린 세션 2개 → `23505` / W7 incomplete → expired 허용, 결제 기준일 없는 active는 `23514`
+3. **API 배포**(`pocketq-api`): 이때는 `BILLING_CHECKOUT_ENABLED`를 넣지 않는다. 동작 변화는 `GET /api/billing/status`에 `checkoutAvailable: false`가 붙는 것뿐.
+4. **웹 배포**(`pocketq-web`): 2단계 웹(설정·구독 신청 화면)은 `checkoutAvailable`이 false면 구독 신청 진입점을 그리지 않는다.
+
+### 로컬에서 테스트 키로 시험하기
+
+1. [토스페이먼츠 개발자센터](https://developers.tosspayments.com/my/api-keys) → API 키 → **API 개별 연동 키**의 테스트 키(`test_ck_…`, `test_sk_…`)를 확인한다(계약 전에도 회원가입만으로 테스트 상점 키가 있다 — 계약 전 테스트 키로 빌링 결제 승인까지 되는지는 **확인 필요**).
+2. `apps/api/.env`(로컬 전용, 커밋 금지)에 넣는다. **셸에서 `.env`를 source하지 않는다.**
+   ```
+   BILLING_CHECKOUT_ENABLED=true
+   TOSS_SECRET_KEY=<test_sk_…>
+   TOSS_CLIENT_KEY=<test_ck_…>
+   BILLING_ENCRYPTION_KEY=<아래 명령 출력>
+   BILLING_WEB_ORIGIN=https://localhost:5173   # 로컬 웹 주소(개발 환경은 http도 허용)
+   GUARDIAN_NOTIFIER=dev-outbox                # 보호자 링크가 apps/api/.dev-outbox/guardian-links.jsonl(gitignore)에 쌓인다
+   ```
+   암호화 키 생성: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`
+3. 로컬(또는 개발용) Supabase에 1·2단계 SQL을 적용하고 열기 값을 넣는다(아래 "열기" SQL과 같다, 시각은 과거로).
+4. 토스 테스트 환경: 카드 등록창의 본인인증 번호는 `000000`, 카드 번호는 앞 6자리(BIN)만 유효하면 등록된다. 오류 재현은 API 요청 헤더 `TossPayments-Test-Code: <오류 코드>`(서버 코드에는 이 헤더를 넣지 않았다 — 필요하면 별도 작업).
+   출처: https://docs.tosspayments.com/guides/v2/billing/integration , https://docs.tosspayments.com/reference/using-api/authorization
+
+### 결제 열기 (12/29 최종 점검 때, 오너)
+
+1. 약관 v1.2·개정 처리방침이 시행됐는지 확인(L1 §7.3 — 시행 전에는 결제·보호자 정보를 수집하지 않는다).
+2. `pocketq-api` 환경변수: `TOSS_SECRET_KEY`/`TOSS_CLIENT_KEY`(계약 후 live 키면 `TOSS_LIVE_KEYS_ALLOWED=true`도), `BILLING_ENCRYPTION_KEY`, `BILLING_WEB_ORIGIN=https://pocketq.groundmoyo.com`, `BILLING_CHECKOUT_ENABLED=true` → 재배포. 키가 틀리면 서버는 정상 기동하고 결제만 닫히며 로그에 `[billing] … 결제를 닫습니다(이유: …)`가 남는다(키 값은 남지 않는다).
+3. SQL Editor에서 고지 문구·버전·열 시각을 넣는다:
+   ```sql
+   update billing_settings set
+     paid_terms_version   = '<약관 버전, 예 v1.2>',
+     refund_policy_version = '<환불 정책 버전>',
+     refund_notice        = '<결제 화면·보호자 화면에 보일 환불 기준 요약>',
+     refund_policy_url    = '<환불 정책 전문 URL 또는 null>',
+     checkout_opens_at    = '2026-12-29 00:00+09';   -- 이 시각부터 열린다
+   ```
+   서버가 60초 캐시하므로 **늦어도 60초 뒤** 반영된다. `GET /api/billing/status`의 `checkoutAvailable`이 true가 되는지 확인.
+4. **긴급 닫기**: `update billing_settings set checkout_opens_at = null;`(60초 안에 닫힘) 또는 `BILLING_CHECKOUT_ENABLED`를 지우고 재배포. 닫혀도 이미 결제한 구독의 이용 권한은 그대로다(판정은 1단계 `getEntitlement`).
+
+### 장애·운영 메모
+
+- 응답 유실(타임아웃·토스 5xx)은 결제를 실패로 단정하지 않고 주문을 `unknown`으로 둔 뒤 토스 주문 조회로 확인한다. 같은 사용자가 다음에 미리보기·결제·재결제를 부르면 다시 조회하며, 생성 5분이 지나도 토스에 결제가 없으면 실패로 정리한다. 서버가 응답 직후 죽어 남은 주문의 주기적 대사는 3단계 범위다.
+- 로그에 `운영 확인 필요`가 찍히면(토스는 승인인데 주문이 실패로 기록됨 등) Supabase에서 해당 `order_id`의 `payment_orders`·`payment_attempts`와 토스 개발자센터 결제 내역을 대조한다.
 
 ## AI 키·모델 교체 (Runyour)
 

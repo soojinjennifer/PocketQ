@@ -22,10 +22,16 @@ vi.mock("./infrastructure/persistence/billingRepository", () => ({
   }),
 }));
 
+vi.mock("./infrastructure/persistence/billingCheckoutRepository", () => ({
+  activateBillingCheckoutDatabase: vi.fn(() => {
+    order.push("activateBillingCheckoutDatabase");
+  }),
+}));
+
 describe("server.ts 부트스트랩", () => {
-  it("createApp() 전에 activateBillingDatabase()를 한 번 부르고 listen한다", async () => {
+  it("createApp() 전에 activateBillingDatabase()·activateBillingCheckoutDatabase()를 한 번씩 부르고 listen한다", async () => {
     await import("./server");
-    expect(order).toEqual(["activateBillingDatabase", "createApp"]);
+    expect(order).toEqual(["activateBillingDatabase", "activateBillingCheckoutDatabase", "createApp"]);
     expect(listen).toHaveBeenCalledTimes(1);
   });
 });

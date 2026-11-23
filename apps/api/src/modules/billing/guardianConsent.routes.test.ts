@@ -1,0 +1,300 @@
+/**
+ * 보호자 동의 API 통합 테스트(계획 "테스트 — API 통합" ⑫·⑬). createApp + 실제 라우터, 메모리 저장소, 기록용 발송기, 고정 시계.
+ */
+import request from "supertest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { kst } from "../../test-support/billingFixtures";
+import { createHarness, type Harness } from "../../test-support/billingPhase2Harness";
+
+const getUserMock = vi.fn();
+
+vi.mock("@supabase/supabase-js", () => ({
+  createClient: vi.fn(() => ({ auth: { getUser: getUserMock } })),
+}));
+
+const { GUARDIAN_CANCEL_GUIDE, GUARDIAN_MINOR_CONTRACT_NOTICE } = await import("./guardianConsentService");
+
+let userSeq = 0;
+let MINOR = "";
+let ADULT = "";
+const GUARDIAN_EMAIL = "guardian.parent@example.com";
+const STUDENT_EMAIL = "minor.student@example.com";
+
+let h: Harness;
+let consoleOutput: string[];
+
+function auth(token: string) {
+  return { Authorization: `Bearer ${token}` };
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  consoleOutput = [];
+  for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      consoleOutput.push(args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join(" "));
+    });
+  }
+  userSeq += 1;
+  const n = String(userSeq).padStart(7, "0");
+  MINOR = `e${n}-0000-4000-8000-000000000001`;
+  ADULT = `f${n}-0000-4000-8000-000000000002`;
+  getUserMock.mockReset();
+  getUserMock.mockImplementation((token: string) => {
+    const id = token === "tok-minor" ? MINOR : token === "tok-adult" ? ADULT : null;
+    if (!id) return Promise.resolve({ data: { user: null }, error: { message: "invalid" } });
+    return Promise.resolve({ data: { user: { id, created_at: kst("2026-11-20T10:00").toISOString(), user_metadata: {} } }, error: null });
+  });
+  h = createHarness();
+  h.store.addUser(MINOR, { trialEndsAt: kst("2026-11-27T10:00"), email: STUDENT_EMAIL, nickname: "중학생" });
+  h.store.addUser(ADULT, { trialEndsAt: kst("2026-11-27T10:00"), email: "adult@example.com" });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const REQUEST_BODY = { guardianName: "김 보호", relation: "mother", email: GUARDIAN_EMAIL };
+
+async function minorRequested(body: Record<string, unknown> = REQUEST_BODY) {
+  await request(h.app).post("/api/billing/age-declaration").set(auth("tok-minor")).send({ declaration: "minor_under_19" });
+  const res = await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-minor")).send(body);
+  expect(res.status).toBe(201);
+  return h.notifier.lastConsentToken();
+}
+
+function decide(token: string, decision: "approve" | "decline", guardianNameConfirm: string, ip = "203.0.113.1") {
+  return request(h.app).post(`/api/guardian-consents/${token}/decision`).set("X-Forwarded-For", ip).send({ decision, guardianNameConfirm });
+}
+
+describe("학생 쪽 보호자 동의 요청", () => {
+  it("201 pending, 링크는 발송기로만(응답에 토큰 없음), 연락처는 암호화·마스킹", async () => {
+    await request(h.app).post("/api/billing/age-declaration").set(auth("tok-minor")).send({ declaration: "minor_under_19" });
+    const res = await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-minor")).send(REQUEST_BODY);
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({
+      status: "pending",
+      guardianNameMasked: "김**호",
+      contactMasked: `gu${"*".repeat(13)}@example.com`,
+      expiresAt: new Date(h.now().getTime() + 7 * 24 * 3600 * 1000).toISOString(),
+      resendAvailableAt: new Date(h.now().getTime() + 60_000).toISOString(),
+    });
+    const token = h.notifier.lastConsentToken();
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(h.notifier.requests[0]).toMatchObject({ to: GUARDIAN_EMAIL, studentNickname: "중학생", link: `https://pocketq.test/guardian-consent/${token}` });
+    expect(JSON.stringify(res.body)).not.toContain(token);
+    const [row] = h.store.guardians();
+    expect(row?.tokenHash).not.toBe(token);
+    expect(row?.tokenHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(row?.guardianContactEncrypted.startsWith("v1:")).toBe(true);
+    expect(row?.guardianContactEncrypted).not.toContain(GUARDIAN_EMAIL);
+    expect(row).toMatchObject({ shownPlanId: "basic_monthly", shownAmount: 27000, shownInterval: "month", termsVersion: "terms-v1.2", sendCount: 1 });
+
+    const current = await request(h.app).get("/api/billing/guardian-consents/current").set(auth("tok-minor"));
+    expect(current.body).toMatchObject({ status: "pending", guardianNameMasked: "김**호", contactMasked: res.body.contactMasked });
+  });
+
+  it("성인(미성년 아님)이면 409 age_declaration_required", async () => {
+    await request(h.app).post("/api/billing/age-declaration").set(auth("tok-adult")).send({ declaration: "adult_19_plus" });
+    const res = await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-adult")).send(REQUEST_BODY);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("age_declaration_required");
+  });
+
+  it("발송기가 없으면(운영 기본) 503 guardian_notifier_unavailable, 저장 없음", async () => {
+    h.notifier.available = false;
+    await request(h.app).post("/api/billing/age-declaration").set(auth("tok-minor")).send({ declaration: "minor_under_19" });
+    const res = await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-minor")).send(REQUEST_BODY);
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe("guardian_notifier_unavailable");
+    expect(h.store.guardians()).toHaveLength(0);
+  });
+
+  it("재발송: 60초 쿨다운 429, 지나면 토큰 재발급(이전 링크 무효), 하루 5회 초과 429", async () => {
+    const first = await minorRequested();
+    const tooSoon = await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-minor")).send(REQUEST_BODY);
+    expect(tooSoon.status).toBe(429);
+    expect(tooSoon.body.error.code).toBe("rate_limited");
+
+    for (let i = 2; i <= 5; i += 1) {
+      h.setNow(new Date(h.now().getTime() + 61_000));
+      const res = await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-minor")).send({ ...REQUEST_BODY, guardianName: "김보호" });
+      expect(res.status, `send ${i}`).toBe(201);
+    }
+    expect(h.store.guardians()).toHaveLength(1);
+    expect(h.store.guardians()[0]?.sendCount).toBe(5);
+    expect((await request(h.app).get(`/api/guardian-consents/${first}`)).status).toBe(404);
+    expect((await request(h.app).get(`/api/guardian-consents/${h.notifier.lastConsentToken()}`)).status).toBe(200);
+
+    h.setNow(new Date(h.now().getTime() + 61_000));
+    const sixth = await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-minor")).send(REQUEST_BODY);
+    expect(sixth.status).toBe(429);
+  });
+
+  it("검증: 이름 31자·잘못된 관계·이메일 형식 → 400", async () => {
+    await request(h.app).post("/api/billing/age-declaration").set(auth("tok-minor")).send({ declaration: "minor_under_19" });
+    for (const body of [
+      { ...REQUEST_BODY, guardianName: "가".repeat(31) },
+      { ...REQUEST_BODY, relation: "uncle" },
+      { ...REQUEST_BODY, email: "not-an-email" },
+    ]) {
+      expect((await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-minor")).send(body)).status).toBe(400);
+    }
+  });
+});
+
+describe("⑫ 보호자 공개 링크", () => {
+  it("조회: 결제 조건과 마스킹 정보만, 전체 이메일 없음, no-store·no-referrer", async () => {
+    const token = await minorRequested();
+    const res = await request(h.app).get(`/api/guardian-consents/${token}`);
+    expect(res.status).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.headers["referrer-policy"]).toBe("no-referrer");
+    expect(res.body).toEqual({
+      state: "pending",
+      service: "수풀잉",
+      studentNickname: "중학생",
+      studentEmailMasked: `mi${"*".repeat(11)}@example.com`,
+      plan: { name: "Basic", amount: 27000, interval: "month" },
+      paymentMethods: ["card", "app_store"],
+      cancelGuide: GUARDIAN_CANCEL_GUIDE,
+      refundNotice: "결제 후 7일 안에 이용 기록이 없으면 전액 환불해요.",
+      refundPolicyUrl: "https://pocketq.test/refund",
+      termsVersion: "terms-v1.2",
+      minorContractNotice: GUARDIAN_MINOR_CONTRACT_NOTICE,
+      guardianNameMasked: "김**호",
+    });
+    const text = JSON.stringify(res.body);
+    expect(text).not.toContain(STUDENT_EMAIL);
+    expect(text).not.toContain(GUARDIAN_EMAIL);
+  });
+
+  it("잘못된 토큰 404, 형식이 다른 토큰도 404", async () => {
+    await minorRequested();
+    expect((await request(h.app).get(`/api/guardian-consents/${"Z".repeat(43)}`)).status).toBe(404);
+    const short = await request(h.app).get("/api/guardian-consents/short");
+    expect(short.status).toBe(404);
+    expect(short.body.error.code).toBe("guardian_token_invalid");
+  });
+
+  it("만료(7일) → 410, 학생 현재 상태 expired", async () => {
+    const token = await minorRequested();
+    h.setNow(new Date(h.now().getTime() + 7 * 24 * 3600 * 1000 + 1));
+    const res = await request(h.app).get(`/api/guardian-consents/${token}`);
+    expect(res.status).toBe(410);
+    expect(res.body.error.code).toBe("guardian_token_expired");
+    expect((await decide(token, "approve", "김보호")).status).toBe(410);
+    const current = await request(h.app).get("/api/billing/guardian-consents/current").set(auth("tok-minor"));
+    expect(current.body.status).toBe("expired");
+  });
+
+  it("이름 대조(공백 정규화) — 4회 틀리면 400 남은 횟수, 5회째 만료 410", async () => {
+    const token = await minorRequested();
+    for (let i = 1; i <= 4; i += 1) {
+      const res = await decide(token, "approve", "이보호");
+      expect(res.status).toBe(400);
+      expect(res.body.error.details).toEqual({ remainingAttempts: 5 - i });
+    }
+    const fifth = await decide(token, "approve", "이보호");
+    expect(fifth.status).toBe(410);
+    expect(h.store.guardians()[0]?.status).toBe("expired");
+    expect((await decide(token, "approve", "김보호")).status).toBe(410);
+  });
+
+  it("승인 → 같은 조건으로 결제 가능, 동의 기록 연결 / 토큰 재사용 409 / 철회 → cancel_scheduled", async () => {
+    const token = await minorRequested();
+    const approved = await decide(token, "approve", " 김보호 ");
+    expect(approved.status).toBe(200);
+    expect(approved.body).toEqual({ state: "approved", revokeAvailable: true });
+    const revokeToken = h.notifier.lastRevokeToken();
+    expect(revokeToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(h.notifier.receipts[0]).toMatchObject({ to: GUARDIAN_EMAIL, decision: "approved", revokeLink: `https://pocketq.test/guardian-consent/revoke/${revokeToken}` });
+    expect(JSON.stringify(approved.body)).not.toContain(revokeToken);
+    expect(h.store.guardians()[0]?.revokeTokenHash).toMatch(/^[0-9a-f]{64}$/);
+
+    const reused = await decide(token, "decline", "김보호");
+    expect(reused.status).toBe(409);
+    expect(reused.body.error.details).toEqual({ state: "approved" });
+    expect((await request(h.app).get(`/api/guardian-consents/${token}`)).body.state).toBe("approved");
+
+    // 승인된 같은 조건이면 다시 요청해도 200 approved(재사용)
+    const again = await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-minor")).send(REQUEST_BODY);
+    expect(again.status).toBe(200);
+    expect(again.body.status).toBe("approved");
+
+    const preview = await request(h.app).get("/api/billing/checkout-preview").set(auth("tok-minor"));
+    expect(preview.body.blocker).toBeNull();
+    const start = await request(h.app)
+      .post("/api/billing/checkout/start")
+      .set(auth("tok-minor"))
+      .send({ planId: "basic_monthly", agreeRecurring: true, agreeTermsRefund: true, shownNextBillingDate: "2027-02-10" });
+    expect(start.status).toBe(200);
+    const { checkoutId, customerKey } = start.body as { checkoutId: string; customerKey: string };
+    expect(h.store.consents()[0]?.guardianConsentId).toBe(h.store.guardians()[0]?.id);
+    const done = await request(h.app)
+      .post("/api/billing/checkout/confirm")
+      .set(auth("tok-minor"))
+      .send({ checkoutId, authKey: "auth-key-minor-RAW", customerKey });
+    expect(done.body.outcome).toBe("succeeded");
+
+    const revoked = await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
+    expect(revoked.status).toBe(200);
+    expect(revoked.body).toEqual({ state: "revoked", provider: "toss", usableUntil: "2027-02-10T15:00:00.000Z" });
+    expect(h.store.subscriptions()[0]).toMatchObject({ status: "cancel_scheduled", nextBillingAt: null });
+    expect((await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`)).status).toBe(409);
+    // 동의 토큰으로는 철회할 수 없다(토큰 종류가 다름)
+    expect((await request(h.app).post(`/api/guardian-consents/${token}/revoke`)).status).toBe(404);
+    // 철회 뒤에는 다시 결제할 수 없다
+    const status = await request(h.app).get("/api/billing/guardian-consents/current").set(auth("tok-minor"));
+    expect(status.body.status).toBe("revoked");
+  });
+
+  it("철회 시 incomplete 구독은 expired(F11)", async () => {
+    const token = await minorRequested();
+    await decide(token, "approve", "김보호");
+    const revokeToken = h.notifier.lastRevokeToken();
+    const start = await request(h.app)
+      .post("/api/billing/checkout/start")
+      .set(auth("tok-minor"))
+      .send({ planId: "basic_monthly", agreeRecurring: true, agreeTermsRefund: true, shownNextBillingDate: "2027-02-10" });
+    const { checkoutId, customerKey } = start.body as { checkoutId: string; customerKey: string };
+    h.toss.queueCharge({ type: "decline" });
+    await request(h.app).post("/api/billing/checkout/confirm").set(auth("tok-minor")).send({ checkoutId, authKey: "auth-key-minor-2", customerKey });
+    expect(h.store.subscriptions()[0]?.status).toBe("incomplete");
+    const revoked = await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
+    expect(revoked.body).toEqual({ state: "revoked", provider: "toss" });
+    expect(h.store.subscriptions()[0]?.status).toBe("expired");
+  });
+
+  it("거절 → declined, 철회 링크 없음", async () => {
+    const token = await minorRequested();
+    const res = await decide(token, "decline", "김보호");
+    expect(res.body).toEqual({ state: "declined", revokeAvailable: false });
+    expect(h.notifier.receipts[0]).toEqual({ to: GUARDIAN_EMAIL, decision: "declined" });
+  });
+
+  it("IP당 10분 20회 — 21번째 429(trust proxy 설정 시 X-Forwarded-For 기준)", async () => {
+    h = createHarness({ trustProxyHops: 1 });
+    const token = "Q".repeat(43);
+    for (let i = 0; i < 20; i += 1) {
+      expect((await request(h.app).get(`/api/guardian-consents/${token}`).set("X-Forwarded-For", "198.51.100.7")).status).toBe(404);
+    }
+    const limited = await request(h.app).get(`/api/guardian-consents/${token}`).set("X-Forwarded-For", "198.51.100.7");
+    expect(limited.status).toBe(429);
+    expect(limited.headers["cache-control"]).toBe("no-store");
+    // 다른 IP는 영향 없음
+    expect((await request(h.app).get(`/api/guardian-consents/${token}`).set("X-Forwarded-For", "198.51.100.8")).status).toBe(404);
+  });
+
+  it("⑬ 보호자 흐름 전체의 console 출력에 토큰·철회 토큰·보호자 이메일 원문이 없다", async () => {
+    const token = await minorRequested();
+    await decide(token, "approve", "틀린이름");
+    await decide(token, "approve", "김보호");
+    const revokeToken = h.notifier.lastRevokeToken();
+    await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
+    const joined = consoleOutput.join("\n");
+    expect(joined).not.toContain(token);
+    expect(joined).not.toContain(revokeToken);
+    expect(joined).not.toContain(GUARDIAN_EMAIL);
+  });
+});

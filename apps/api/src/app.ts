@@ -7,7 +7,12 @@ import type { CasClient } from "./infrastructure/cas/casClient";
 import { resolveCasClient } from "./infrastructure/cas/resolveCasClient";
 import { errorHandler } from "./middleware/error-handler";
 import { createAccountRouter } from "./modules/account/account.router";
+import { env } from "./config/env";
 import { createBillingRouter } from "./modules/billing/billing.router";
+import { createDefaultBillingDeps, type BillingPhase2Deps } from "./modules/billing/billingDeps";
+import { createCheckoutRouter } from "./modules/billing/checkout.router";
+import { createGuardianConsentRouter } from "./modules/billing/guardianConsent.router";
+import { createGuardianPublicRouter } from "./modules/billing/guardianPublic.router";
 import { createChatRouter } from "./modules/chat/chat.router";
 import { createDiagnosisRouter } from "./modules/diagnosis/diagnosis.router";
 import { healthRouter } from "./modules/health/health.router";
@@ -27,12 +32,24 @@ import { createWorkRouter } from "./modules/work/work.router";
  * 라우트가 공유한다.
  * 테스트는 `createApp(new FakeLLMAdapter())`처럼 명시적으로 주입해 실제 `AI_PROVIDER`
  * 환경변수나 실제 API 호출과 무관하게 동작한다.
+ *
+ * `options.billing`(결제 Phase 2 서비스 묶음)을 생략하면 env로 기본 구성을 만든다 — 스위치가 닫혀 있으면(기본) 토스·DB를 부르지 않는다.
+ * `options.trustProxyHops`를 생략하면 env `TRUST_PROXY_HOPS`(정수일 때만)를 쓴다(F8). 둘 다 없으면 trust proxy를 설정하지 않는다(기존 동작).
  */
+export interface CreateAppOptions {
+  billing?: BillingPhase2Deps;
+  trustProxyHops?: number;
+}
+
 export function createApp(
   adapter: LLMAdapter = resolveAdapter(),
   casClient: CasClient = resolveCasClient(),
+  options: CreateAppOptions = {},
 ): Express {
   const app = express();
+  const trustProxyHops = options.trustProxyHops ?? env.trustProxyHops;
+  if (trustProxyHops !== undefined) app.set("trust proxy", trustProxyHops);
+  const billing = options.billing ?? createDefaultBillingDeps();
 
   app.use(cors(corsOptions));
   app.use(express.json());
@@ -47,7 +64,10 @@ export function createApp(
   app.use("/api", createWorkRouter(adapter));
   app.use("/api", createDiagnosisRouter(adapter, casClient));
   app.use("/api", createResumeRouter(adapter, casClient));
-  app.use("/api", createBillingRouter());
+  app.use("/api", createBillingRouter(billing.entitlement, billing.availability));
+  app.use("/api", createCheckoutRouter(billing));
+  app.use("/api", createGuardianConsentRouter(billing));
+  app.use("/api", createGuardianPublicRouter(billing));
 
   app.use(errorHandler);
 

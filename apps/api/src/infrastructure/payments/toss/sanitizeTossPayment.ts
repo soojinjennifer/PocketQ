@@ -1,0 +1,107 @@
+import { maskCardNumber } from "../../../modules/billing/maskers";
+import type { TossBillingAuthorization, TossCardInfo, TossPayment } from "./tossClient";
+
+/**
+ * 토스 응답 → 허용 목록 필드만 남긴 객체(L1 §6.4, 계획 "sanitizeTossPayment").
+ * `payment_attempts.raw_response`·로그에는 이 결과만 넣는다. billingKey·customerKey·키 문자열·카드 전체 번호는 들어가지 않는다.
+ */
+
+function str(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function parseCard(value: unknown): TossCardInfo | null {
+  const card = record(value);
+  if (!card) return null;
+  return {
+    issuerCode: str(card["issuerCode"]),
+    acquirerCode: str(card["acquirerCode"]),
+    number: str(card["number"]),
+    cardType: str(card["cardType"]),
+    ownerType: str(card["ownerType"]),
+  };
+}
+
+/** 토스 Payment JSON → TossPayment. 모르는 필드는 버린다. */
+export function parseTossPayment(body: unknown): TossPayment {
+  const payment = record(body) ?? {};
+  const failure = record(payment["failure"]);
+  const receipt = record(payment["receipt"]);
+  const failureCode = failure ? str(failure["code"]) : null;
+  return {
+    paymentKey: str(payment["paymentKey"]),
+    orderId: str(payment["orderId"]),
+    status: str(payment["status"]),
+    approvedAt: str(payment["approvedAt"]),
+    totalAmount: num(payment["totalAmount"]),
+    method: str(payment["method"]),
+    card: parseCard(payment["card"]),
+    receiptUrl: receipt ? str(receipt["url"]) : null,
+    failure: failureCode ? { code: failureCode, message: (failure && str(failure["message"])) ?? "" } : null,
+  };
+}
+
+/** 토스 빌링키 발급 JSON → TossBillingAuthorization. billingKey가 없으면 null(호출 측이 응답 이상으로 처리). */
+export function parseTossBillingAuthorization(body: unknown): TossBillingAuthorization | null {
+  const auth = record(body);
+  if (!auth) return null;
+  const billingKey = str(auth["billingKey"]);
+  const customerKey = str(auth["customerKey"]);
+  if (!billingKey || !customerKey) return null;
+  return {
+    billingKey,
+    customerKey,
+    cardCompany: str(auth["cardCompany"]),
+    cardNumber: str(auth["cardNumber"]),
+    card: parseCard(auth["card"]),
+  };
+}
+
+export interface SanitizedTossPayment {
+  paymentKey: string | null;
+  orderId: string | null;
+  status: string | null;
+  approvedAt: string | null;
+  totalAmount: number | null;
+  method: string | null;
+  card: {
+    issuerCode: string | null;
+    acquirerCode: string | null;
+    number: string | null;
+    cardType: string | null;
+    ownerType: string | null;
+  } | null;
+  receiptUrl: string | null;
+  failure: { code: string; message: string } | null;
+}
+
+/** 저장·로그용. 카드 번호는 끝 4자리 마스킹으로 한 번 더 줄인다. */
+export function sanitizeTossPayment(payment: TossPayment): SanitizedTossPayment {
+  return {
+    paymentKey: payment.paymentKey,
+    orderId: payment.orderId,
+    status: payment.status,
+    approvedAt: payment.approvedAt,
+    totalAmount: payment.totalAmount,
+    method: payment.method,
+    card: payment.card
+      ? {
+          issuerCode: payment.card.issuerCode,
+          acquirerCode: payment.card.acquirerCode,
+          number: maskCardNumber(payment.card.number),
+          cardType: payment.card.cardType,
+          ownerType: payment.card.ownerType,
+        }
+      : null,
+    receiptUrl: payment.receiptUrl,
+    failure: payment.failure,
+  };
+}

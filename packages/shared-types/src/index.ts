@@ -62,6 +62,28 @@ export type ErrorCode =
   | "conflict"
   /** 무료 이용(오픈 무료 운영·체험)이 끝났고 Basic 구독이 없어 새 AI 요청을 처리할 수 없다(402, L1_BILLING §3.4). */
   | "subscription_required"
+  /** 결제(구독 신청)가 아직 열리지 않았다 — 기능 스위치·키·DB 설정 중 하나라도 닫힘(403, 결제 Phase 2 Q-O1). */
+  | "billing_unavailable"
+  /** 만 19세 미만인데 같은 조건(플랜·금액·주기)의 승인된 보호자 동의가 없다(403, L1 §4.5·§8). */
+  | "guardian_consent_required"
+  /** 연령 신고가 필요하거나(미신고) 요청이 연령 신고와 맞지 않는다(409). */
+  | "age_declaration_required"
+  /** 다른 결제사(Apple)로 진행 중인 구독이 있다(409, L1 §8). */
+  | "subscription_exists_other_provider"
+  /** 이미 Basic 구독 중이다(active·cancel_scheduled·past_due, 409). */
+  | "already_subscribed"
+  /** 결제 세션이 없거나 본인 것이 아니거나 만료·대체됐다(409). */
+  | "checkout_session_invalid"
+  /** successUrl로 돌아온 customerKey가 로그인 사용자의 값과 다르다(403, L1 §6.2). */
+  | "customer_key_mismatch"
+  /** 토스페이먼츠 인증·서버 오류(502). 카드 거절 같은 결제 실패는 HTTP 오류가 아니다(`CheckoutResult.outcome`). */
+  | "billing_provider_error"
+  /** 보호자 동의(또는 철회) 링크가 없거나 결제가 열리지 않았다(404). */
+  | "guardian_token_invalid"
+  /** 보호자 동의 링크가 만료됐다(410). */
+  | "guardian_token_expired"
+  /** 보호자 동의 요청을 보낼 발송 수단이 준비되지 않았다(503, Q-O5). */
+  | "guardian_notifier_unavailable"
   | "internal_error";
 
 /** 이미지에서 줄 단위로 인식된 학생 풀이(WORK-2, 진단 전 인식 결과). */
@@ -463,5 +485,202 @@ export interface BillingStatusResponse {
   notice: { kind: BillingNoticeKind; message: string } | null;
   /** 권한을 주는 구독(basic_active일 때). 없으면 null. */
   subscription: { provider: BillingProvider; status: SubscriptionStatus; currentPeriodEnd: string } | null;
-  serverNow: string;
+  serverNow: string;  /**
+   * 웹에서 구독 신청(토스 결제)을 열 수 있는지(결제 Phase 2, Q-O1). false면 구독 신청 CTA·설정의 구독 신청 행을 그리지 않는다.
+   * Phase 2 서버는 항상 채운다. Phase 1 응답과의 호환(웹 기존 픽스처)을 위해 타입은 선택으로 둔다 — 없으면 false로 본다.
+   */
+  checkoutAvailable?: boolean;
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// 결제·구독 Phase 2 — 구독 신청·첫 결제·연령 신고·보호자 동의 (L1_BILLING §4.2·§4.5·§6.1·§8, docs/API_SPEC.md)
+// 금액·날짜·고지 문구는 모두 서버 값이다. 화면은 그대로 보여준다(F13).
+// ───────────────────────────────────────────────────────────────────────────
+
+/** 만 19세 이상/미만 자기 신고(L1 §4.5). */
+export type AgeDeclaration = "adult_19_plus" | "minor_under_19";
+
+/** 보호자 관계. */
+export type GuardianRelation = "father" | "mother" | "legal_guardian";
+
+/** 학생 화면에서 보는 보호자 동의 상태. none은 요청한 적 없음. */
+export type GuardianConsentStatus = "none" | "pending" | "approved" | "declined" | "expired" | "revoked";
+
+/** 구독 신청을 막는 이유(`GET /api/billing/checkout-preview`). null이면 신청할 수 있다. */
+export type CheckoutBlocker =
+  | "age_declaration_required"
+  | "guardian_consent_required"
+  | "guardian_pending"
+  | "other_provider"
+  | "already_subscribed";
+
+export interface BillingPlanSummary {
+  id: string;
+  name: string;
+  /** 원(KRW). plans.amount. */
+  amount: number;
+  interval: "month";
+}
+
+export interface BillingCardSummary {
+  /** 카드사 이름(토스 cardCompany). 모르면 null. */
+  company: string | null;
+  /** 마스킹 번호(예: "****123*"). 모르면 null. */
+  numberMasked: string | null;
+}
+
+/** `GET /api/billing/checkout-preview` — 결제가 닫혀 있으면 `{ available: false }`만 온다. */
+export type CheckoutPreviewResponse = CheckoutPreviewClosed | CheckoutPreviewOpen;
+
+export interface CheckoutPreviewClosed {
+  available: false;
+}
+
+export interface CheckoutPreviewOpen {
+  available: true;
+  blocker: CheckoutBlocker | null;
+  ageDeclaration: AgeDeclaration | null;
+  plan: BillingPlanSummary;
+  /** 오늘 결제 금액(원). */
+  todayAmount: number;
+  /** 다음 결제일 "YYYY-MM-DD"(KST, 월말 규칙 반영). 오늘 결제한다고 가정한 값. */
+  nextBillingDate: string;
+  /** 결제 기준일(1~31). 매월 이 날짜(없는 달은 말일)에 결제한다. */
+  anchorDay: number;
+  termsVersion: string;
+  refundPolicyVersion: string;
+  refundNotice: string;
+  refundPolicyUrl: string | null;
+  /** 무료 체험·무료 운영 중에 결제하면 남은 무료 기간이 사라진다는 고지(Q-O14). */
+  freeAccessNotice: { willForfeit: boolean; freeAccessEndAt: string | null; message: string | null };
+  /** 카드 등록은 됐는데 첫 결제가 안 된 구독(incomplete)의 재결제 정보. 없으면 null. */
+  retry: {
+    available: boolean;
+    card: BillingCardSummary;
+    lastFailureMessage: string | null;
+    /** true면 재결제 전에 동의 두 개를 다시 받는다(마지막 동의가 24시간을 넘었거나 조건이 바뀜, Q-O7). */
+    consentRequired: boolean;
+  } | null;
+  /** 다른 결제사로 진행 중인 구독. 없으면 null. */
+  otherProvider: "apple" | null;
+}
+
+/** `POST /api/billing/age-declaration` */
+export interface AgeDeclarationRequest {
+  declaration: AgeDeclaration;
+}
+
+export interface AgeDeclarationResponse {
+  declaration: AgeDeclaration;
+  declaredAt: string;
+}
+
+/** `POST /api/billing/guardian-consents` */
+export interface GuardianConsentRequest {
+  guardianName: string;
+  relation: GuardianRelation;
+  email: string;
+}
+
+export interface GuardianConsentRequestResponse {
+  status: "pending" | "approved";
+  guardianNameMasked: string | null;
+  contactMasked: string | null;
+  /** pending일 때 링크 만료 시각. */
+  expiresAt: string | null;
+  /** 다시 보내기를 누를 수 있는 시각(60초 쿨다운). */
+  resendAvailableAt: string | null;
+}
+
+/** `GET /api/billing/guardian-consents/current` */
+export interface GuardianConsentCurrentResponse {
+  status: GuardianConsentStatus;
+  guardianNameMasked?: string;
+  contactMasked?: string;
+  decidedAt?: string;
+  expiresAt?: string;
+  resendAvailableAt?: string;
+}
+
+/** `POST /api/billing/checkout/start` — 금액은 보내지 않는다(보내도 무시). */
+export interface CheckoutStartRequest {
+  planId: "basic_monthly";
+  agreeRecurring: true;
+  agreeTermsRefund: true;
+  /** 화면에 보여 준 다음 결제일 "YYYY-MM-DD"(동의 기록용, F13). */
+  shownNextBillingDate: string;
+}
+
+export interface CheckoutStartResponse {
+  checkoutId: string;
+  customerKey: string;
+  /** 토스 SDK v2 초기화용 클라이언트 키(공개값). 시크릿 키는 서버 밖으로 나가지 않는다. */
+  clientKey: string;
+  successUrl: string;
+  failUrl: string;
+}
+
+/** `POST /api/billing/checkout/confirm` — successUrl 쿼리의 authKey·customerKey와 start의 checkoutId. */
+export interface CheckoutConfirmRequest {
+  checkoutId: string;
+  authKey: string;
+  customerKey: string;
+}
+
+export type CheckoutOutcome = "succeeded" | "payment_failed" | "processing" | "auth_failed";
+
+/** confirm·retry 결과. 결제 실패는 HTTP 오류가 아니라 outcome으로 온다. processing이면 잠시 뒤 같은 요청을 다시 보낸다. */
+export interface CheckoutResult {
+  outcome: CheckoutOutcome;
+  /** succeeded일 때. 서버 실제 값(F13). */
+  subscription?: { currentPeriodEnd: string; nextBillingDate: string };
+  failure?: { code: string; message: string };
+  card?: BillingCardSummary;
+}
+
+/**
+ * `POST /api/billing/retry` — 24시간 안의 같은 조건 동의가 있으면 빈 본문 `{}`도 된다(Q-O7).
+ * 없으면 400 `validation_error`(details.consentRequired = true) → 동의 두 개를 받아 다시 보낸다.
+ */
+export type CheckoutRetryRequest = { agreeRecurring: true; agreeTermsRefund: true } | Record<string, never>;
+
+/** 보호자 화면 상태(공개 토큰 API). */
+export type GuardianLinkState = "pending" | "approved" | "declined" | "expired" | "revoked";
+
+/** `GET /api/guardian-consents/:token` — 로그인 없음. 학생 전체 이메일은 넣지 않는다. */
+export interface GuardianConsentView {
+  state: GuardianLinkState;
+  service: string;
+  studentNickname: string | null;
+  studentEmailMasked: string | null;
+  plan: { name: string; amount: number; interval: "month" };
+  paymentMethods: ("card" | "app_store")[];
+  cancelGuide: string;
+  refundNotice: string;
+  refundPolicyUrl: string | null;
+  termsVersion: string;
+  minorContractNotice: string;
+  guardianNameMasked: string;
+}
+
+/** `POST /api/guardian-consents/:token/decision` */
+export interface GuardianDecisionRequest {
+  decision: "approve" | "decline";
+  /** 보호자가 다시 입력한 이름(공백 정규화 후 대조, 5회 실패 시 링크 만료). */
+  guardianNameConfirm: string;
+}
+
+export interface GuardianDecisionResponse {
+  state: "approved" | "declined";
+  /** 철회 링크를 동의 완료 메일로 보냈는지. 링크 원문은 응답에 넣지 않는다. */
+  revokeAvailable: boolean;
+}
+
+/** `POST /api/guardian-consents/:token/revoke` — 여기서 :token은 동의 토큰이 아니라 철회 토큰이다. */
+export interface GuardianRevokeResponse {
+  state: "revoked";
+  /** 철회 당시 진행 중이던 구독의 결제사. 없으면 null. */
+  provider: BillingProvider | null;
+  /** 토스 구독이 해지 예약으로 바뀌었으면 이용 가능 종료 시각. */
+  usableUntil?: string;
 }

@@ -6,7 +6,7 @@
 - 도형 데이터 계약: `docs/FIGURE_SPEC.md`(§2 응답 위치, §16 AI 생성)
 - 기능 플래그: 서버 환경변수 `FIGURES_ENABLED`(정확히 `"true"`일 때만 on, 기본 off). Stage 5 영속 플래그 `FIGURES_PERSIST_ENABLED`·`RESUME_PERSIST_ENABLED`(같은 규칙). 4종 조합은 `docs/DEPLOYMENT.md`
 - Stage 5에서 chat·상세 조회의 도형 관련 계약을 이 문서 끝에 더했다(§ Stage 5 추가).
-- **결제·구독(BILL)**: Phase 1(`GET /api/billing/status`, AI 라우트 7개의 402 게이트)은 이 문서 끝 § 결제·구독 Phase 1에 적었다. 나머지 `/api/billing/*`·`/internal/billing/*`는 구현될 때까지 L1 결제 PRD(`docs/prd/L1_BILLING.md` §8)가 기준이다.
+- **결제·구독(BILL)**: Phase 1(`GET /api/billing/status`, AI 라우트 7개의 402 게이트)과 Phase 2(구독 신청·첫 결제·연령 신고·보호자 동의)는 이 문서 끝 § 결제·구독 Phase 1·Phase 2에 적었다. 나머지(해지·카드 변경·결제내역·웹훅·`/internal/billing/*`·Apple)는 구현될 때까지 L1 결제 PRD(`docs/prd/L1_BILLING.md` §8)가 기준이다.
 
 ---
 
@@ -158,4 +158,113 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 
 - 판정 조회 실패 시 `500 internal_error`(웹은 배너만 숨긴다).
 - `billing_settings`는 서버가 60초 캐시한다 — `paid_mode_enabled` 등을 바꾸면 늦어도 60초 뒤 반영된다.
+
+---
+
+## 결제·구독 Phase 2 (L1 `docs/prd/L1_BILLING.md` §4.2·§4.3·§4.5·§6.1·§6.5·§8, 계획 `.omc/plans/billing_phase2.md`)
+
+타입은 모두 `packages/shared-types`(`CheckoutPreviewResponse`, `CheckoutStartResponse`, `CheckoutResult`, `GuardianConsentView` 등). 금액·날짜·고지 문구는 모두 서버 값이며 화면은 그대로 보여 준다.
+
+### 결제 열림(기능 스위치, 기본 닫힘)
+
+아래가 **모두** 참일 때만 열린다(오너 결정 Q-O1). 하나라도 아니면 닫힘이며, 닫혀 있는 동안 서버는 토스 클라이언트를 만들지도 부르지도 않는다.
+
+1. env `BILLING_CHECKOUT_ENABLED=true`
+2. `TOSS_SECRET_KEY`·`TOSS_CLIENT_KEY`가 API 개별 연동 키(`test_sk_`/`test_ck_`, `live_sk_`/`live_ck_`) 한 쌍이고 같은 환경. live 키는 `TOSS_LIVE_KEYS_ALLOWED=true`일 때만
+3. `BILLING_ENCRYPTION_KEY`가 base64 32바이트
+4. `BILLING_WEB_ORIGIN`이 origin(운영은 https, 끝 슬래시·경로 없음)
+5. DB `billing_settings.checkout_opens_at`이 있고 now ≥ 그 값, `paid_terms_version`·`refund_policy_version`·`refund_notice`가 비어 있지 않음(2단계 SQL 미적용이면 닫힘). 60초 캐시
+
+| 닫힘일 때 | 응답 |
+|---|---|
+| `GET /api/billing/checkout-preview` | `200 { "available": false }` |
+| 그 밖의 사용자 결제 API | `403 billing_unavailable` |
+| 공개 보호자 API(`/api/guardian-consents/*`) | `404 guardian_token_invalid` |
+| `GET /api/billing/status` | `checkoutAvailable: false` |
+
+### 공통
+
+- 사용자 API 체인: `authenticate → rateLimiter → requireBillingOpen → validate → handler`. `requireEntitlement`는 붙이지 않는다(만료 사용자가 결제해야 하므로).
+- 요청 본문의 금액·가격 값은 무시한다(z.object가 모르는 키를 버림). 금액은 항상 `plans.amount`.
+- 새 오류 코드: `billing_unavailable`(403), `guardian_consent_required`(403), `age_declaration_required`(409), `subscription_exists_other_provider`(409), `already_subscribed`(409), `checkout_session_invalid`(409), `customer_key_mismatch`(403), `billing_provider_error`(502), `guardian_token_invalid`(404), `guardian_token_expired`(410), `guardian_notifier_unavailable`(503). 기존 `validation_error`(400)·`conflict`(409)·`rate_limited`(429) 재사용.
+- **결제 실패는 HTTP 오류가 아니다.** confirm·retry는 `200`에 `CheckoutResult.outcome`으로 알린다: `succeeded` | `payment_failed` | `processing` | `auth_failed`.
+
+### GET `/api/billing/status` (Phase 2 추가 필드)
+
+`checkoutAvailable: boolean` — 위 "결제 열림" 판정. false면 웹은 구독 신청 CTA·설정의 구독 신청 행을 그리지 않는다. (타입은 Phase 1 웹 픽스처 호환을 위해 선택 필드 `checkoutAvailable?`로 두었고 서버는 항상 채운다.)
+
+### GET `/api/billing/checkout-preview`
+
+진행 중 주문이 있으면 먼저 정리한다. 열려 있으면 `CheckoutPreviewOpen`:
+
+| 필드 | 설명 |
+|---|---|
+| `available` | `true` |
+| `blocker` | `null`(신청 가능) \| `age_declaration_required` \| `guardian_consent_required` \| `guardian_pending` \| `other_provider` \| `already_subscribed` |
+| `ageDeclaration` | `adult_19_plus` \| `minor_under_19` \| null |
+| `plan` | `{ id, name, amount, interval }` |
+| `todayAmount` | 오늘 결제 금액(원) |
+| `nextBillingDate` | `"YYYY-MM-DD"`(KST, 오늘 결제 가정, 월말 규칙 §5.2) |
+| `anchorDay` | 결제 기준일 1~31 |
+| `termsVersion`·`refundPolicyVersion`·`refundNotice`·`refundPolicyUrl` | `billing_settings` 값(Q-O13) |
+| `freeAccessNotice` | `{ willForfeit, freeAccessEndAt, message }` — 체험·무료 운영 중이면 소멸 고지 문구(Q-O14) |
+| `retry` | incomplete 구독 + active 카드면 `{ available, card{company,numberMasked}, lastFailureMessage, consentRequired }`, 아니면 null |
+| `otherProvider` | `"apple"` \| null |
+
+### POST `/api/billing/age-declaration`
+
+본문 `{ declaration: "adult_19_plus" | "minor_under_19" }` → `200 { declaration, declaredAt }`. 미성년 → 성인 재신고는 `409 conflict`(Q-O3). 같은 값 재전송은 처음 시각 유지.
+
+### POST `/api/billing/guardian-consents`
+
+본문 `{ guardianName(1~30자), relation: father|mother|legal_guardian, email }`.
+
+- 미성년 신고가 아니면 `409 age_declaration_required`.
+- 같은 조건(플랜·금액·주기) 승인 동의가 있으면 `200 { status: "approved", ... }`(재사용).
+- 발송기가 없으면(운영 기본) `503 guardian_notifier_unavailable`.
+- pending이 있으면 정보 수정 + 토큰 재발급(이전 링크 무효). 재발송 60초 쿨다운·KST 하루 5회 → 초과 `429 rate_limited`(쿨다운이면 `details.resendAvailableAt`).
+- 성공 `201 { status: "pending", guardianNameMasked, contactMasked, expiresAt(7일), resendAvailableAt }`. 링크 원문은 응답에 없다.
+
+### GET `/api/billing/guardian-consents/current`
+
+`200 { status: none|pending|approved|declined|expired|revoked, guardianNameMasked?, contactMasked?, decidedAt?, expiresAt?, resendAvailableAt? }`. 만료된 pending은 조회 시 expired로 바뀐다.
+
+### POST `/api/billing/checkout/start`
+
+본문 `{ planId: "basic_monthly", agreeRecurring: true, agreeTermsRefund: true, shownNextBillingDate: "YYYY-MM-DD" }`(동의 두 개가 true가 아니면 400).
+
+검사 순서: 열림 → Apple 진행 중 `409 subscription_exists_other_provider` → active·cancel_scheduled·past_due `409 already_subscribed` → 연령 미신고 `409 age_declaration_required` → 미성년 + 같은 조건 승인 없음 `403 guardian_consent_required` → 진행 중 주문이 남아 있으면 `409 conflict`.
+
+통과하면 동의 기록(`subscription_consents`: 약관·환불 버전, 보여 준 금액·주기·다음 결제일, IP·UA, 연령 신고, 보호자 동의 id) → `customerKey`(UUID v4) 없으면 생성 → 이전 started 세션 대체 → 새 세션(60분).
+
+`200 { checkoutId, customerKey, clientKey, successUrl, failUrl }` — `successUrl = ${BILLING_WEB_ORIGIN}/billing/checkout/success?checkoutId=…`, `failUrl = …/billing/checkout/fail?checkoutId=…`. 다른 세션이 결제 중이면 `409 conflict`.
+
+### POST `/api/billing/checkout/confirm`
+
+본문 `{ checkoutId, authKey, customerKey }`(successUrl 쿼리 그대로). 결과 `200 CheckoutResult`.
+
+- 세션이 없거나 남의 것·만료·대체 → `409 checkout_session_invalid`.
+- **같은 authKey 재방문**(새로고침·중복 복귀): 토스를 다시 부르지 않고 저장한 결과를 돌려준다. `processing`이면 진행 중 주문을 다시 조회해 정리한 결과.
+- `customerKey`가 로그인 사용자의 값과 다르면 `403 customer_key_mismatch`(토스 호출 없음, 마스킹 경고 로그).
+- 다른 결제사·이미 구독·보호자 동의를 다시 검사.
+- 동시 요청: 세션 CAS(started → confirming) 하나만 진행, 나머지는 최대 10초 결과를 기다렸다가 같은 결과(아니면 `processing`).
+- 빌링키 발급 실패(카드 문제, 토스 4xx) → `200 { outcome: "auth_failed", failure }`. 토스 키 오류·5xx·네트워크 → `502 billing_provider_error`.
+- 빌링키는 AES-256-GCM으로 암호화해 저장하고 incomplete 구독·주문(orderId, 금액 = plans)을 만든 뒤 빌링 결제(`Idempotency-Key = orderId`).
+- `succeeded`: `{ outcome, subscription: { currentPeriodEnd, nextBillingDate }, card }` — 승인 시각 기준 실제 값(Q-O8: 미리보기 뒤 KST 날짜가 바뀌어도 결제는 진행).
+- `payment_failed`: `{ outcome, failure: { code, message }, card }` — 구독은 incomplete, Basic 없음, 재시도 가능.
+- `processing`: 응답 유실(타임아웃·5xx). 서버가 주문을 조회해 확인하기 전에는 다시 청구하지 않는다. 웹은 잠시 뒤 같은 authKey로 confirm을 다시 보낸다. 생성 5분이 지나도 토스에 결제가 없으면 `payment_failed`.
+
+### POST `/api/billing/retry`
+
+incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start와 같은 검사. 본문은 `{ agreeRecurring: true, agreeTermsRefund: true }` 또는 `{}` — `{}`는 마지막 동의가 24시간 안이고 조건(약관·환불 버전·금액·주기)이 같을 때만(Q-O7), 아니면 `400 validation_error`(`details.consentRequired: true`). 진행 중 주문이 있으면 새로 청구하지 않고 그 결과. 응답 `200 CheckoutResult`.
+
+### 보호자 공개 API (로그인 없음)
+
+체인: `Cache-Control: no-store`·`Referrer-Policy: no-referrer` → IP rate limit(20회/10분, 초과 429) → 결제 열림(닫힘 404) → validate. 토큰은 32바이트 base64url(43자), DB에는 sha256만. 응답에 보호자·학생 전체 이메일, 토큰 원문을 넣지 않는다. **토큰이 두 종류다** — 동의 토큰(동의 요청 메일)과 철회 토큰(동의 완료 메일).
+
+| 경로 | :token | 설명 |
+|---|---|---|
+| `GET /api/guardian-consents/:token` | 동의 토큰 | `200 GuardianConsentView { state, service, studentNickname, studentEmailMasked, plan{name,amount,interval}, paymentMethods:["card","app_store"], cancelGuide, refundNotice, refundPolicyUrl, termsVersion, minorContractNotice, guardianNameMasked }`. 없음 404, 만료 410 |
+| `POST /api/guardian-consents/:token/decision` | 동의 토큰 | 본문 `{ decision: approve|decline, guardianNameConfirm }`. pending 아니면 `409 conflict`(`details.state`). 이름 불일치(공백 정규화) `400 validation_error`(`details.remainingAttempts`), 5회째 링크 만료 `410`. 성공 `200 { state: approved|declined, revokeAvailable }` — 승인 시 철회 링크는 동의 완료 메일로만 보낸다 |
+| `POST /api/guardian-consents/:token/revoke` | **철회 토큰** | `200 { state: "revoked", provider: toss|apple|null, usableUntil? }`. 토스 active·past_due → 해지 예약(cancel_scheduled, 이미 결제한 기간까지 이용), incomplete → expired, Apple → 기록만. 이미 철회 409, 없음 404 |
 

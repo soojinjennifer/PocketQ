@@ -1,0 +1,40 @@
+import { z } from "zod";
+
+/**
+ * 결제 Phase 2 요청 본문 스키마(docs/API_SPEC.md "결제·구독 Phase 2"). z.object는 모르는 키를 버린다 —
+ * 본문에 amount 같은 가격 값을 넣어도 무시된다(L1 §8 "금액은 항상 서버가 계산").
+ */
+
+export const ageDeclarationSchema = z.object({
+  declaration: z.enum(["adult_19_plus", "minor_under_19"]),
+});
+
+export const guardianConsentRequestSchema = z.object({
+  guardianName: z.string().trim().min(1).max(30),
+  relation: z.enum(["father", "mother", "legal_guardian"]),
+  email: z.email().max(254),
+});
+
+export const checkoutStartSchema = z.object({
+  planId: z.literal("basic_monthly"),
+  agreeRecurring: z.literal(true),
+  agreeTermsRefund: z.literal(true),
+  shownNextBillingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+export const checkoutConfirmSchema = z.object({
+  checkoutId: z.string().min(1).max(64),
+  authKey: z.string().min(1).max(512),
+  customerKey: z.string().min(1).max(128),
+});
+
+/** 재결제(Q-O7): 24시간 안의 같은 조건 동의가 있으면 동의 값 없이 보내도 된다. 보내면 둘 다 true여야 한다. */
+export const checkoutRetrySchema = z.union([
+  z.object({ agreeRecurring: z.literal(true), agreeTermsRefund: z.literal(true) }),
+  z.object({ agreeRecurring: z.undefined().optional(), agreeTermsRefund: z.undefined().optional() }),
+]);
+
+export const guardianDecisionSchema = z.object({
+  decision: z.enum(["approve", "decline"]),
+  guardianNameConfirm: z.string().min(1).max(60),
+});
