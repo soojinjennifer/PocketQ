@@ -1,14 +1,12 @@
 import { RouterProvider } from "react-router/dom";
 import { AuthProvider } from "../features/auth/AuthProvider";
-import { ViewportGuard } from "../shared/ui/viewport-guard/ViewportGuard";
 import { router } from "./router";
 
+/** ViewportGuard는 라우트 트리의 레이아웃 라우트로 옮겼다(`routes.tsx`, 결제 Phase 2 F1 — 보호자 화면만 제외). */
 export function App() {
   return (
-    <ViewportGuard>
-      <AuthProvider>
-        <RouterProvider router={router} />
-      </AuthProvider>
-    </ViewportGuard>
+    <AuthProvider>
+      <RouterProvider router={router} />
+    </AuthProvider>
   );
 }

@@ -1,0 +1,64 @@
+import { useId } from "react";
+import type { GuardianConsentView } from "shared-types";
+import { formatWon } from "../../shared/lib/format/billingFormat";
+import { PanelCard } from "../../shared/ui/card/PanelCard";
+import { InfoRows } from "../../shared/ui/info-row/InfoRows";
+import { NoticeBox } from "../../shared/ui/notice-box/NoticeBox";
+import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
+import { TEXT_LINK_STYLE } from "../../shared/ui/text-link/textLinkStyle";
+
+const PAYMENT_METHOD_LABEL: Record<GuardianConsentView["paymentMethods"][number], string> = {
+  card: "카드",
+  app_store: "App Store",
+};
+
+interface GuardianTermsCardProps {
+  view: GuardianConsentView;
+}
+
+/** 보호자에게 보여 주는 결제 조건(Figma `490:258` 왼쪽, L1 §4.5 4단계). 모든 값은 서버 응답 그대로. 약관 버전은 화면에 없고 서버 기록만. 미성년자 계약 안내는 동의 카드(`GuardianDecisionForm`). */
+export function GuardianTermsCard({ view }: GuardianTermsCardProps) {
+  const titleId = useId();
+  const student = [view.studentNickname, view.studentEmailMasked].filter(Boolean).join(" · ");
+  return (
+    <PanelCard variant="form" as="section" aria-labelledby={titleId}>
+      <ScreenTitle
+        id={titleId}
+        title={`${view.service} ${view.plan.name} 결제 동의 요청`}
+        description="아래 결제 조건을 확인하고 동의 여부를 선택해 주세요."
+      />
+      <InfoRows
+        rows={[
+          { label: "서비스", value: view.service },
+          ...(student ? [{ label: "학생", value: student }] : []),
+          { label: "플랜", value: view.plan.name },
+          { label: "요금", value: `월 ${formatWon(view.plan.amount)}원` },
+          { label: "결제 주기", value: "매월 자동결제" },
+          {
+            label: "결제 방법",
+            value: view.paymentMethods.map((method) => PAYMENT_METHOD_LABEL[method]).join(" 또는 "),
+          },
+        ]}
+      />
+      <NoticeBox>
+        <p>해지 방법: {view.cancelGuide}</p>
+        <p>
+          환불 기준: {view.refundNotice}
+          {view.refundPolicyUrl ? (
+            <>
+              {" "}
+              <a
+                href={view.refundPolicyUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={TEXT_LINK_STYLE}
+              >
+                환불정책 보기<span className="sr-only"> (새 탭)</span>
+              </a>
+            </>
+          ) : null}
+        </p>
+      </NoticeBox>
+    </PanelCard>
+  );
+}

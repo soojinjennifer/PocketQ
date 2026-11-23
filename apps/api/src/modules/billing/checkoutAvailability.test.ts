@@ -180,3 +180,16 @@ describe("F2 회귀 — 1단계 설정 조회는 바뀌지 않고, 2단계 컬�
     expect(phase2Select.length).toBeGreaterThan(0);
   });
 });
+
+describe("TRUST_PROXY_HOPS 미설정 경고(QA MEDIUM-2)", () => {
+  it("결제 env가 유효한데 미설정이면 1회만 경고, 설정됐거나 닫힘이면 경고 없음", async () => {
+    const { warnIfTrustProxyMissing } = await import("./billingDeps");
+    const open = evaluateCheckoutConfig(ENV);
+    expect(warnIfTrustProxyMissing({ ok: false, reason: "switch_off" }, undefined)).toBe(false);
+    expect(warnIfTrustProxyMissing(open, 1)).toBe(false);
+    expect(warnIfTrustProxyMissing(open, undefined)).toBe(true);
+    expect(warnIfTrustProxyMissing(open, undefined)).toBe(false);
+    expect(vi.mocked(console.warn).mock.calls.join(" ")).toContain("TRUST_PROXY_HOPS");
+    expect(vi.mocked(console.warn).mock.calls.join(" ")).not.toContain(ENV.secretKey);
+  });
+});

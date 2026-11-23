@@ -93,8 +93,11 @@ export interface GuardianConsentRepository {
   markExpired(id: string): Promise<void>;
   findByTokenHash(tokenHash: string): Promise<GuardianConsentRecord | null>;
   findByRevokeHash(revokeHash: string): Promise<GuardianConsentRecord | null>;
-  /** CAS: name_attempts가 expected일 때만 +1. 5회가 되면 같은 UPDATE로 expired. 반영된 새 횟수, 경합이면 null. */
-  recordNameMismatch(id: string, expected: number, maxAttempts: number): Promise<number | null>;
+  /**
+   * 이름 불일치 1회 기록 — RPC `billing_guardian_name_mismatch`가 `name_attempts = name_attempts + 1`을 원자적으로 하고
+   * maxAttempts에 닿으면 같은 UPDATE로 expired로 바꾼다(병렬 오답도 하나씩 센다). pending이 아니면 null.
+   */
+  recordNameMismatch(id: string, maxAttempts: number): Promise<number | null>;
   decide(input: GuardianDecideInput): Promise<{ applied: boolean; status: GuardianConsentRowStatus | null }>;
   revoke(revokeHash: string, ip: string | null, userAgent: string | null): Promise<GuardianRevokeResult>;
   /** 학생 닉네임·이메일(auth.admin.getUserById). 전체 이메일은 서비스가 마스킹해서만 내보낸다. */
@@ -284,18 +287,11 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
       return findOne("revoke_token_hash", revokeHash);
     },
 
-    async recordNameMismatch(id, expected, maxAttempts) {
-      const next = expected + 1;
-      const { data, error } = await getClient()
-        .from("guardian_consents")
-        .update({ name_attempts: next, ...(next >= maxAttempts ? { status: "expired" } : {}) })
-        .eq("id", id)
-        .eq("status", "pending")
-        .eq("name_attempts", expected)
-        .select("name_attempts");
-      if (error) throw error;
-      const row = firstRow(data);
-      return row ? int(row["name_attempts"]) : null;
+    async recordNameMismatch(id, maxAttempts) {
+      const response = await getClient().rpc("billing_guardian_name_mismatch", { p_id: id, p_max: maxAttempts });
+      if (response.error) throw response.error;
+      const row = asRow(response.data as unknown);
+      return row["applied"] === true ? int(row["name_attempts"]) : null;
     },
 
     async decide(input) {

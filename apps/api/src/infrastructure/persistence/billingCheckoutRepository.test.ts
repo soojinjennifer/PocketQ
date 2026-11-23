@@ -139,3 +139,26 @@ describe("guardianConsentRepository", () => {
     expect(result).toEqual({ conflict: true });
   });
 });
+
+describe("고착 세션 인수 CAS", () => {
+  it("confirming·같은 authKey 해시·updated_at < staleBefore 조건부 UPDATE, 0행이면 null", async () => {
+    const stub = stubClient({ data: [], error: null });
+    const repo = createBillingCheckoutRepository(() => stub.client);
+    expect(await repo.takeOverStaleSession("sid", "uid", "hash", new Date("2027-01-01T00:00:00Z"))).toBeNull();
+    expect(stub.calls[0]?.ops).toEqual([
+      ["update", [{ status: "confirming" }]],
+      ["eq", ["id", "sid"]],
+      ["eq", ["user_id", "uid"]],
+      ["eq", ["status", "confirming"]],
+      ["eq", ["auth_key_hash", "hash"]],
+      ["lt", ["updated_at", "2027-01-01T00:00:00.000Z"]],
+      ["select", [expect.any(String)]],
+    ]);
+  });
+
+  it("보호자 이름 오답은 원자적 증가 RPC를 부른다", async () => {
+    const stub = stubClient({ data: null, error: null }, { data: { applied: true, name_attempts: 3, status: "pending" }, error: null });
+    expect(await createGuardianConsentRepository(() => stub.client).recordNameMismatch("gid", 5)).toBe(3);
+    expect(stub.rpc).toHaveBeenCalledWith("billing_guardian_name_mismatch", { p_id: "gid", p_max: 5 });
+  });
+});

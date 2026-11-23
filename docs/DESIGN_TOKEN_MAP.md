@@ -75,6 +75,7 @@ Figma에 Radius/Spacing Variable Collection이 존재하지 않는다 — 임의
 - Spacing 스케일 자체가 문서화되어 있지 않다(참고 ZIP도 "격자 없음"이라 명시). Tailwind 기본 spacing 스케일을 사용하되, 컴포넌트별로 필요한 값을 위 프로세스로 개별 확인한다.
 - `radius/sm`: `2px` — 2026-09 design-agent 사후검수, Figma MCP `get_design_context`(체크박스 컴포넌트, node `279:816`/`279:818`, fileKey `ltyPrCk8UT8DsB3tFuw7Sr`) 실측. 마이페이지 개선 3번 체크박스(`shared/ui/checkbox/Checkbox.tsx`) 전용 — 기존에 임의로 쓰던 `rounded-[6px]`는 이 실측값과 맞지 않아 `rounded-[2px]`로 정정. `radius/14`/`radius/18`과 동일하게 별도 CSS Variable 없이 Tailwind 임의값으로 표현한다.
 - `radius/10`: `10px` — 2026-09 design-agent 실측, Figma MCP `get_design_context`(Logo 컴포넌트 `223:312`, fileKey `ltyPrCk8UT8DsB3tFuw7Sr`). `shared/ui/logo/Logo.tsx`의 `size="small"`(52px) 전용 — `size="large"`(76px)는 `radius/18`을 그대로 쓴다. 다른 반경 값들과 동일하게 별도 CSS Variable 없이 Tailwind 임의값(`rounded-[10px]`)으로 표현한다.
+- `radius/16`: `16px` — 2026-11-24 결제 Phase 2 design-agent 사전 검토, Figma 변수 확인(`get_variable_defs` — `494:491` 설정, `489:178` 구독 신청). 결제 화면 카드(`shared/ui/card/PanelCard`)·연령 선택 카드(`shared/ui/choice-group/ChoiceGroup` card)에 쓴다. 다른 반경과 같이 CSS Variable 없이 Tailwind 임의값 `rounded-[16px]`.
 
 ## 5. 사용 금지 목록
 

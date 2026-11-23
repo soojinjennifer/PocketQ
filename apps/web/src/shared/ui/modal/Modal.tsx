@@ -80,7 +80,8 @@ export function Modal({
   }, []);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+    // 화면 전체 오버레이는 `inset-0` 대신 `h-dvh` — iOS Safari 큰 뷰포트 문제(frontend.md §3-6, 결제 Phase 2 디자인 검토).
+    <div className="fixed inset-x-0 top-0 z-50 flex h-dvh items-center justify-center bg-black/40">
       <div
         role={isError ? "alertdialog" : "dialog"}
         aria-modal="true"

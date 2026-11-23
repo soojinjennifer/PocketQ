@@ -332,4 +332,12 @@ describe("Modal", () => {
       expect(onAction).not.toHaveBeenCalled();
     });
   });
+
+  it("오버레이 루트는 inset-0 대신 h-dvh로 화면을 덮는다(iOS Safari 큰 뷰포트, frontend.md §3-6)", () => {
+    render(<Modal icon="check" title="완료" description="설명" actionLabel="확인" onAction={() => {}} />);
+
+    const overlay = screen.getByRole("dialog").parentElement;
+    expect(overlay).toHaveClass("fixed", "inset-x-0", "top-0", "z-50", "h-dvh");
+    expect(overlay).not.toHaveClass("inset-0");
+  });
 });

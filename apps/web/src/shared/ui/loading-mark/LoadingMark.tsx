@@ -6,6 +6,11 @@ interface LoadingMarkProps {
   /** 로딩 상태를 알리는 표시 텍스트. 생략하면 스크린리더용 "로딩 중" 텍스트만 시각적으로
    *  숨겨(`sr-only`) 제공한다. */
   label?: string;
+  /**
+   * 스크린리더 알림 여부(기본 true = 기존 동작: `role="status"` + `aria-live="polite"`). false면 두 속성을 뺀다 — 조상이 이미
+   * 상태 영역(`role="status"`)인 결제 처리 중 카드처럼 알림을 한 곳에서만 해야 할 때 쓴다(`Spinner`의 `announce`와 같은 규칙).
+   */
+  announce?: boolean;
 }
 
 /**
@@ -29,9 +34,13 @@ interface LoadingMarkProps {
  * 아이콘 자체는 장식용이라 `alt=""`로 두고, 접근성 텍스트는 `role="status" aria-live="polite"`
  * 컨테이너 안의 별도 텍스트(`label` prop 또는 `sr-only` 기본 문구)로 제공한다.
  */
-export function LoadingMark({ size = 36, label }: LoadingMarkProps) {
+export function LoadingMark({ size = 36, label, announce = true }: LoadingMarkProps) {
   return (
-    <div role="status" aria-live="polite" className="inline-flex items-center gap-2">
+    <div
+      role={announce ? "status" : undefined}
+      aria-live={announce ? "polite" : undefined}
+      className="inline-flex items-center gap-2"
+    >
       <img
         src={loadingMarkSrc}
         alt=""

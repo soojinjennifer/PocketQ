@@ -5,6 +5,14 @@ import { z } from "zod";
  * 본문에 amount 같은 가격 값을 넣어도 무시된다(L1 §8 "금액은 항상 서버가 계산").
  */
 
+/** "YYYY-MM-DD"가 실제 달력 날짜인지(2026-02-30 등 거부). */
+function isCalendarDate(value: string): boolean {
+  const [year, month, day] = value.split("-").map(Number);
+  if (year === undefined || month === undefined || day === undefined) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
 export const ageDeclarationSchema = z.object({
   declaration: z.enum(["adult_19_plus", "minor_under_19"]),
 });
@@ -19,7 +27,7 @@ export const checkoutStartSchema = z.object({
   planId: z.literal("basic_monthly"),
   agreeRecurring: z.literal(true),
   agreeTermsRefund: z.literal(true),
-  shownNextBillingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  shownNextBillingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCalendarDate, { message: "존재하지 않는 날짜입니다." }),
 });
 
 export const checkoutConfirmSchema = z.object({

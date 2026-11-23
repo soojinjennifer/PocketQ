@@ -65,7 +65,7 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 | `BILLING_ENCRYPTION_KEY` | base64 32바이트 무작위 값 | 빌링키·보호자 연락처 암호화. **한 번 정하면 바꾸지 않는다**(바꾸면 저장된 빌링키를 못 연다). 생성 명령은 아래 절 참고 |
 | `BILLING_WEB_ORIGIN` | `https://pocketq.groundmoyo.com` | successUrl·failUrl·보호자 링크의 origin(끝 슬래시 없음) |
 | `GUARDIAN_NOTIFIER` | **설정하지 않음** | 운영 메일 발송 업체(Q19) 확정 전까지 비운다 → 만 19세 미만 보호자 동의 요청은 503. `dev-outbox`는 운영에서 무시된다 |
-| `TRUST_PROXY_HOPS` | 설정하지 않음(기본) / Render 프록시 홉 수 확인 후 `1` | 보호자 공개 링크의 IP 제한이 실제 IP 기준이 되게 한다. 비우면 기존 동작(프록시 IP 기준). Render 홉 수는 **확인 필요** |
+| `TRUST_PROXY_HOPS` | **결제를 열기 전 필수** — Render 홉 수 확인 후 정수(아래 "결제 열기" 2단계) | 비우면 기존 동작(trust proxy 미설정): `req.ip`가 Render 프록시 IP가 되어 ① 정기결제·보호자 동의 증빙 IP가 프록시 IP로 기록되고 ② 보호자 공개 링크 IP 제한(20회/10분)을 모든 이용자가 함께 써 한 사람의 시도로 다른 보호자가 429를 받는다. 결제 env가 유효한데 비어 있으면 서버가 기동 시 경고 1회(`[billing] … TRUST_PROXY_HOPS가 없습니다`) |
 
 ### `pocketq-web` (Static Site)
 
@@ -213,9 +213,9 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
 ### 적용 순서
 
 1. **스키마**: `supabase/migrations/20261201000000_billing_phase2_schema.sql`을 SQL Editor에 붙여넣어 실행(한 트랜잭션, 재실행 안전).
-   `billing_settings` 열기 컬럼 5개(모두 null = 닫힘), `profiles.age_declaration·age_declared_at`, `guardian_consents` 컬럼 7개(철회 토큰 해시·재발송·이름 시도·마스킹 연락처·철회 증빙), `payment_orders.order_name` + 사용자별 진행 중 주문 1건 인덱스, `billing_checkout_sessions`(RLS·권한 회수), RPC 4개(service_role만 실행), 1단계 제약 `subscriptions_toss_anchor_after_first_payment` 보정(결제 기준일 없는 expired 허용 — 보호자 철회로 incomplete → expired).
+   `billing_settings` 열기 컬럼 5개(모두 null = 닫힘), `profiles.age_declaration·age_declared_at`, `guardian_consents` 컬럼 7개(철회 토큰 해시·재발송·이름 시도·마스킹 연락처·철회 증빙), `payment_orders.order_name` + 사용자별 진행 중 주문 1건 인덱스, `billing_checkout_sessions`(RLS·권한 회수), RPC 5개(service_role만 실행, 보호자 이름 오답 원자적 증가 포함), 1단계 제약 `subscriptions_toss_anchor_after_first_payment` 보정(결제 기준일 없는 expired 허용 — 보호자 철회로 incomplete → expired).
 2. **검증**: `supabase/checks/billing_phase2_verify.sql`의 W1~W7을 블록별로 실행(W5~W7은 `<회원 uuid>`를 실제 id로 바꿔 실행, 모두 rollback).
-   - W1 새 컬럼 15행 / W2 열기 컬럼 모두 null / W3 새 테이블 RLS on·권한 없음·정책 0, RPC 4개 authenticated·anon 실행 불가·service_role 가능·security definer
+   - W1 새 컬럼 15행 / W2 열기 컬럼 모두 null / W3 새 테이블 RLS on·권한 없음·정책 0, RPC 5개 authenticated·anon 실행 불가·service_role 가능·security definer
    - W4 authenticated로 RPC·세션 테이블 → `42501` / W5 진행 중 주문 2건 → `23505` / W6 열린 세션 2개 → `23505` / W7 incomplete → expired 허용, 결제 기준일 없는 active는 `23514`
 3. **API 배포**(`pocketq-api`): 이때는 `BILLING_CHECKOUT_ENABLED`를 넣지 않는다. 동작 변화는 `GET /api/billing/status`에 `checkoutAvailable: false`가 붙는 것뿐.
 4. **웹 배포**(`pocketq-web`): 2단계 웹(설정·구독 신청 화면)은 `checkoutAvailable`이 false면 구독 신청 진입점을 그리지 않는다.
@@ -240,8 +240,14 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
 ### 결제 열기 (12/29 최종 점검 때, 오너)
 
 1. 약관 v1.2·개정 처리방침이 시행됐는지 확인(L1 §7.3 — 시행 전에는 결제·보호자 정보를 수집하지 않는다).
-2. `pocketq-api` 환경변수: `TOSS_SECRET_KEY`/`TOSS_CLIENT_KEY`(계약 후 live 키면 `TOSS_LIVE_KEYS_ALLOWED=true`도), `BILLING_ENCRYPTION_KEY`, `BILLING_WEB_ORIGIN=https://pocketq.groundmoyo.com`, `BILLING_CHECKOUT_ENABLED=true` → 재배포. 키가 틀리면 서버는 정상 기동하고 결제만 닫히며 로그에 `[billing] … 결제를 닫습니다(이유: …)`가 남는다(키 값은 남지 않는다).
-3. SQL Editor에서 고지 문구·버전·열 시각을 넣는다:
+2. **`TRUST_PROXY_HOPS` 확인·설정(필수)**. 미설정이면 동의 증빙 IP가 프록시 IP로 남고 보호자 링크 IP 제한이 전원 공용이 된다(위 환경변수 표).
+   - 홉 수 확인: Render 공식 문서에서 Web Service 앞단 프록시가 `X-Forwarded-For`를 몇 단계 붙이는지 확인한다(현재 **확인 필요** — 일반적으로 1).
+   - 우선 `TRUST_PROXY_HOPS=1`로 3단계와 함께 배포한다.
+   - 실측(4단계로 연 **직후, 공지 전**): 본인 기기 공인 IP(예: 검색창 "내 IP")를 확인 → 오너 테스트 계정으로 구독 신청 시작(start) 1회(카드 등록창은 닫아도 된다) →
+     SQL Editor에서 `select ip from subscription_consents order by consented_at desc limit 1;`이 본인 공인 IP와 같은지 본다.
+     Render 내부 주소(10.x 등)가 나오면 값을 1 올려 재배포하고 다시 확인한다. 맞을 때까지 공지하지 않는다(필요하면 5단계로 잠시 닫는다).
+3. `pocketq-api` 환경변수: `TOSS_SECRET_KEY`/`TOSS_CLIENT_KEY`(계약 후 live 키면 `TOSS_LIVE_KEYS_ALLOWED=true`도), `BILLING_ENCRYPTION_KEY`, `BILLING_WEB_ORIGIN=https://pocketq.groundmoyo.com`, `BILLING_CHECKOUT_ENABLED=true` → 재배포. 키가 틀리면 서버는 정상 기동하고 결제만 닫히며 로그에 `[billing] … 결제를 닫습니다(이유: …)`가 남는다(키 값은 남지 않는다).
+4. SQL Editor에서 고지 문구·버전·열 시각을 넣는다:
    ```sql
    update billing_settings set
      paid_terms_version   = '<약관 버전, 예 v1.2>',
@@ -251,7 +257,7 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
      checkout_opens_at    = '2026-12-29 00:00+09';   -- 이 시각부터 열린다
    ```
    서버가 60초 캐시하므로 **늦어도 60초 뒤** 반영된다. `GET /api/billing/status`의 `checkoutAvailable`이 true가 되는지 확인.
-4. **긴급 닫기**: `update billing_settings set checkout_opens_at = null;`(60초 안에 닫힘) 또는 `BILLING_CHECKOUT_ENABLED`를 지우고 재배포. 닫혀도 이미 결제한 구독의 이용 권한은 그대로다(판정은 1단계 `getEntitlement`).
+5. **긴급 닫기**: `update billing_settings set checkout_opens_at = null;`(60초 안에 닫힘) 또는 `BILLING_CHECKOUT_ENABLED`를 지우고 재배포. 닫혀도 이미 결제한 구독의 이용 권한은 그대로다(판정은 1단계 `getEntitlement`).
 
 ### 장애·운영 메모
 

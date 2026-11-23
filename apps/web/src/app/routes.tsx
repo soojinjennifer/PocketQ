@@ -1,4 +1,4 @@
-import type { RouteObject } from "react-router";
+import { Outlet, type RouteObject } from "react-router";
 import { ProtectedRoute } from "../features/auth/ProtectedRoute";
 import { PublicOnlyRoute } from "../features/auth/PublicOnlyRoute";
 import { CameraPreviewGuard } from "../features/problem-input/CameraPreviewGuard";
@@ -12,14 +12,19 @@ import { NotFoundPage } from "../pages/not-found/NotFoundPage";
 import { RegisterPage } from "../pages/register/RegisterPage";
 import { SolveLandscapePage } from "../pages/solve/landscape/SolveLandscapePage";
 import { SolvePencilcanvasPage } from "../pages/solve/pencilcanvas/SolvePencilcanvasPage";
+import { CheckoutReturnPage } from "../pages/billing/CheckoutReturnPage";
+import { SubscribePage } from "../pages/billing/SubscribePage";
+import { GuardianConsentPage } from "../pages/guardian-consent/GuardianConsentPage";
+import { GuardianRevokePage } from "../pages/guardian-consent/GuardianRevokePage";
+import { SettingsPage } from "../pages/settings/SettingsPage";
+import { ViewportGuard } from "../shared/ui/viewport-guard/ViewportGuard";
 import { IndexRedirect } from "./IndexRedirect";
 import { ProblemInputRoute } from "./ProblemInputRoute";
 
 /**
- * 확정 라우트 트리(단일 소스). `router.tsx`(브라우저 실행)와 테스트(메모리 라우터)가
- * 동일한 이 배열을 공유해 라우트 정의가 중복되지 않게 한다.
+ * 앱 화면(iPad 가로 전용 안내 대상). 경로 없는 레이아웃 라우트 `<ViewportGuard><Outlet/></ViewportGuard>`가 감싼다(결제 Phase 2 F1·Q-O2).
  */
-export const routeConfig: RouteObject[] = [
+const appRoutes: RouteObject[] = [
   {
     path: "/",
     element: <IndexRedirect />,
@@ -53,6 +58,39 @@ export const routeConfig: RouteObject[] = [
     element: (
       <ProtectedRoute>
         <MyPage />
+      </ProtectedRoute>
+    ),
+  },
+  // 결제 Phase 2 — 설정·구독 신청·카드 등록 복귀(L1 §4.2·§4.3). 복귀 화면은 비로그인이면 로그인 후 같은 URL로 돌아온다(F7).
+  {
+    path: "/settings",
+    element: (
+      <ProtectedRoute>
+        <SettingsPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/billing/subscribe",
+    element: (
+      <ProtectedRoute>
+        <SubscribePage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/billing/checkout/success",
+    element: (
+      <ProtectedRoute>
+        <CheckoutReturnPage mode="success" />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/billing/checkout/fail",
+    element: (
+      <ProtectedRoute>
+        <CheckoutReturnPage mode="fail" />
       </ProtectedRoute>
     ),
   },
@@ -108,4 +146,23 @@ export const routeConfig: RouteObject[] = [
     path: "*",
     element: <NotFoundPage />,
   },
+];
+
+/**
+ * 확정 라우트 트리(단일 소스). `router.tsx`(브라우저 실행)와 테스트(메모리 라우터)가
+ * 동일한 이 배열을 공유해 라우트 정의가 중복되지 않게 한다.
+ *
+ * 보호자 동의·철회 화면만 ViewportGuard 바깥 형제다 — 보호자는 휴대폰으로 메일 링크를 연다(Q-O2). 로그인 없이 토큰으로 연다.
+ */
+export const routeConfig: RouteObject[] = [
+  {
+    element: (
+      <ViewportGuard>
+        <Outlet />
+      </ViewportGuard>
+    ),
+    children: appRoutes,
+  },
+  { path: "/guardian-consent/:token", element: <GuardianConsentPage /> },
+  { path: "/guardian-consent/revoke/:token", element: <GuardianRevokePage /> },
 ];

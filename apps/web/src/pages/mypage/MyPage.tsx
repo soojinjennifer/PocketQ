@@ -20,17 +20,12 @@ import { useProblemHistoryDetail } from "../../features/learning-history/useProb
 import { useProblemHistoryList } from "../../features/learning-history/useProblemHistoryList";
 import { bulkDeleteProblemHistory } from "../../shared/api/problemHistory";
 import { deriveWorkLineJudgments } from "../../shared/lib/solve/deriveWorkLineJudgments";
+import { AppHeader } from "../../shared/ui/app-header/AppHeader";
 import { Button } from "../../shared/ui/button/Button";
 import { FilterPill } from "../../shared/ui/filter-pill/FilterPill";
 import { LoadingMark } from "../../shared/ui/loading-mark/LoadingMark";
-import { Logo } from "../../shared/ui/logo/Logo";
 import { Modal } from "../../shared/ui/modal/Modal";
-import { NavTabBar } from "../../shared/ui/nav-tab-bar/NavTabBar";
-
-const NAV_TABS = [
-  { id: "solve", label: "문제풀기" },
-  { id: "mypage", label: "마이페이지" },
-];
+import { SettingsButton } from "../../shared/ui/settings-button/SettingsButton";
 
 /** 필터 Pill의 "전체"(필터 해제) 항목. 실제 태그 이름과 겹치지 않도록 별도 sentinel 값을 쓴다. */
 const ALL_TAGS = "__all__";
@@ -201,20 +196,8 @@ export function MyPage() {
   return (
     <div className="bg-bg-canvas min-h-dvh">
       {/* 오버레이가 열린 동안 배경(header·main)은 inert — Tab·VoiceOver가 대화상자 밖으로 나가지 않는다(§18.13, JS 트랩 없음). */}
-      <header ref={headerRef} inert={selectedProblemId !== null} className="relative flex items-center justify-center px-6 pt-6 pb-4">
-        <div className="absolute top-6 left-6">
-          <Logo size="small" />
-        </div>
-        <NavTabBar
-          items={NAV_TABS}
-          activeId="mypage"
-          onSelect={(id) => {
-            if (id !== "mypage") {
-              void navigate("/solve/pencilcanvas");
-            }
-          }}
-        />
-      </header>
+      {/* 결제 Phase 2: 헤더는 설정·구독 신청 화면과 공유(`AppHeader`), 오른쪽 위에 설정 버튼(Figma 488:4, Q-O11 항상 노출). */}
+      <AppHeader ref={headerRef} inert={selectedProblemId !== null} activeId="mypage" trailing={<SettingsButton />} />
 
       <main inert={selectedProblemId !== null} className="mx-auto flex w-full max-w-[760px] flex-col gap-4 px-6 pb-10">
         {/* 결제 Phase 1: 무료 운영·체험 안내(서버 문구, 안내할 것이 없으면 렌더링 없음). */}

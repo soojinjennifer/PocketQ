@@ -10,7 +10,10 @@ const FOCUS_STYLE =
 
 // `shrink-0`: 마이페이지 필터 행(가로 스크롤 컨테이너) 안에서 Pill이 눌려 찌그러지지 않도록 한다
 // — `flex-wrap` 컨테이너에서 쓰여도 줄바꿈 여부에는 영향이 없어 안전하다.
-const BASE_STYLE = `inline-flex shrink-0 items-center justify-center rounded-full px-[16px] py-[7px] text-[15px] font-[590] ${FOCUS_STYLE}`;
+/** 필터 Pill 모양(포커스·색 제외). 결제 화면의 관계 선택 pill(`ChoiceGroup` pill)이 같은 모양을 쓴다. */
+export const FILTER_PILL_SHAPE =
+  "inline-flex shrink-0 items-center justify-center rounded-full px-[16px] py-[7px] text-[15px] font-[590]";
+const BASE_STYLE = `${FILTER_PILL_SHAPE} ${FOCUS_STYLE}`;
 
 /**
  * Figma `4 · MyPage` 필터 Pill 행(node `40:56`) 실측 스타일. 선택 상태는 브랜드 채움

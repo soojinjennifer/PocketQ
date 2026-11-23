@@ -201,6 +201,18 @@ describe("⑫ 보호자 공개 링크", () => {
     expect((await decide(token, "approve", "김보호")).status).toBe(410);
   });
 
+  it("LOW-1 병렬 오답 30건 → 하나씩 세어 5회째 만료(400 4건, 나머지 410)", async () => {
+    // IP 제한(20회/10분)과 분리하려고 요청마다 다른 IP(trust proxy 1홉)
+    h = createHarness({ trustProxyHops: 1 });
+    h.store.addUser(MINOR, { trialEndsAt: kst("2026-11-27T10:00"), email: STUDENT_EMAIL, nickname: "중학생" });
+    const token = await minorRequested();
+    const responses = await Promise.all(Array.from({ length: 30 }, (_, i) => decide(token, "approve", "이보호", `198.51.100.${i + 1}`)));
+    const statuses = responses.map((r) => r.status);
+    expect(statuses.filter((code) => code === 400)).toHaveLength(4);
+    expect(statuses.filter((code) => code === 410)).toHaveLength(26);
+    expect(h.store.guardians()[0]).toMatchObject({ status: "expired", nameAttempts: 5 });
+  });
+
   it("승인 → 같은 조건으로 결제 가능, 동의 기록 연결 / 토큰 재사용 409 / 철회 → cancel_scheduled", async () => {
     const token = await minorRequested();
     const approved = await decide(token, "approve", " 김보호 ");

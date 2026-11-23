@@ -22,6 +22,7 @@ vi.mock("@supabase/supabase-js", () => ({
 }));
 
 const { evaluateCheckoutConfig } = await import("./checkoutAvailability");
+const { sha256Hex } = await import("./tokens");
 
 // 전역 rate limiter(사용자당 분당 30회)에 걸리지 않게 테스트마다 다른 사용자 id를 쓴다(figuresStage5 테스트와 같은 방식).
 let userSeq = 0;
@@ -486,6 +487,95 @@ describe("⑦ 응답 유실", () => {
     const res = await confirm("tok-adult", second.checkoutId, "auth-key-RAW-0013", second.customerKey);
     expect(res.status).toBe(502);
     expect(res.body.error.code).toBe("billing_provider_error");
+  });
+});
+
+describe("MEDIUM-1 세션 고착 방지·회복 (장애 주입)", () => {
+  it("빌링키 발급 후 저장소 오류 → 500, 세션 started로 해제 → 같은 authKey 재확인은 재발급 없이 이어서 성공(청구 1회)", async () => {
+    const { checkoutId, customerKey } = await adultStarted();
+    h.store.failNext.createIncompleteSubscription = true;
+    const failed = await confirm("tok-adult", checkoutId, "auth-key-RAW-M1a", customerKey);
+    expect(failed.status).toBe(500);
+    const session = h.store.sessions().find((row) => row.id === checkoutId);
+    expect(session?.status).toBe("started");
+    expect(session?.billingMethodId).not.toBeNull();
+    expect(h.toss.calls.charge).toHaveLength(0);
+
+    const recovered = await confirm("tok-adult", checkoutId, "auth-key-RAW-M1a", customerKey);
+    expect(recovered.status).toBe(200);
+    expect(recovered.body.outcome).toBe("succeeded");
+    expect(h.toss.calls.issue).toHaveLength(1);
+    expect(h.toss.actualCharges).toBe(1);
+    expect(h.store.methods()).toHaveLength(1);
+  });
+
+  it("승인 후 RPC 실패 → 500, 주문 unknown·세션 processing → 같은 authKey 재확인이 조회로 성공 반영(재청구 0)", async () => {
+    const { checkoutId, customerKey } = await adultStarted();
+    h.store.failNext.applyInitialPayment = true;
+    const failed = await confirm("tok-adult", checkoutId, "auth-key-RAW-M1b", customerKey);
+    expect(failed.status).toBe(500);
+    expect(h.store.orders()[0]?.status).toBe("unknown");
+    expect(h.store.sessions().find((row) => row.id === checkoutId)?.status).toBe("processing");
+    expect(h.toss.actualCharges).toBe(1);
+
+    const recovered = await confirm("tok-adult", checkoutId, "auth-key-RAW-M1b", customerKey);
+    expect(recovered.body.outcome).toBe("succeeded");
+    expect(h.toss.calls.charge).toHaveLength(1);
+    expect(h.toss.calls.lookup).toHaveLength(1);
+    expect(h.store.subscriptions()[0]?.status).toBe("active");
+  });
+
+  it("승인 후 서버가 죽어 confirming에 고착(주문 pending) → 2분 전엔 인수 안 함, 2분 뒤 재확인이 인수해 조회로 성공(재청구 0)", async () => {
+    const { checkoutId, customerKey } = await adultStarted();
+    h.store.failNext.applyInitialPayment = true;
+    await confirm("tok-adult", checkoutId, "auth-key-RAW-M1c", customerKey);
+    // 해제도 못 하고 죽은 상황을 만든다: 세션 confirming, 주문 pending
+    const order = h.store.orders()[0];
+    h.store.patchOrder(order?.id ?? "", { status: "pending" });
+    h.store.patchSession(checkoutId, { status: "confirming", result: null, updatedAt: h.now() });
+
+    // 2분 뒤 여러 탭이 동시에 재확인해도 하나만 인수하고 청구는 그대로 1회
+    h.setNow(new Date(h.now().getTime() + 3 * 60 * 1000));
+    const responses = await Promise.all([1, 2, 3].map(() => confirm("tok-adult", checkoutId, "auth-key-RAW-M1c", customerKey)));
+    expect(responses.map((r) => (r.body as { outcome: string }).outcome)).toContain("succeeded");
+    expect(h.toss.actualCharges).toBe(1);
+    expect(h.toss.calls.charge).toHaveLength(1);
+    expect(h.toss.calls.issue).toHaveLength(1);
+    expect(h.store.subscriptions()[0]?.status).toBe("active");
+    const again = await confirm("tok-adult", checkoutId, "auth-key-RAW-M1c", customerKey);
+    expect(again.body.outcome).toBe("succeeded");
+  });
+
+  it("빌링키 발급 전 고착(confirming, 주문 없음) → 2분 뒤 인수해 처음부터 진행, start도 다시 가능", async () => {
+    const { checkoutId, customerKey } = await adultStarted();
+    h.store.patchSession(checkoutId, { status: "confirming", authKeyHash: sha256Hex("auth-key-RAW-M1d"), updatedAt: h.now() });
+    h.setNow(new Date(h.now().getTime() + 3 * 60 * 1000));
+    const res = await confirm("tok-adult", checkoutId, "auth-key-RAW-M1d", customerKey);
+    expect(res.body.outcome).toBe("succeeded");
+    expect(h.toss.actualCharges).toBe(1);
+  });
+
+  it("고착 세션 인수 전에도 customerKey를 검사한다", async () => {
+    const { checkoutId } = await adultStarted();
+    h.store.patchSession(checkoutId, { status: "confirming", authKeyHash: sha256Hex("auth-key-RAW-M1e"), updatedAt: h.now() });
+    h.setNow(new Date(h.now().getTime() + 3 * 60 * 1000));
+    const res = await confirm("tok-adult", checkoutId, "auth-key-RAW-M1e", "99999999-9999-4999-8999-999999999999");
+    expect(res.status).toBe(403);
+    expect(h.toss.calls.issue).toHaveLength(0);
+  });
+});
+
+describe("LOW-2 다음 결제일 형식", () => {
+  it.each(["2026-02-30", "2027-13-01", "2027-04-31", "2027-1-10"])("%s → 400 validation_error", async (date) => {
+    await declare("tok-adult", "adult_19_plus");
+    const res = await startCheckout("tok-adult", { ...START_BODY, shownNextBillingDate: date });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("validation_error");
+  });
+
+  it("윤년 2028-02-29는 통과", async () => {
+    await declare("tok-adult", "adult_19_plus");
+    expect((await startCheckout("tok-adult", { ...START_BODY, shownNextBillingDate: "2028-02-29" })).status).toBe(200);
   });
 });
 

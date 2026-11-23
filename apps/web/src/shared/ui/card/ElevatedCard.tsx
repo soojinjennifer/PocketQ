@@ -18,8 +18,10 @@ interface ElevatedCardProps extends Omit<HTMLAttributes<HTMLElement>, "className
  * 결과 패널·WORK/DIAG/RESUME 카드·그림 카드가 공유한다(`docs/FIGURE_DESIGN.md` §17.10, D-6).
  * 값은 이전 `ELEVATED_CARD_STYLE` 상수와 같다(시각 변화 0 — 클래스 토큰 집합 동일).
  */
-export const ELEVATED_CARD_SURFACE =
-  "bg-bg-elevated rounded-[14px] p-4 drop-shadow-[0px_2px_0px_rgba(35,43,56,0.18),0px_7px_13px_rgba(35,43,56,0.11)]";
+/** Figma `Elevation/Card` 그림자만. 결제 화면의 ChoiceCard(연령 선택)가 같은 그림자를 쓴다(결제 Phase 2 디자인 사전 검토). */
+export const ELEVATED_CARD_SHADOW = "drop-shadow-[0px_2px_0px_rgba(35,43,56,0.18),0px_7px_13px_rgba(35,43,56,0.11)]";
+
+export const ELEVATED_CARD_SURFACE = `bg-bg-elevated rounded-[14px] p-4 ${ELEVATED_CARD_SHADOW}`;
 
 export function ElevatedCard({ as: Tag = "div", className, children, ...rest }: ElevatedCardProps) {
   return (

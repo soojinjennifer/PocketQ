@@ -53,4 +53,12 @@ describe("LoadingMark", () => {
     const img = screen.getByRole("status").querySelector("img");
     expect(img).toHaveStyle({ width: "auto", height: "36px" });
   });
+
+  it("announce={false}면 role·aria-live 없이 그린다(조상 상태 영역 한 곳에서만 알림, 결제 처리 중)", () => {
+    const { container } = render(<LoadingMark size={115} announce={false} />);
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(container.querySelector("[aria-live]")).toBeNull();
+    expect(container.querySelector("img")).toHaveStyle({ height: "115px" });
+  });
 });

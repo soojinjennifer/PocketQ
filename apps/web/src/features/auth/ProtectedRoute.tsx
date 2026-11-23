@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { Spinner } from "../../shared/ui/spinner/Spinner";
+import { sanitizeReturnTo } from "./returnTo";
 import { hasSignupConsent } from "./signupConsent";
 import { SignupConsentGate } from "./SignupConsentGate";
 import { useAuth } from "./useAuth";
@@ -21,13 +22,16 @@ interface ProtectedRouteProps {
 export function ProtectedRoute({ children }: ProtectedRouteProps) {
   const { status, user } = useAuth();
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
   const [consentedUserId, setConsentedUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      void navigate("/login", { replace: true });
+      // 결제 Phase 2 F7: `/billing/` 경로만 로그인 후 같은 URL(쿼리 포함)로 돌아오게 state로 넘긴다. 나머지는 기존 그대로.
+      const returnTo = sanitizeReturnTo(`${pathname}${search}`);
+      void navigate("/login", returnTo ? { replace: true, state: { returnTo } } : { replace: true });
     }
-  }, [status, navigate]);
+  }, [status, navigate, pathname, search]);
 
   if (status === "loading") {
     return (

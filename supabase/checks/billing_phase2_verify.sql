@@ -21,7 +21,7 @@ order by table_name, column_name;
 select checkout_opens_at, paid_terms_version, refund_policy_version, refund_notice, refund_policy_url from billing_settings;
 
 -- W3. 새 테이블 RLS·권한 — 기대: rls_on = true, auth_any = false, anon_any = false, policies = 0
---     RPC 실행 권한 — 기대: 4행 모두 auth_exec = false, anon_exec = false, service_exec = true, security_definer = true
+--     RPC 실행 권한 — 기대: 5행 모두 auth_exec = false, anon_exec = false, service_exec = true, security_definer = true
 select
   c.relname as table_name,
   c.relrowsecurity as rls_on,
@@ -41,7 +41,8 @@ select
 from pg_proc p
 join pg_namespace n on n.oid = p.pronamespace
 where n.nspname = 'public'
-  and p.proname in ('billing_apply_initial_payment', 'billing_mark_payment_failed', 'billing_guardian_decide', 'billing_guardian_revoke')
+  and p.proname in ('billing_apply_initial_payment', 'billing_mark_payment_failed', 'billing_guardian_decide', 'billing_guardian_revoke',
+                    'billing_guardian_name_mismatch')
 order by p.proname;
 
 -- W4. authenticated 역할로 RPC 실행 — 기대: 각 문장이 "permission denied for function"(42501)로 실패. 한 문장씩 실행한다.
@@ -53,6 +54,11 @@ rollback;
 begin;
 set local role authenticated;
 select public.billing_apply_initial_payment(gen_random_uuid(), 'x', now(), now() + interval '1 month', 1, '{}'::jsonb);  -- 기대: ERROR 42501
+rollback;
+
+begin;
+set local role authenticated;
+select public.billing_guardian_name_mismatch(gen_random_uuid(), 5);   -- 기대: ERROR 42501
 rollback;
 
 begin;

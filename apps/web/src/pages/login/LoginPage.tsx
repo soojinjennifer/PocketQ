@@ -1,9 +1,10 @@
 import type { User } from "@supabase/supabase-js";
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { useAuthActions, type OAuthProvider } from "../../features/auth/useAuthActions";
 import { PasswordResetModal } from "../../features/auth/PasswordResetModal";
 import { getPostAuthDestination } from "../../features/auth/postAuthDestination";
+import { readReturnToState } from "../../features/auth/returnTo";
 import { useAuth } from "../../features/auth/useAuth";
 import { Button } from "../../shared/ui/button/Button";
 import { InputGroup } from "../../shared/ui/input/Input";
@@ -40,6 +41,7 @@ type LoginModalState =
  */
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const {
     signInWithEmail,
     signInWithOAuth,
@@ -274,7 +276,8 @@ export function LoginPage() {
           actionLabel="계속하기"
           onAction={() => {
             setHoldPublicRedirect(false);
-            void navigate(getPostAuthDestination(modalState.user), { replace: true });
+            // 결제 Phase 2 F7: 보호 라우트가 넘긴 `/billing/` 복귀 경로가 있으면 그쪽으로(허용 목록 검사), 없으면 기존 목적지.
+            void navigate(readReturnToState(location.state) ?? getPostAuthDestination(modalState.user), { replace: true });
           }}
         />
       ) : null}

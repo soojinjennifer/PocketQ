@@ -89,6 +89,8 @@ export interface CheckoutSessionRecord {
   result: CheckoutResult | null;
   expiresAt: Date;
   createdAt: Date;
+  /** 마지막 변경 시각(DB 트리거가 매 UPDATE마다 now()로 바꾼다). confirming 고착 판단에 쓴다. */
+  updatedAt: Date;
 }
 
 export interface NewConsent {
@@ -191,6 +193,7 @@ export interface BillingCheckoutRepository {
   /** 새 카드를 active로 넣고 같은 사용자의 이전 active 카드를 replaced로 바꾼다. */
   insertBillingMethod(input: NewBillingMethod): Promise<BillingMethodRecord>;
   findInflightOrder(userId: string): Promise<PaymentOrderRecord | null>;
+  getOrder(orderUuid: string): Promise<PaymentOrderRecord | null>;
   /** 23505(진행 중 주문 1건 F3, 같은 기간 주문)면 conflict. */
   createOrder(input: NewOrder): Promise<{ order: PaymentOrderRecord } | { conflict: true }>;
   insertAttempt(paymentOrderUuid: string, idempotencyKey: string): Promise<string>;
@@ -210,6 +213,11 @@ export interface BillingCheckoutRepository {
   getSession(id: string): Promise<CheckoutSessionRecord | null>;
   /** CAS: started이고 만료 전인 본인 세션만 confirming으로 바꾸고 authKey 해시를 기록한다. 0행이면 null. */
   claimSession(id: string, userId: string, authKeyHash: string, now: Date): Promise<CheckoutSessionRecord | null>;
+  /**
+   * 고착된 confirming 세션 인수(CAS): 같은 authKey 해시이고 updated_at < staleBefore인 confirming 세션만 다시 잡는다.
+   * UPDATE가 updated_at을 now()로 바꾸므로 동시에 인수하려는 요청 중 하나만 1행을 받는다. 0행이면 null.
+   */
+  takeOverStaleSession(id: string, userId: string, authKeyHash: string, staleBefore: Date): Promise<CheckoutSessionRecord | null>;
   updateSession(id: string, patch: SessionPatch): Promise<void>;
   updateSessionsForOrder(orderUuid: string, patch: { status: CheckoutSessionStatus; result: CheckoutResult }): Promise<void>;
 }
@@ -275,7 +283,7 @@ function isCheckoutResult(value: unknown): value is CheckoutResult {
 const SUBSCRIPTION_COLUMNS = "id,user_id,plan_id,provider,status,billing_method_id,current_period_end";
 const ORDER_COLUMNS = "id,order_id,user_id,subscription_id,kind,period_start,period_end,amount,order_name,status,created_at";
 const SESSION_COLUMNS =
-  "id,user_id,consent_id,kind,status,auth_key_hash,billing_method_id,subscription_id,payment_order_id,result,expires_at,created_at";
+  "id,user_id,consent_id,kind,status,auth_key_hash,billing_method_id,subscription_id,payment_order_id,result,expires_at,created_at,updated_at";
 const METHOD_COLUMNS = "id,user_id,billing_key_encrypted,card_company,card_number_masked,card_type,status";
 
 function mapSubscription(row: Record<string, unknown>): SubscriptionRecord {
@@ -321,6 +329,7 @@ function mapSession(row: Record<string, unknown>): CheckoutSessionRecord {
     result: isCheckoutResult(result) ? result : null,
     expiresAt: requireDate(row["expires_at"], "billing_checkout_sessions.expires_at"),
     createdAt: requireDate(row["created_at"], "billing_checkout_sessions.created_at"),
+    updatedAt: requireDate(row["updated_at"], "billing_checkout_sessions.updated_at"),
   };
 }
 
@@ -540,6 +549,12 @@ export function createBillingCheckoutRepository(
       return row ? mapOrder(row) : null;
     },
 
+    async getOrder(orderUuid) {
+      const { data, error } = await getClient().from("payment_orders").select(ORDER_COLUMNS).eq("id", orderUuid).maybeSingle();
+      if (error) throw error;
+      return data ? mapOrder(asRow(data)) : null;
+    },
+
     async createOrder(input) {
       const { data, error } = await getClient()
         .from("payment_orders")
@@ -755,6 +770,21 @@ export function createBillingCheckoutRepository(
         if (isUniqueViolation(error)) return null;
         throw error;
       }
+      const row = Array.isArray(data) && data.length > 0 ? asRow(data[0]) : null;
+      return row ? mapSession(row) : null;
+    },
+
+    async takeOverStaleSession(id, userId, authKeyHash, staleBefore) {
+      const { data, error } = await getClient()
+        .from("billing_checkout_sessions")
+        .update({ status: "confirming" })
+        .eq("id", id)
+        .eq("user_id", userId)
+        .eq("status", "confirming")
+        .eq("auth_key_hash", authKeyHash)
+        .lt("updated_at", staleBefore.toISOString())
+        .select(SESSION_COLUMNS);
+      if (error) throw error;
       const row = Array.isArray(data) && data.length > 0 ? asRow(data[0]) : null;
       return row ? mapSession(row) : null;
     },

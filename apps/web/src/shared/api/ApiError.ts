@@ -7,12 +7,18 @@ import type { ErrorCode } from "shared-types";
 export class ApiError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
+  /**
+   * 서버가 붙인 추가 정보(`{ error: { details } }`, 결제 Phase 2 — 예: `resendAvailableAt`, `remainingAttempts`,
+   * `consentRequired`, `state`). 없으면 undefined. 기존 사용처는 이 값을 읽지 않는다.
+   */
+  readonly details?: Readonly<Record<string, unknown>>;
 
-  constructor(code: ErrorCode, message: string, status: number) {
+  constructor(code: ErrorCode, message: string, status: number, details?: Readonly<Record<string, unknown>>) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
+    if (details !== undefined) this.details = details;
   }
 }
 
@@ -24,6 +30,7 @@ interface ApiErrorBody {
   error?: {
     code?: unknown;
     message?: unknown;
+    details?: unknown;
   };
 }
 
@@ -36,7 +43,10 @@ export function parseApiErrorBody(body: unknown, status: number, fallbackMessage
   if (isApiErrorBody(body) && typeof body.error === "object" && body.error !== null) {
     const code = isErrorCode(body.error.code) ? body.error.code : "internal_error";
     const message = typeof body.error.message === "string" ? body.error.message : fallbackMessage;
-    return new ApiError(code, message, status);
+    const details = body.error.details;
+    return typeof details === "object" && details !== null && !Array.isArray(details)
+      ? new ApiError(code, message, status, details as Record<string, unknown>)
+      : new ApiError(code, message, status);
   }
   return new ApiError("internal_error", fallbackMessage, status);
 }

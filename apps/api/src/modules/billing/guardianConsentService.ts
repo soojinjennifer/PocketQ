@@ -242,9 +242,15 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
         throw new AppError("conflict", "이미 처리된 링크예요.", 409, { state: record.status });
       }
       if (normalizeNameForCompare(input.guardianNameConfirm) !== normalizeNameForCompare(record.guardianName)) {
-        const attempts = await guardianRepo.recordNameMismatch(record.id, record.nameAttempts, GUARDIAN_NAME_MAX_ATTEMPTS);
-        if (attempts !== null && attempts >= GUARDIAN_NAME_MAX_ATTEMPTS) throw TOKEN_EXPIRED();
-        const remaining = Math.max(GUARDIAN_NAME_MAX_ATTEMPTS - (attempts ?? record.nameAttempts + 1), 0);
+        const attempts = await guardianRepo.recordNameMismatch(record.id, GUARDIAN_NAME_MAX_ATTEMPTS);
+        // null: 그사이 pending이 아니게 됐다(병렬 오답으로 만료됐거나 결정됨).
+        if (attempts === null) {
+          const latest = await guardianRepo.findByTokenHash(record.tokenHash);
+          if (!latest || latest.status === "expired" || latest.status === "pending") throw TOKEN_EXPIRED();
+          throw new AppError("conflict", "이미 처리된 링크예요.", 409, { state: latest.status });
+        }
+        if (attempts >= GUARDIAN_NAME_MAX_ATTEMPTS) throw TOKEN_EXPIRED();
+        const remaining = GUARDIAN_NAME_MAX_ATTEMPTS - attempts;
         throw new AppError("validation_error", "보호자 이름이 요청한 정보와 달라요. 다시 확인해 주세요.", 400, { remainingAttempts: remaining });
       }
 

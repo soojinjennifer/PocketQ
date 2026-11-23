@@ -30,7 +30,8 @@ describe("개발 전용 /dev/figures 라우트", () => {
   });
 
   it("/dev/figures 라우트는 `*`(Not Found)보다 앞에 있다", () => {
-    const paths = routeConfig.map((route) => route.path);
+    // 결제 Phase 2 F1: 앱 라우트는 경로 없는 ViewportGuard 레이아웃 라우트의 children이다 — 같은 순서로 펼쳐 본다.
+    const paths = routeConfig.flatMap((route) => [route.path, ...(route.children ?? []).map((child) => child.path)]);
     const devIndex = paths.indexOf("/dev/figures");
     expect(devIndex).toBeGreaterThan(-1);
     expect(devIndex).toBeLessThan(paths.indexOf("*"));

@@ -114,6 +114,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
   const sessions: CheckoutSessionRecord[] = [];
   const guardians: GuardianRow[] = [];
   let checkoutSettings = options.checkoutSettings;
+  /** 다음 1회 호출을 실패시키는 장애 주입(테스트용). */
+  const failNext = { createIncompleteSubscription: false, applyInitialPayment: false, updateSession: false };
   let settingsReads = 0;
 
   function openSubOf(userId: string): SubscriptionRow | undefined {
@@ -158,6 +160,10 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     },
     async createIncompleteSubscription(userId, planId, billingMethodId) {
       await tick();
+      if (failNext.createIncompleteSubscription) {
+        failNext.createIncompleteSubscription = false;
+        throw new Error("injected createIncompleteSubscription failure");
+      }
       const existing = openSubOf(userId);
       if (existing) return clone(existing);
       const row: SubscriptionRow = {
@@ -192,6 +198,11 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       methods.push(row);
       for (const other of methods) if (other.userId === input.userId && other.status === "active" && other.id !== row.id) other.status = "replaced";
       return clone(row);
+    },
+    async getOrder(orderUuid) {
+      await tick();
+      const row = orders.find((o) => o.id === orderUuid);
+      return row ? clone(row) : null;
     },
     async findInflightOrder(userId) {
       await tick();
@@ -242,6 +253,10 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     },
     async applyInitialPayment(input) {
       await tick();
+      if (failNext.applyInitialPayment) {
+        failNext.applyInitialPayment = false;
+        throw new Error("injected applyInitialPayment failure");
+      }
       const order = orders.find((o) => o.id === input.orderUuid);
       if (!order || (order.status !== "pending" && order.status !== "unknown")) {
         return { applied: false, orderStatus: order?.status ?? null, subscriptionActivated: false };
@@ -344,6 +359,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         result: null,
         expiresAt: input.expiresAt,
         createdAt: clock(),
+        updatedAt: clock(),
       };
       sessions.push(row);
       return { session: clone(row) };
@@ -360,16 +376,30 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       if (!row) return null;
       row.status = "confirming";
       row.authKeyHash = authKeyHash;
+      row.updatedAt = clock();
+      return clone(row);
+    },
+    async takeOverStaleSession(id, userId, authKeyHash, staleBefore) {
+      await tick();
+      const row = sessions.find(
+        (s) => s.id === id && s.userId === userId && s.status === "confirming" && s.authKeyHash === authKeyHash && s.updatedAt.getTime() < staleBefore.getTime(),
+      );
+      if (!row) return null;
+      row.updatedAt = clock();
       return clone(row);
     },
     async updateSession(id, patch) {
       await tick();
+      if (failNext.updateSession) {
+        failNext.updateSession = false;
+        throw new Error("injected updateSession failure");
+      }
       const row = sessions.find((s) => s.id === id);
-      if (row) Object.assign(row, clone(patch));
+      if (row) Object.assign(row, clone(patch), { updatedAt: clock() });
     },
     async updateSessionsForOrder(orderUuid, patch) {
       await tick();
-      for (const row of sessions) if (row.paymentOrderId === orderUuid) Object.assign(row, clone(patch));
+      for (const row of sessions) if (row.paymentOrderId === orderUuid) Object.assign(row, clone(patch), { updatedAt: clock() });
     },
   };
 
@@ -445,11 +475,12 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       const row = guardians.find((g) => g.revokeTokenHash === revokeHash);
       return row ? clone(row) : null;
     },
-    async recordNameMismatch(id, expected, maxAttempts) {
+    async recordNameMismatch(id, maxAttempts) {
       await tick();
-      const row = guardians.find((g) => g.id === id && g.status === "pending" && g.nameAttempts === expected);
+      // RPC와 같이 원자적 증가(읽기·쓰기 사이에 await 없음).
+      const row = guardians.find((g) => g.id === id && g.status === "pending");
       if (!row) return null;
-      row.nameAttempts = expected + 1;
+      row.nameAttempts += 1;
       if (row.nameAttempts >= maxAttempts) row.status = "expired";
       return row.nameAttempts;
     },
@@ -537,6 +568,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       subscriptions.push(full);
       return full;
     },
+    failNext,
     setCheckoutSettings(next: CheckoutSettings | null): void {
       checkoutSettings = next;
     },
@@ -554,6 +586,10 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     /** 행을 직접 바꾼다(시나리오 준비용, 제약 검사 없음). */
     patchOrder(id: string, patch: Partial<PaymentOrderRecord>): void {
       const row = orders.find((o) => o.id === id);
+      if (row) Object.assign(row, patch);
+    },
+    patchSession(id: string, patch: Partial<CheckoutSessionRecord>): void {
+      const row = sessions.find((s) => s.id === id);
       if (row) Object.assign(row, patch);
     },
     patchGuardian(id: string, patch: Partial<GuardianRow>): void {

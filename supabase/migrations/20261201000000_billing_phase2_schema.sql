@@ -115,7 +115,7 @@ revoke all on table public.billing_checkout_sessions from anon, authenticated;
 grant all on table public.billing_checkout_sessions to service_role;
 
 -- ───────────────────────────────────────────────────────────────────────────
--- RPC (F4): 여러 행을 한 번에 바꾸는 상태 전이. 함수 하나 = 트랜잭션 하나.
+-- RPC (F4): 여러 행을 한 번에 바꾸는 상태 전이(와 원자적 증가). 함수 하나 = 트랜잭션 하나.
 -- security definer + search_path 고정, 실행 권한은 service_role만(public·anon·authenticated 회수).
 -- 토스 호출은 RPC 밖에서 끝낸 뒤 결과만 넘긴다 — 토스 호출 중에 잠금을 잡지 않는다.
 -- ───────────────────────────────────────────────────────────────────────────
@@ -349,13 +349,43 @@ begin
 end;
 $$;
 
+-- 보호자 이름 불일치 1회 기록(Q-O4): name_attempts를 원자적으로 +1, p_max에 닿으면 같은 UPDATE로 expired.
+-- 병렬 오답도 행 잠금으로 하나씩 센다(조건부 CAS로 하면 같은 값을 읽은 요청이 1회로 합쳐진다).
+create or replace function public.billing_guardian_name_mismatch(p_id uuid, p_max int)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_attempts int;
+  v_status text;
+begin
+  update guardian_consents
+     set name_attempts = name_attempts + 1,
+         status = case when name_attempts + 1 >= p_max then 'expired' else status end
+   where id = p_id
+     and status = 'pending'
+  returning name_attempts, status into v_attempts, v_status;
+
+  if not found then
+    select status into v_status from guardian_consents where id = p_id;
+    return jsonb_build_object('applied', false, 'status', v_status);
+  end if;
+
+  return jsonb_build_object('applied', true, 'name_attempts', v_attempts, 'status', v_status);
+end;
+$$;
+
 revoke execute on function public.billing_apply_initial_payment(uuid, text, timestamptz, timestamptz, int, jsonb) from public, anon, authenticated;
 revoke execute on function public.billing_mark_payment_failed(uuid, jsonb, text, text) from public, anon, authenticated;
 revoke execute on function public.billing_guardian_decide(text, text, text, text, text) from public, anon, authenticated;
 revoke execute on function public.billing_guardian_revoke(text, text, text) from public, anon, authenticated;
+revoke execute on function public.billing_guardian_name_mismatch(uuid, int) from public, anon, authenticated;
 grant execute on function public.billing_apply_initial_payment(uuid, text, timestamptz, timestamptz, int, jsonb) to service_role;
 grant execute on function public.billing_mark_payment_failed(uuid, jsonb, text, text) to service_role;
 grant execute on function public.billing_guardian_decide(text, text, text, text, text) to service_role;
 grant execute on function public.billing_guardian_revoke(text, text, text) to service_role;
+grant execute on function public.billing_guardian_name_mismatch(uuid, int) to service_role;
 
 commit;
