@@ -20,7 +20,7 @@ Level 0  docs/PRD_WHYMATH.md            제품 전체 PRD (최고 우선순위)
 
 ## 2. 요구사항 ID
 
-- ID는 **L0에서 정의한다.** (예: L0 §4.13의 `BILL-1` ~ `BILL-12`)
+- ID는 **L0에서 정의한다.** (예: L0 §4.13의 `BILL-1` ~ `BILL-13`)
 - L1은 문서 앞에 "요구사항 ID ↔ 상세 섹션" 표를 두어 각 ID가 어느 섹션에서 상세화되는지 밝힌다.
 - 추적성 검증(stage-qa-agent, final-qa-agent)은 L0의 ID 목록을 기준으로 하고, 수용 기준 세부는 L1을 참조한다.
 - L1에서 새 요구사항이 필요해지면 먼저 L0에 ID를 추가한다. L1에만 있는 ID는 만들지 않는다.
@@ -49,6 +49,6 @@ Level 0  docs/PRD_WHYMATH.md            제품 전체 PRD (최고 우선순위)
 
 | L1 PRD | 영역 | L0 섹션 | ID | 상태 |
 |---|---|---|---|---|
-| [L1_BILLING.md](L1_BILLING.md) | 결제·구독 (토스페이먼츠 빌링) | §4.13 | BILL-* | 초안 · plan-agent 검증 완료, 핵심 결정 반영(유료 시작 12/1), 환불 정책 등 결정 대기 ([검증 결과](L1_BILLING_REVIEW.md)) |
+| [L1_BILLING.md](L1_BILLING.md) | 결제·구독 (토스페이먼츠 빌링 · Apple 인앱결제) | §4.13 | BILL-* | 초안 · plan-agent 검증 완료, 핵심 결정 반영(유료 시작 12/30, 월 27,000원, Apple 인앱결제 — 2026-11-23), 환불 정책 등 결정 대기 ([검증 결과](L1_BILLING_REVIEW.md)) |
 
 참고: `docs/FIGURE_SPEC.md`는 L0 §4.12(FIG)의 상세 명세로, 이 구조 도입 전에 만들어져 `docs/` 바로 아래에 있다. 지금은 위치를 옮기지 않는다(참조하는 문서가 많음).

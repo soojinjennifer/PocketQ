@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import type { Grade, WorkLine } from "shared-types";
 import { diagnoseRequestSchema, diagnoseResponseSchema, type DiagnoseRequestDto } from "validation";
 import { authenticate } from "../../middleware/authenticate";
+import { requireEntitlement } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
 import { AppError } from "../../shared/errors/AppError";
@@ -78,6 +79,7 @@ export function createDiagnosisRouter(
   router.post(
     "/problems/:problemId/diagnose",
     authenticate,
+    requireEntitlement,
     rateLimiter,
     validateRequest(diagnoseRequestSchema),
     createHandleDiagnose(adapter, casClient),

@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { chatRequestSchema, chatResponseSchema, type ChatRequestDto } from "validation";
 import { authenticate } from "../../middleware/authenticate";
+import { requireEntitlement } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
 import { AppError } from "../../shared/errors/AppError";
@@ -75,6 +76,7 @@ export function createChatRouter(
   router.post(
     "/problems/:problemId/chat",
     authenticate,
+    requireEntitlement,
     rateLimiter,
     validateRequest(chatRequestSchema),
     createHandleChat(adapter, figuresEnabled),

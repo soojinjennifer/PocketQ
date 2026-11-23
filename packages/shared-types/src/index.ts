@@ -60,6 +60,8 @@ export type ErrorCode =
   | "rate_limited"
   /** 요청이 현재 리소스 상태와 충돌한다(예: 이미 가입 동의가 기록된 계정의 미동의 계정 삭제 요청, 409). */
   | "conflict"
+  /** 무료 이용(오픈 무료 운영·체험)이 끝났고 Basic 구독이 없어 새 AI 요청을 처리할 수 없다(402, L1_BILLING §3.4). */
+  | "subscription_required"
   | "internal_error";
 
 /** 이미지에서 줄 단위로 인식된 학생 풀이(WORK-2, 진단 전 인식 결과). */
@@ -425,4 +427,41 @@ export interface ResumeWorkContext {
   lines: { lineNo: number; latex: string }[];
   lastValidLine: number;
   stallLine: number | null;
+}
+
+/**
+ * 결제·구독 이용 권한 상태(L1_BILLING §3.4). 우선순위 basic_active → open_promo → trial → expired.
+ * 결제사(toss/apple)와 무관하게 같은 규칙으로 판정한다.
+ */
+export type EntitlementState = "basic_active" | "open_promo" | "trial" | "expired";
+
+/** 화면 안내 배너 종류(L1_BILLING §4.1). 무료 운영 안내 / 체험 남은 기간 / 무료 이용 종료. */
+export type BillingNoticeKind = "open_promo" | "trial" | "expired";
+
+/** 구독을 결제한 곳. 웹은 토스페이먼츠, iOS 앱은 Apple 인앱결제. */
+export type BillingProvider = "toss" | "apple";
+
+/** 구독 상태(L1_BILLING §5.3). */
+export type SubscriptionStatus =
+  | "incomplete"
+  | "active"
+  | "cancel_scheduled"
+  | "past_due"
+  | "expired"
+  | "refunded";
+
+/** `GET /api/billing/status` 응답(Phase 1). 모든 시각은 ISO 8601 UTC 문자열이고, 문구는 서버가 KST 기준으로 만든다. */
+export interface BillingStatusResponse {
+  entitlement: EntitlementState;
+  /** 새 AI 풀이·후속 질문을 쓸 수 있는지. AI 라우트의 402 판정과 같은 값이다. */
+  canUseAi: boolean;
+  /** max(체험 종료, 오픈 무료 운영 종료). 체험 종료를 알 수 없으면 null. */
+  freeAccessEndAt: string | null;
+  trialEndsAt: string | null;
+  openPromoEndAt: string;
+  /** 화면 안내 배너. 안내할 것이 없으면(Basic 구독 중 등) null. */
+  notice: { kind: BillingNoticeKind; message: string } | null;
+  /** 권한을 주는 구독(basic_active일 때). 없으면 null. */
+  subscription: { provider: BillingProvider; status: SubscriptionStatus; currentPeriodEnd: string } | null;
+  serverNow: string;
 }

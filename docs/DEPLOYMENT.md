@@ -139,7 +139,9 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
 
 ## `profiles` 테이블 마이그레이션 적용 (§3.37)
 
-`supabase/migrations/20260909000000_profiles.sql` 파일은 아직 어떤 DB에도 적용되지 않았습니다.
+> **상태(2026-11-23, L1_BILLING Q15)**: 운영 DB에 적용돼 있고 10행이 있다. 아래 절차는 새 DB(스테이징 등)에 처음 적용할 때만 쓴다. 15일 트리거와 기존 회원 체험 값은 아래 "결제·구독 Phase 1 적용"이 7일/30일 규칙으로 바꾼다.
+
+`supabase/migrations/20260909000000_profiles.sql` 적용 절차(처음 적용하는 DB):
 배포 전(또는 직후) 아래 순서로 Supabase 대시보드 → SQL Editor에서 실행하세요(이 저장소의 기존
 마이그레이션들과 동일한 적용 방식 — Supabase CLI가 이 프로젝트에 설정돼 있지 않음).
 
@@ -175,6 +177,27 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
    ```
 
 **주의**: 이 마이그레이션의 트리거는 신규 가입(`auth.users` INSERT)에만 반응합니다 — 이미 가입한 기존 사용자에게는 `profiles` 행이 생기지 않습니다. 지금은 스키마만 준비하는 단계라 문제 없지만, 나중에 실제로 트라이얼 만료/과금 로직을 켤 때는 기존 가입자용 백필(예: `insert into profiles (id, trial_ends_at) select id, now() + interval '15 days' from auth.users where id not in (select id from profiles)`)이 별도로 필요합니다.
+
+## 결제·구독 Phase 1 적용 (L1_BILLING §9 Phase 1)
+
+**오너만 적용한다.** 개발자는 파일만 만든다. 순서를 지킨다 — API를 먼저 배포해도 안전하다(테이블이 없으면 코드 기본값 = 유료 전환 off로 모두 허용)지만, 아래 순서가 기준이다.
+
+1. **스키마**: `supabase/migrations/20261124000000_billing_phase1_schema.sql`을 SQL Editor에 붙여넣어 실행.
+   `billing_settings`(유료 전환 `paid_mode_enabled = false`)·`plans`(`basic_monthly` 27,000원)·결제 테이블 8개·`profiles` 컬럼 3개(`trial_started_at`·`trial_source`·`customer_key`)·RLS·가입 트리거(15일 → 7일/30일)를 만든다. 재실행 안전.
+2. **백필**: `supabase/migrations/20261124000100_billing_phase1_backfill.sql` 실행. 한 트랜잭션이며, 만료일이 줄어든 회원이 있거나 `auth.users`와 `profiles` 행 수가 다르거나 빈 값이 남으면 예외로 전체 롤백된다. 행별 전후 값은 `billing_trial_backfill_audit`에 남는다.
+3. **검증**: `supabase/checks/billing_phase1_verify.sql`의 V1~V7을 블록별로 실행하고 기대값과 비교한다.
+   - V1 만료일이 줄어든 회원 0명 / V2 행별 전후 비교(기록용) / V3 users = profiles, 빈 값 0
+   - V4 결제 테이블 11개 모두 `rls_on = true`, `auth_any = false`, `anon_any = false`, `policies = 0`
+   - V5 `profiles`는 authenticated SELECT만 true, 정책은 `profiles_select_own` 1개
+   - V6 `set local role authenticated` 후 결제 테이블 SELECT/UPDATE → `42501 permission denied` (begin/rollback)
+   - V7 같은 회원에 toss·apple 진행 중 구독 2개 insert → 두 번째가 `23505` (begin/rollback, `<회원 uuid>`를 실제 id로 바꿔 실행)
+   - V8 테스트 계정으로 새로 가입 → `trial_source = 'signup_7d'`, 길이 7일
+4. **API 배포**(`pocketq-api`): 서버가 기동 시 `billing_settings`·`profiles`·`subscriptions`를 읽기 시작한다. 새 환경변수 없음.
+5. **웹 배포**(`pocketq-web`): 마이페이지에 무료 운영·체험 안내 배너가 보인다.
+
+**유료 전환(12/29 최종 점검 때)**: SQL Editor에서 `update billing_settings set paid_mode_enabled = true;`. 서버가 60초 캐시하므로 **늦어도 60초 뒤** 반영된다(재시작 불필요). 긴급히 되돌릴 때도 `false`로 바꾸면 60초 안에 모두 허용된다.
+
+**장애 시 동작**: 판정용 조회가 일시적으로 실패하면 AI 요청을 **허용**하고 서버 로그(`[requireEntitlement]`, `[billingRepository]`)만 남긴다(오너 결정 O2).
 
 ## AI 키·모델 교체 (Runyour)
 

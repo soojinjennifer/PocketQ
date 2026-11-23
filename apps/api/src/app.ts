@@ -7,6 +7,7 @@ import type { CasClient } from "./infrastructure/cas/casClient";
 import { resolveCasClient } from "./infrastructure/cas/resolveCasClient";
 import { errorHandler } from "./middleware/error-handler";
 import { createAccountRouter } from "./modules/account/account.router";
+import { createBillingRouter } from "./modules/billing/billing.router";
 import { createChatRouter } from "./modules/chat/chat.router";
 import { createDiagnosisRouter } from "./modules/diagnosis/diagnosis.router";
 import { healthRouter } from "./modules/health/health.router";
@@ -46,6 +47,7 @@ export function createApp(
   app.use("/api", createWorkRouter(adapter));
   app.use("/api", createDiagnosisRouter(adapter, casClient));
   app.use("/api", createResumeRouter(adapter, casClient));
+  app.use("/api", createBillingRouter());
 
   app.use(errorHandler);
 

@@ -6,7 +6,7 @@
 - 도형 데이터 계약: `docs/FIGURE_SPEC.md`(§2 응답 위치, §16 AI 생성)
 - 기능 플래그: 서버 환경변수 `FIGURES_ENABLED`(정확히 `"true"`일 때만 on, 기본 off). Stage 5 영속 플래그 `FIGURES_PERSIST_ENABLED`·`RESUME_PERSIST_ENABLED`(같은 규칙). 4종 조합은 `docs/DEPLOYMENT.md`
 - Stage 5에서 chat·상세 조회의 도형 관련 계약을 이 문서 끝에 더했다(§ Stage 5 추가).
-- **결제·구독(BILL, 구현 전)**: `/api/billing/*`·`/internal/billing/*` 엔드포인트는 구현될 때까지 L1 결제 PRD(`docs/prd/L1_BILLING.md` §8)가 기준이다. 구현하면 이 문서에 billing 절을 추가한다.
+- **결제·구독(BILL)**: Phase 1(`GET /api/billing/status`, AI 라우트 7개의 402 게이트)은 이 문서 끝 § 결제·구독 Phase 1에 적었다. 나머지 `/api/billing/*`·`/internal/billing/*`는 구현될 때까지 L1 결제 PRD(`docs/prd/L1_BILLING.md` §8)가 기준이다.
 
 ---
 
@@ -16,7 +16,7 @@
 |---|---|
 | 인증 | `Authorization: Bearer <Supabase access token>` 필수. 없거나 무효면 `401 unauthorized` |
 | 속도 제한 | `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS` |
-| 스트림 전 오류 | JSON `{ "error": { "code", "message", "details"? } }` + HTTP 상태(400 `validation_error`, 401, 404, 429, 500 `internal_error`). **BILL-3 구현 후**: 무료 이용·구독이 끝난 사용자는 402 `subscription_required`(스트림 시작 전, L1 결제 PRD §3.4) |
+| 스트림 전 오류 | JSON `{ "error": { "code", "message", "details"? } }` + HTTP 상태(400 `validation_error`, 401, 404, 429, 500 `internal_error`). 무료 이용·구독이 끝난 사용자는 402 `subscription_required`(스트림 시작 전, L1 결제 PRD §3.4 — 아래 § 결제·구독 Phase 1) |
 | 스트림 응답 | `200`, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `Connection: keep-alive` |
 
 SSE 블록 형식은 `event: <이름>\ndata: <JSON 한 줄>\n\n`이다. `:`로 시작하는 줄만 있는 블록(예: `: keep-alive`)은 **주석**이며 클라이언트는 무시한다(`apps/web/src/shared/api/parseSse.ts`는 data가 없는 블록을 버린다).
@@ -116,4 +116,46 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 
 - 요청에 선택 `figureContext: { step: number | null }`(정수 1~99 또는 null). 범위 밖·정수 아님·문자열이면 `400 validation_error`. 그 밖의 키는 버려진다(도형·탐색 상태를 받지 않는다).
 - 서버 `FIGURES_ENABLED` on이고 맥락 결과에 검증 도형이 있을 때만 어댑터에 도형 맥락을 넘기고 history를 최근 12개·8,000자로 자른다. off면 기존과 같다. 응답은 `{ answerMd }`로 불변. 상세 `docs/FIGURE_SPEC.md` §17.
+
+---
+
+## 결제·구독 Phase 1 (L1 `docs/prd/L1_BILLING.md` §3.4·§4.1·§8)
+
+### 이용 권한 게이트 — 402 `subscription_required`
+
+아래 7개 라우트는 `authenticate` 바로 뒤에 `requireEntitlement`(`apps/api/src/middleware/require-entitlement.ts`)를 거친다. 업로드·검증·SSE 헤더보다 앞이므로 solve·resume도 스트림을 열기 전에 JSON으로 응답한다.
+
+| 라우트 |
+|---|
+| `POST /api/problems/recognize` |
+| `POST /api/problems/:problemId/work-lines` |
+| `POST /api/problems/:problemId/diagnose` |
+| `POST /api/problems/:problemId/solve` (SSE) |
+| `POST /api/problems/:problemId/resume` (SSE) |
+| `POST /api/problems/:problemId/chat` |
+| `POST /api/problems/:problemId/suggestions` |
+
+- 권한 없음(`expired`): `402` + `{ "error": { "code": "subscription_required", "message": "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요." } }`. AI 어댑터를 부르지 않는다.
+- 판정 조회가 실패하면(DB 일시 오류 등) **허용**하고 서버 로그만 남긴다(오너 결정 O2). 결제 테이블이 아직 없으면 코드 기본값(유료 전환 off)으로 판정한다.
+- 무료 운영 중(`paid_mode_enabled = false` 또는 `[open_promo_start_at, open_promo_end_at)` 안)이면 사용자 행을 읽지 않고 바로 허용한다.
+- 허용(게이트 없음): `GET /api/problems`, `GET /api/problems/:problemId`, `POST /api/problems/:problemId/reopen`, `POST /api/problems/bulk-delete`, `DELETE /api/account/unconsented`, `GET /api/billing/status`.
+- 웹은 별도 처리 없이 기존 오류 모달에 서버 `message`를 그대로 보여준다(`parseApiErrorBody`).
+
+### GET `/api/billing/status`
+
+인증 필수(없으면 401), 속도 제한 적용, 권한이 없어도 조회할 수 있다. 응답 `200`(`BillingStatusResponse`, `packages/shared-types`):
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `entitlement` | `"basic_active" \| "open_promo" \| "trial" \| "expired"` | L1 §3.4 우선순위 판정(결제사 무관) |
+| `canUseAi` | boolean | AI 라우트의 402 판정과 같은 값 |
+| `freeAccessEndAt` | ISO string \| null | `max(체험 종료, 무료 운영 종료)` |
+| `trialEndsAt` | ISO string \| null | `profiles.trial_ends_at`(행이 없으면 가입 시각으로 계산) |
+| `openPromoEndAt` | ISO string | `billing_settings.open_promo_end_at` |
+| `notice` | `{ kind: "open_promo" \| "trial" \| "expired", message }` \| null | 화면 안내 문구(서버가 KST로 만든다, L1 §4.1). Basic 구독 중·유료 전환 off이고 무료 운영 기간이 지났으면 null |
+| `subscription` | `{ provider: "toss" \| "apple", status, currentPeriodEnd }` \| null | `basic_active`를 만든 구독 |
+| `serverNow` | ISO string | 판정 기준 시각 |
+
+- 판정 조회 실패 시 `500 internal_error`(웹은 배너만 숨긴다).
+- `billing_settings`는 서버가 60초 캐시한다 — `paid_mode_enabled` 등을 바꾸면 늦어도 60초 뒤 반영된다.
 

@@ -7,4 +7,6 @@ import type { Grade } from "shared-types";
 export interface AuthenticatedUser {
   id: string;
   grade?: Grade;
+  /** Supabase `auth.users.created_at`(ISO 문자열). profiles 행이 없는 회원의 체험 종료 계산에 쓴다(L1_BILLING §3.3). */
+  createdAt?: string;
 }

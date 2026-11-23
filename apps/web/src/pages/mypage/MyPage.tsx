@@ -4,6 +4,7 @@ import { ResultPanel } from "../../features/ai-solution/ResultPanel";
 import { ResumeResultCard } from "../../features/ai-solution/ResumeResultCard";
 import { WorkLineList } from "../../features/ai-solution/WorkLineList";
 import { getUserGrade } from "../../features/auth/getUserGrade";
+import { BillingNoticeBanner } from "../../features/billing/BillingNoticeBanner";
 import { getUserNickname } from "../../features/auth/getUserNickname";
 import { useAuth } from "../../features/auth/useAuth";
 import { useAuthActions } from "../../features/auth/useAuthActions";
@@ -216,6 +217,8 @@ export function MyPage() {
       </header>
 
       <main inert={selectedProblemId !== null} className="mx-auto flex w-full max-w-[760px] flex-col gap-4 px-6 pb-10">
+        {/* 결제 Phase 1: 무료 운영·체험 안내(서버 문구, 안내할 것이 없으면 렌더링 없음). */}
+        <BillingNoticeBanner />
         <ProfileHeaderCard
           // 닉네임이 없는 사용자(소셜 로그인 등)를 위한 대체 표기 — Figma 없음, 결정 필요.
           name={nickname ?? "학생"}

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { recognizeRequestSchema, recognizeResponseSchema, type RecognizeRequestDto } from "validation";
 import { authenticate } from "../../middleware/authenticate";
+import { requireEntitlement } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
 import { AppError } from "../../shared/errors/AppError";
@@ -202,6 +203,7 @@ export function createRecognitionRouter(adapter: LLMAdapter = resolveAdapter()):
     "/problems/recognize",
     attachTimings,
     timeMiddleware("authMs", authenticate),
+    requireEntitlement,
     rateLimiter,
     timeMiddleware("uploadMs", uploadProblemImage),
     requireImageFile,

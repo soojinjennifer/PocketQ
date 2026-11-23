@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import type { Diagnosis, Grade, ResumeMode, ResumeSolution, ResumeWorkContext, WorkLine } from "shared-types";
 import { resumeRequestSchema, type ResumeRequestDto } from "validation";
 import { authenticate } from "../../middleware/authenticate";
+import { requireEntitlement } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
 import { AppError } from "../../shared/errors/AppError";
@@ -238,6 +239,7 @@ export function createResumeRouter(
   router.post(
     "/problems/:problemId/resume",
     authenticate,
+    requireEntitlement,
     rateLimiter,
     validateRequest(resumeRequestSchema),
     createHandleResume(adapter, casClient, { figuresEnabled, resumePersistEnabled, ...figureOptions }),

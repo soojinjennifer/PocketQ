@@ -5,11 +5,11 @@
 | PRD 레벨 | **Level 1** (하위 PRD) |
 | 상위 PRD | [`docs/PRD_WHYMATH.md`](../PRD_WHYMATH.md) §4.13 결제·구독 (BILL) |
 | 요구사항 ID | `BILL-*` (L0 §4.13에 정의, 이 문서는 상세 명세) |
-| 상태 | 초안 — plan-agent 검증 완료(2026-10-28). 오너 결정 반영(2026-10-28): Q4·Q9·Q11·Q12·Q13·Q20(유료 시작 12/1), 무료 체험 7일(약관 v1.1). 남은 결정: Q1, **Q2 환불 정책(11/20까지)**, Q10, Q14~Q16, Q19, Q21. 검증 결과: [`L1_BILLING_REVIEW.md`](L1_BILLING_REVIEW.md) |
+| 상태 | 초안 — plan-agent 검증 완료(2026-10-28). 오너 결정 반영(2026-10-28): Q4·Q9·Q11·Q12·Q13, 무료 체험 7일(약관 v1.1). 오너 결정 반영(2026-11-23): **Q20 재결정(유료 시작 12/30 00:00)**, Basic 월 27,000원, Q15(운영 DB `profiles` 적용 확인), **Apple 인앱결제 범위 포함(BILL-13, §6A)**. 남은 결정: Q1, **Q2 환불 정책(12/11까지)**, Q10, Q14, Q16, Q17, Q19, Q21~Q27. 검증 결과: [`L1_BILLING_REVIEW.md`](L1_BILLING_REVIEW.md) (2026-10-28 기준 기록) |
 | 문서 버전 | v1.0 (초안) |
 | 작성일 | 2026-10-27 |
 | 대상 | plan-agent → design-agent → development-agent → stage-qa-agent |
-| 결제 대행 | 토스페이먼츠 카드 자동결제(빌링) |
+| 결제 대행 | 웹: 토스페이먼츠 카드 자동결제(빌링). iPad/iOS 앱: Apple 인앱결제(StoreKit 2 자동 갱신 구독, 2026-11-23 추가, §6A) |
 | 전제 | 기존 React · Express · Supabase 구조 유지. **실제 저장소를 확인하기 전에 쓴 설계**이므로, plan-agent가 기존 테이블·체험 로직을 확인한 뒤 확정한다. |
 | 기준 시간대 | 한국 표준시(KST, UTC+9). DB에는 `timestamptz`(UTC)로 저장하고, 화면 표시와 날짜 경계 계산은 KST로 한다. |
 
@@ -31,6 +31,7 @@
 | BILL-10 | 환불 처리(결제 취소와 권한 조정) | §5.1, Q2 |
 | BILL-11 | 만 19세 미만 학생 결제 + 보호자(법정대리인) 동의 | §4.5, §7.1 `guardian_consents`, §8 |
 | BILL-12 | 이용약관 v1.1(7일 체험)·v1.2(유료 조항)와 개인정보처리방침 개정 고지 | §3.3, §7.3, §9 일정 |
+| BILL-13 | Apple 인앱결제(iOS 앱): 서명 거래 검증, 서버 알림 V2, 결제사 공통 권한 판정, 결제사 간 중복 구독 방지 | §6A, §4.4, §7.1, §8, §9 Phase 3A |
 
 ---
 
@@ -40,7 +41,9 @@
 수풀잉은 현재 무료로 운영하고 있다. 오픈 무료 운영 기간이 끝난 뒤 월 정액 구독(Basic)으로 전환한다. 카드는 가입할 때 받지 않고 **체험이 끝난 뒤 사용자가 직접 구독을 시작할 때** 받는다. 그래서 체험이 끝나도 자동으로 결제되지 않는다.
 
 ### 1.2 핵심 구조
-> **7일 무료 체험 → 체험 종료 → 사용자가 카드 등록·정기결제에 동의하고 첫 결제 → 이후 매월 13,900원 자동결제**
+> **7일 무료 체험 → 체험 종료 → 사용자가 카드 등록·정기결제에 동의하고 첫 결제 → 이후 매월 27,000원 자동결제**
+>
+> 결제 경로는 채널마다 하나다. 웹은 토스페이먼츠, iPad/iOS 앱(App Store 배포)은 Apple 인앱결제다(§6A). 이용 권한 판정은 결제사와 관계없이 같다.
 
 ### 1.3 목표
 - G1. 무료 운영 → 체험 → 유료 전환까지 사용자가 헷갈리지 않고 이해할 수 있는 흐름을 만든다.
@@ -52,7 +55,9 @@
 - 카드 외 결제수단(간편결제, 계좌이체, 휴대폰 결제)
 - 갱신 실패 시 자동 재시도(초기에는 사용자가 직접 재시도)
 - AI 사용량 무제한 정책. **월 정액과 무제한 사용은 별도 정책이다.** 현재 사용 한도를 유지하고, Basic 제공량은 `plans.usage_limits`에 명시한다.
-- 앱스토어 인앱결제(iOS/Android 네이티브 앱 결제)
+- Google Play 결제(Android 앱). Apple 인앱결제는 2026-11-23 범위에 넣었다(§6A).
+- iOS 앱 자체(Capacitor 래핑, StoreKit 구매 화면, App Store 심사) 명세. 별도 트랙에서 다루고, 이 문서는 서버 측 Apple 결제 연동과 화면 규칙만 정한다.
+- App Store 소개 혜택(무료 체험·할인)·프로모션 혜택·오퍼 코드, 가족 공유. 무료 체험은 서버의 7일 체험(§3.2)만 쓴다.
 
 ---
 
@@ -60,14 +65,16 @@
 
 | 용어 | 정의 |
 |---|---|
-| 오픈 무료 운영 | 2026-11-02 00:00 ~ 2026-11-30 23:59:59 KST. 모든 사용자가 카드 없이 무료로 이용한다. |
-| 유료 운영 시작 | **2026-12-01(화) 00:00 KST** (Q20 확정, 2026-10-28) |
+| 오픈 무료 운영 | 2026-11-02 00:00 ~ 2026-12-29 23:59:59 KST. 모든 사용자가 카드 없이 무료로 이용한다. |
+| 유료 운영 시작 | **2026-12-30(수) 00:00 KST** (Q20 재결정, 2026-11-23. 이전 결정 12/1) |
 | Free 체험 | 계정당 최초 1회, 가입 시점부터 7일(168시간). 이용약관 v1.1(2026-10-29 시행) 기준. v1.1 시행 전 가입자만 경과 조치로 30일(§3.3) |
-| Basic | 월 13,900원(부가세 포함 최종 결제금액) 구독 |
+| Basic | 월 27,000원(부가세 포함 최종 결제금액) 구독. App Store 가격은 Apple 가격 등급에서 고른다(Q23) |
 | 이용 기간(Period) | 결제 1건으로 이용할 수 있는 기간. `[period_start, period_end)` |
 | 결제 기준일(Anchor day) | 첫 결제일의 '일(day)'. 다음 결제일 계산에 쓴다. |
 | 빌링키 | 토스페이먼츠가 발급하는 자동결제용 키. 서버에만 보관한다. |
-| customerKey | 수풀잉이 사용자별로 생성하는 무작위 식별자. 토스에 전달한다. |
+| customerKey | 수풀잉이 사용자별로 생성하는 무작위 식별자(UUID v4). 토스에 전달하고, Apple 구매의 `appAccountToken`으로도 쓴다(§6.2). |
+| 결제사(provider) | 구독을 결제한 곳. `toss`(웹) 또는 `apple`(iOS 앱) |
+| originalTransactionId | Apple이 자동 갱신 구독 1건에 붙이는 고정 식별자. 갱신해도 바뀌지 않는다. |
 | 무료 이용 종료일 | `max(체험 종료 시각, 오픈 무료 운영 종료 시각)` |
 
 ---
@@ -78,19 +85,21 @@
 
 | 구분 | 요금 | 이용 기간·전환 방식 |
 |---|---|---|
-| 오픈 무료 운영 | 무료 | 11월 2일~11월 30일, 카드 등록 없이 이용 |
+| 오픈 무료 운영 | 무료 | 11월 2일~12월 29일, 카드 등록 없이 이용 |
 | Free 체험 | 무료 | 계정당 최초 7일, 카드 등록 없이 이용 |
-| Basic | 월 13,900원 | 체험 종료 후 직접 구독 시작, 이후 매월 자동결제 |
+| Basic | 월 27,000원 | 체험 종료 후 직접 구독 시작, 이후 매월 자동결제(웹: 토스, iOS 앱: Apple) |
 | 체험 종료·미결제 | 무료 이용 종료 | 기존 기록 열람 가능. 새 AI 풀이·후속 질문 제한 |
 
-- 13,900원은 사용자가 실제로 내는 **최종 금액**이다. 과세 구분(과세/면세)과 부가세 표기는 사업자 설정을 따른다 → [미결정 사항 Q3](#11-미결정-사항-오픈-이슈).
+- 27,000원은 사용자가 실제로 내는 **최종 금액**이다. 과세 구분(과세/면세)과 부가세 표기는 사업자 설정을 따른다 → [미결정 사항 Q3](#11-미결정-사항-오픈-이슈).
 - 가격은 `plans` 테이블에서 서버가 결정한다. 브라우저가 보낸 금액은 절대 그대로 청구하지 않는다.
+- Apple 인앱결제 가격은 App Store Connect에서 Apple이 정한 원화 가격 등급 중 하나를 골라야 한다. 목표는 같은 27,000원이며, 정확한 등급은 App Store Connect에서 확인한다(Q23). 실제 청구액은 Apple이 정하고, 화면에는 StoreKit이 주는 가격을 그대로 보여준다.
+- (오너·회계 참고, 설계 변경 아님) Apple은 판매 대금에서 수수료를 뗀다. App Store Small Business Program에 가입하면 15%, 아니면 30%다. 같은 27,000원이라도 Apple 결제의 정산액은 토스보다 적다. 부가세 처리와 정산 방식은 Q3과 함께 회계가 확인한다.
 
 ### 3.2 무료 이용 종료일 계산 규칙
 
 ```
 trial_end         = trial_started_at + 7일   (v1.1 시행 전 가입자만 30일, §3.3)
-open_promo_end    = 2026-12-01 00:00 KST   (billing_settings.open_promo_end_at)
+open_promo_end    = 2026-12-30 00:00 KST   (billing_settings.open_promo_end_at)
 free_access_end   = max(trial_end, open_promo_end)
 ```
 
@@ -102,26 +111,30 @@ free_access_end   = max(trial_end, open_promo_end)
 
 | # | 가입 시각(KST) | trial_end | free_access_end | 이유 |
 |---|---|---|---|---|
-| E1 | 11/02 10:00 | 11/09 10:00 | **12/01 00:00** | 무료 운영 종료가 더 늦음 |
-| E2 | 11/25 15:00 | 12/02 15:00 | **12/02 15:00** | 체험이 무료 운영보다 15시간 더 김 |
-| E3 | 11/28 15:00 | 12/05 15:00 | **12/05 15:00** | 체험이 더 늦음 |
-| E4 | 12/01 15:00 | 12/08 15:00 | **12/08 15:00** | 유료 운영 기간 가입, 7일 체험 |
-| E5 | 기존 회원(10/26 이전 가입, 예: 10/01) | 10/31 (가입 + 30일, 경과 조치) | **12/01 00:00** | 무료 운영 기간 보장 후 구독 안내 |
-| E6 | 10/27 12:00 (약관 v1.0 가입) | 11/26 12:00 (경과 조치 30일) | **12/01 00:00** | 30일 체험이어도 무료 운영 종료가 더 늦음 |
-| E7a | 10/28 23:59:59 | 11/27 23:59:59 (30일) | **12/01 00:00** | 약관 v1.1 시행 직전 가입 → 30일 |
-| E7b | 10/29 00:00:00 | 11/05 00:00 (7일) | **12/01 00:00** | 약관 v1.1 시행 시각 가입 → 7일 |
+| E1 | 11/02 10:00 | 11/09 10:00 | **12/30 00:00** | 무료 운영 종료가 더 늦음 |
+| E2 | 12/24 15:00 | 12/31 15:00 | **12/31 15:00** | 체험이 무료 운영보다 1일 15시간 더 김 |
+| E3 | 12/27 15:00 | 2027-01-03 15:00 | **2027-01-03 15:00** | 체험이 더 늦음 |
+| E4 | 12/30 15:00 | 2027-01-06 15:00 | **2027-01-06 15:00** | 유료 운영 기간 가입, 7일 체험 |
+| E5 | 기존 회원(10/26 이전 가입, 예: 10/01) | 10/31 (가입 + 30일, 경과 조치) | **12/30 00:00** | 무료 운영 기간 보장 후 구독 안내 |
+| E6 | 10/27 12:00 (약관 v1.0 가입) | 11/26 12:00 (경과 조치 30일) | **12/30 00:00** | 30일 체험이어도 무료 운영 종료가 더 늦음 |
+| E7a | 10/28 23:59:59 | 11/27 23:59:59 (30일) | **12/30 00:00** | 약관 v1.1 시행 직전 가입 → 30일 |
+| E7b | 10/29 00:00:00 | 11/05 00:00 (7일) | **12/30 00:00** | 약관 v1.1 시행 시각 가입 → 7일 |
+
+- 유료 시작을 12/30으로 옮기면서(2026-11-23) E2~E4의 가입 시각을 29일 뒤로 옮겼다. 무료 운영 종료와의 상대 위치(종료 5일 9시간 전 가입, 2일 9시간 전 가입, 종료 당일 가입)는 이전 예시와 같다. 연도를 적지 않은 날짜는 2026년이다.
 
 ### 3.3 기존 체험 정책 이전
 - **결정(2026-10-28): 무료 체험은 가입 후 7일이다.** 이를 위해 이용약관을 v1.1로 개정했다(`apps/web/public/terms.html` 제6조, 시행 2026-10-29). v1.0(2026-10-26 시행)은 "가입하면 30일 동안 무료 체험"이었다.
-- **경과 조치:** v1.1 시행 전(2026-10-29 00:00 KST 전) 가입자는 v1.0에 동의했으므로 가입 + 30일을 유지한다(약관 부칙). 해당 가입자는 10/26~10/28 3일간의 가입자이고, 30일 체험이 늦어도 11/27에 끝나 오픈 무료 운영(제안 11/30까지) 안에 들어가므로 **실제로 무료 기간이 늘어나는 사용자는 없다.** 동의한 조건을 고지 없이 줄이는 위험(약관 제3조의 불리한 변경 30일 전 고지)만 없앤다.
+- **경과 조치:** v1.1 시행 전(2026-10-29 00:00 KST 전) 가입자는 v1.0에 동의했으므로 가입 + 30일을 유지한다(약관 부칙). 해당 가입자는 10/26~10/28 3일간의 가입자이고, 30일 체험이 늦어도 11/27에 끝나 오픈 무료 운영(12/29까지) 안에 들어가므로 **실제로 무료 기간이 늘어나는 사용자는 없다.** 동의한 조건을 고지 없이 줄이는 위험(약관 제3조의 불리한 변경 30일 전 고지)만 없앤다.
 - v1.1 시행 이후 가입자는 v1.1에 동의하고 가입하므로 별도 고지 기간 없이 7일이 적용된다.
 - 기준 시각은 `billing_settings.trial_7d_effective_at = 2026-10-29 00:00 KST`에 둔다. 가입 트리거는 가입 시각이 이 값 이후면 7일, 이전이면 30일로 정한다. 실제 배포일이 다르면 약관 시행일·이 값·`CONSENT_POLICY_VERSION`을 같은 날짜로 맞춘다.
-- 코드의 15일(`profiles.sql` 트리거, DB 미적용 추정)은 이용자에게 알린 적이 없는 값이므로 쓰지 않는다.
+- 코드의 15일(`profiles.sql` 트리거, 운영 DB에 적용됨 — Q15)은 이용자에게 알린 적이 없는 값이므로 쓰지 않는다.
 - 이미 약속한 만료일은 줄이지 않는다.
 - 체험 정보는 기존 서버 전용 `profiles` 테이블(`supabase/migrations/20260909000000_profiles.sql`)을 확장해 보관한다(§7.1). 별도 `user_trials` 테이블은 만들지 않는다.
 - 가입 트리거 `handle_new_user`의 `interval '15 days'`를 `billing_settings.trial_days`(7) 기준으로 바꾼다.
+- `profiles` 행이 없는 회원(profiles 마이그레이션 전 가입자)은 백필에서 같은 규칙으로 행을 **새로 만든다**(insert). 백필 전에 들어온 요청은 서버가 가입 시각(`auth.users.created_at`)으로 같은 규칙을 계산해 판정한다(2026-11-23 Phase 1 구현).
 - 백필: v1.1 시행 전 가입자는 `trial_ends_at = greatest(기존 trial_ends_at, created_at + 30일)`, `trial_source = 'terms_v1_30d'`. 시행 이후 가입자는 `created_at + 7일`, `trial_source = 'signup_7d'`. 모두 `trial_started_at = auth.users.created_at`. 15일 값이 들어 있는 행이 있어도 늘어나기만 하고 줄지 않는다. 마이그레이션 전후로 만료일이 줄어든 사용자 수가 0명인지 검증한다.
-- 운영 DB에 `profiles`가 적용됐는지는 Q15에서 확인한다. 적용되지 않았다면 모든 기존 회원이 E5에 해당한다.
+- **운영 DB 확인(Q15, 2026-11-23):** 운영 DB에 `profiles`가 적용돼 있고 10행이 있다(오너 본인 계정 4개 포함). 위 백필 규칙을 그대로 10행 모두에 적용하고, 오너 계정도 예외를 두지 않는다. 백필 전후로 행별 `trial_ends_at`을 비교해 남긴다.
+- 주의: 10/29 이후 가입자 행에 15일 값이 들어 있으면 "시행 이후 가입자는 `created_at + 7일`"과 "줄지 않는다"가 충돌한다. 처리는 Q22에서 정한다(기본안: `greatest(기존 trial_ends_at, created_at + 7일)`). 이 행들은 늦어도 12월 중순에 체험이 끝나 `free_access_end`는 어느 쪽이든 12/30 00:00이다.
 
 ### 3.4 이용 권한(Entitlement) 상태
 
@@ -134,10 +147,13 @@ free_access_end   = max(trial_end, open_promo_end)
 | 3 | `trial` | `now < trial_end` | 허용 (현재 무료 한도) | 허용 |
 | 4 | `expired` | 위 조건 모두 아님 | **차단** (402, `{ error: { code: "subscription_required", message } }`) | 허용 |
 
+- `paid_mode_enabled` 초기값은 `false`다. 12/29 최종 점검 때 오너가 `true`로 바꾼다(서버 60초 캐시, 늦어도 60초 뒤 반영 — 2026-11-23 Phase 1 오너 결정 O1).
+- 판정용 DB 조회가 일시적으로 실패하면 요청을 **허용**하고 서버 로그를 남긴다. 결제 테이블이 아직 없으면(마이그레이션 전) 코드 기본값(`paid_mode_enabled = false`)으로 판정한다(O2).
 - `paid_mode_enabled`는 유료 전환 스위치다. `false`이면 기간과 관계없이 모든 사용자를 `open_promo`로 판정한다(긴급 시 유료 전환을 끄는 용도). 날짜에 따른 전환은 `open_promo_end_at`으로만 한다.
 - `open_promo_start_at` 이전 시각은 운영상 발생하지 않지만, 이 경우에도 `open_promo`가 아니라 `trial`/`expired` 규칙을 따른다.
 - 오류 코드는 기존 규약(`packages/shared-types/src/index.ts` `ErrorCode`, `docs/API_SPEC.md`의 소문자 snake_case)에 `"subscription_required"`를 추가해 쓴다.
 - 판정 함수는 하나(`getEntitlement(userId, now)`)로 두고, 아래 AI 호출 라우트가 모두 `requireEntitlement` 미들웨어로 이 함수를 거친다.
+- `getEntitlement`는 결제사를 보지 않는다. 토스 구독과 Apple 구독 모두 `subscriptions.status`와 `current_period_end`만으로 판정한다. Apple 구독의 두 값은 Apple 거래·알림을 검증해 서버가 채운다(§6A.4). 웹에서 결제한 사용자는 iOS 앱에서도, Apple로 결제한 사용자는 웹에서도 같은 Basic 권한을 쓴다.
 
 | 라우트 (현재 코드) | 근거 | 판정 |
 |---|---|---|
@@ -166,7 +182,7 @@ free_access_end   = max(trial_end, open_promo_end)
 |---|---|---|
 | 오픈 무료 운영 중 | "오픈 기념 무료 이용 중 · {M월 D일}까지" | 문제 풀기 |
 | 7일 체험 중 | "무료 체험이 N일 남았어요" / "무료 체험이 오늘·내일 HH:MM에 끝나요" | 문제 풀기 |
-| 체험 종료 | "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요." | 월 13,900원으로 시작하기 |
+| 체험 종료 | "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요." | 월 27,000원으로 시작하기 (iOS 앱은 StoreKit이 주는 App Store 가격 표시, §6A.2) |
 | 구독 신청 | 오늘 결제금액, 매월 결제금액, 다음 결제일, 해지·환불 안내 | 동의하고 카드 등록·결제하기 |
 | 결제 처리 중 | "결제를 확인하고 있어요" (버튼 비활성) | — |
 | 결제 성공 | "Basic 구독이 시작되었어요" | 문제 풀기 |
@@ -174,32 +190,35 @@ free_access_end   = max(trial_end, open_promo_end)
 | 갱신 실패·만료 | "결제가 완료되지 않아 Basic 이용이 멈췄어요. 카드를 확인해 주세요." | 카드 변경 후 결제하기 |
 
 - 화면의 모든 날짜는 서버(`GET /api/billing/status`)가 `billing_settings`와 `profiles` 값으로 만들어 내려준다. 화면 코드에 "11월 15일" 같은 날짜를 고정으로 쓰지 않는다(무료 운영 연장 시 설정값만 바꾼다).
-- 오픈 무료 운영 문구의 `{M월 D일}`은 `open_promo_end_at - 1초`의 KST 날짜다(기본값 11월 30일).
+- 오픈 무료 운영 문구의 `{M월 D일}`은 `open_promo_end_at - 1초`의 KST 날짜다(기본값 12월 29일).
 - 남은 기간 문구는 **KST 달력 날짜** 기준이다. `D = (free_access_end - 1초 의 KST 날짜) - (now의 KST 날짜)`
   - `D = 0` → "무료 체험이 오늘 HH:MM에 끝나요"
   - `D = 1` → "무료 체험이 내일 HH:MM에 끝나요"
   - `D ≥ 2` → "무료 체험이 D일 남았어요"
   - `free_access_end`가 00:00 정각이면 시각을 "00:00" 대신 "자정"으로 표기한다(예: 11/20 00:00 종료를 11/19에 보면 "오늘 자정에 끝나요").
-- 권한 판정(§3.4 우선순위)과 문구 기준은 다를 수 있다. 예: E2는 11/30에 판정은 `open_promo`지만 문구는 더 늦게 끝나는 체험 기준이다.
+- 권한 판정(§3.4 우선순위)과 문구 기준은 다를 수 있다. 예: E2는 12/29에 판정은 `open_promo`지만 문구는 더 늦게 끝나는 체험 기준이다.
 - 무료 운영과 체험이 겹치면 `free_access_end`를 만든 쪽의 문구를 쓴다. 무료 운영 종료가 더 늦으면 무료 운영 문구, 체험 종료가 더 늦으면 체험 문구다.
+- 문구 경계(2026-11-23 Phase 1 오너 결정 O9): ① 체험 종료와 무료 운영 종료가 같으면 무료 운영 문구 ② `basic_active`면 배너 없음 ③ `paid_mode_enabled = false`이고 무료 운영 기간이 지났으면 배너 없음. 배너는 Phase 1에서 마이페이지에만 둔다(O3).
 
 #### 기대 문구 (E1~E6, 테스트 기준)
 
 | # | 확인 시각(KST) | 문구 기준 (권한 판정) | 기대 문구 |
 |---|---|---|---|
-| E1 | 11/20 12:00 | 무료 운영 (`open_promo`) | "오픈 기념 무료 이용 중 · 11월 30일까지" |
-| E2 | 11/30 12:00 | 체험, 종료가 더 늦음 (`open_promo`) | "무료 체험이 2일 남았어요" |
-| E2 | 12/01 09:00 | 체험 (`trial`) | "무료 체험이 내일 15:00에 끝나요" |
-| E2 | 12/02 09:00 | 체험 (`trial`) | "무료 체험이 오늘 15:00에 끝나요" |
-| E3 | 12/01 12:00 | 체험 (`trial`) | "무료 체험이 4일 남았어요" |
-| E4 | 12/07 20:00 | 체험 (`trial`) | "무료 체험이 내일 15:00에 끝나요" |
-| E5 | 11/30 12:00 | 무료 운영 (`open_promo`) | "오픈 기념 무료 이용 중 · 11월 30일까지" |
-| E5 | 12/01 00:00 | 종료 (`expired`) | "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요." |
-| E6 | 11/25 12:00 | 무료 운영, 체험(11/26)보다 늦음 (`open_promo`) | "오픈 기념 무료 이용 중 · 11월 30일까지" |
+| E1 | 12/19 12:00 | 무료 운영 (`open_promo`) | "오픈 기념 무료 이용 중 · 12월 29일까지" |
+| E2 | 12/29 12:00 | 체험, 종료가 더 늦음 (`open_promo`) | "무료 체험이 2일 남았어요" |
+| E2 | 12/30 09:00 | 체험 (`trial`) | "무료 체험이 내일 15:00에 끝나요" |
+| E2 | 12/31 09:00 | 체험 (`trial`) | "무료 체험이 오늘 15:00에 끝나요" |
+| E3 | 12/30 12:00 | 체험 (`trial`) | "무료 체험이 4일 남았어요" |
+| E4 | 2027-01-05 20:00 | 체험 (`trial`) | "무료 체험이 내일 15:00에 끝나요" |
+| E5 | 12/29 12:00 | 무료 운영 (`open_promo`) | "오픈 기념 무료 이용 중 · 12월 29일까지" |
+| E5 | 12/30 00:00 | 종료 (`expired`) | "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요." |
+| E6 | 11/25 12:00 | 무료 운영, 체험(11/26 12:00)보다 늦음 (`open_promo`) | "오픈 기념 무료 이용 중 · 12월 29일까지" |
+
+- 계산 근거(2026-11-23 재계산): E2 `free_access_end` 12/31 15:00 → 12/29 기준 D=2, 12/30 기준 D=1, 12/31 기준 D=0. E3 2027-01-03 15:00 → 12/30 기준 D=4. E4 2027-01-06 15:00 → 1/5 기준 D=1. E6은 체험(11/26 12:00)과 무료 운영이 함께 유효한 시각이어야 하므로 확인 시각을 옮기지 않았다.
 
 ### 4.2 구독 신청 화면 필수 고지 (결제 전 표시)
 
-> 오늘 **13,900원**이 결제되며, 이후 매월 **{결제 기준일}일**에 등록한 카드로 자동결제됩니다.
+> 오늘 **27,000원**이 결제되며, 이후 매월 **{결제 기준일}일**에 등록한 카드로 자동결제됩니다.
 > 다음 결제일: **{YYYY년 M월 D일}**
 > 다음 결제일 전에 구독을 해지하면 이후 결제는 진행되지 않습니다.
 > 환불 기준: {확정된 환불 정책 요약 + 링크}
@@ -208,6 +227,7 @@ free_access_end   = max(trial_end, open_promo_end)
 - 만 19세 미만 학생은 이 화면에 오기 전에 보호자 동의(§4.5)를 받아야 한다. 보호자 동의가 유효하지 않으면 "동의하고 카드 등록·결제하기" 버튼 대신 "보호자 동의 요청하기"를 보여준다.
 - 동의 시각, 약관 버전, 화면에 보여준 금액·주기를 `subscription_consents`에 저장한다.
 - 다음 결제일 문구는 서버가 계산해 내려준다(월말 규칙 반영, 5.2).
+- 위 고지는 웹(토스) 기준이다. iOS 앱(Apple)의 결제 전 고지와 동의는 §6A.2를 따른다.
 
 ### 4.3 결제 성공 판정
 - **카드 등록 성공 ≠ 결제 성공.** 첫 결제가 승인(`DONE`)되어야 Basic 권한을 준다.
@@ -226,6 +246,23 @@ free_access_end   = max(trial_end, open_promo_end)
 | 구독 해지 | 확인 모달("M월 D일까지 이용할 수 있고, 이후 결제는 진행되지 않아요") → 해지 예약 |
 | 해지 취소 | 해지 예약 상태에서 이용 기간이 남아 있으면 "구독 계속하기"로 해지 취소 |
 
+위 표는 토스(웹) 구독자 기준이다. **Apple 구독자**(`provider = 'apple'`)에게는 같은 구독 관리 영역에서 아래처럼 보여준다. 결제 수단·해지·환불은 Apple이 관리하므로 수풀잉 화면에서 직접 처리하지 않는다.
+
+| 항목 | Apple 구독자 표시 |
+|---|---|
+| 현재 플랜 | Basic / Basic(해지 예약) / 이용 종료. 결제 방법 "App Store 결제" 표시 |
+| 날짜 | 다음 갱신 예정 "M월 D일"(`current_period_end`의 KST 날짜). 해지 예약 상태면 "M월 D일 HH:MM까지 이용 가능" |
+| 결제 수단 | 카드 정보 없음. "App Store 결제" |
+| 결제내역 | 서버가 검증·저장한 Apple 거래(`apple_transactions`): 구매·갱신 일시, 이용 기간, 금액(거래 정보에 있을 때), 상태(완료/환불). 영수증은 "Apple 구매 내역에서 확인할 수 있어요" 안내 |
+| 카드 변경 | 표시하지 않는다. 대신 "결제 수단은 App Store에서 바꿀 수 있어요" 안내 |
+| 구독 해지·해지 취소 | iOS 앱: "App Store에서 구독 관리" 버튼(시스템 구독 관리 화면 열기). 웹: 같은 문구와 iPad 설정 경로 안내(설정 > Apple 계정 > 구독). `POST /api/billing/cancel`·`cancel/undo`는 쓰지 않는다 |
+| 환불 | "환불은 Apple에 요청할 수 있어요" 안내. iOS 앱은 StoreKit 환불 요청 화면을 열 수 있다 |
+| 보호자 동의 | 토스 구독자와 같다 |
+
+- 결제 경로는 채널마다 하나다. 웹에는 토스 구독 신청만, iOS 앱에는 Apple 구매만 보여준다. 이미 다른 결제사로 구독 중이면 구독 신청 버튼을 보여주지 않고 "웹에서 결제한 구독이 이용 중이에요" / "App Store에서 결제한 구독이 이용 중이에요"를 보여준다(서버 판정은 §6A.3).
+- iOS 앱 안에서 토스 구독자에게 보여주는 내용(상태만 보여줄지, 웹 관리 안내를 넣을지)은 App Store 심사 지침과 관련돼 Q25에서 정한다. 기본안은 상태와 날짜만 보여주고 외부 결제 링크·버튼은 넣지 않는다.
+
+
 
 ### 4.5 만 19세 미만 학생의 결제 — 학생 결제 + 보호자(법정대리인) 동의 (Q11 결정, 2026-10-28)
 
@@ -238,14 +275,16 @@ free_access_end   = max(trial_end, open_promo_end)
 | 1. 연령 확인 | 구독 시작 시 "만 19세 이상이에요 / 만 19세 미만이에요" 중 하나를 고른다(미리 선택 없음) | — | 자기 신고 값과 시각 저장. 19세 이상이면 §4.2로 바로 이동 |
 | 2. 보호자 정보 입력 | 보호자 이름, 관계(부·모·그 밖의 법정대리인), 보호자 연락처(이메일, Q19) 입력 | — | `guardian_consents` 행 생성(`pending`), 1회용 토큰 발급(해시만 저장), 동의 요청 발송 |
 | 3. 대기 | "보호자 동의를 기다리고 있어요" + 다시 보내기·정보 수정 | — | 토큰 유효 기간 7일 |
-| 4. 보호자 동의 | — | 링크를 열면 결제 조건을 본다: 서비스명, 학생 닉네임과 마스킹 이메일, 플랜·월 13,900원·매월 자동결제, 해지 방법, 환불 기준, 미성년자 계약 안내. 보호자 이름 확인 후 "동의합니다" / "동의하지 않습니다" | 결과·시각·IP·UA·보여준 조건(금액·주기·약관 버전) 저장. 토큰 폐기 |
+| 4. 보호자 동의 | — | 링크를 열면 결제 조건을 본다: 서비스명, 학생 닉네임과 마스킹 이메일, 플랜·월 27,000원·매월 자동결제(결제 방법: 카드 또는 App Store), 해지 방법, 환불 기준, 미성년자 계약 안내. 보호자 이름 확인 후 "동의합니다" / "동의하지 않습니다" | 결과·시각·IP·UA·보여준 조건(금액·주기·약관 버전) 저장. 토큰 폐기 |
 | 5. 결제 | 동의가 확인되면 §4.2 구독 신청 화면 → 카드 등록·결제 | 동의 완료 안내 | 결제 시 `subscription_consents.guardian_consent_id`로 연결 |
 
 **규칙**
-- 보호자 동의는 **플랜·가격·주기 단위**로 유효하다. 가격이나 주기가 바뀌면 다시 동의를 받는다. 같은 조건이면 해지 후 재구독할 때 다시 받지 않는다.
+- 보호자 동의는 **플랜·가격·주기 단위**로 유효하다. 가격이나 주기가 바뀌면 다시 동의를 받는다. 같은 조건이면 해지 후 재구독할 때 다시 받지 않는다. App Store 가격이 27,000원과 다르면(Q23) Apple 구매용 동의는 App Store 가격을 보여주고 따로 받는다.
+- **Apple 구매에도 같은 절차를 적용한다(2026-11-23).** iOS 앱은 StoreKit 구매 버튼을 보여주기 전에 서버의 구매 자격 확인(§6A.3)을 거치고, 서버는 웹과 같은 기준으로 보호자 동의를 확인한다. Apple의 가족 공유·구매 요청·스크린 타임 같은 보호자 기능이 이 절차를 대신하거나 바꾸는지는 법률 검토로 정한다(Q24).
 - 카드는 학생 본인 카드와 보호자 카드 모두 쓸 수 있다. 카드 명의자 확인은 하지 않는다(토스 카드 등록창의 카드사 인증에 맡긴다).
 - 보호자가 "동의하지 않습니다"를 고르거나 링크가 만료되면 학생은 결제할 수 없고 무료 이용 종료 후 `expired` 상태가 된다. 학생은 동의를 다시 요청할 수 있다.
 - 보호자는 동의 완료 안내에 있는 링크로 언제든 동의를 철회할 수 있다. 철회하면 구독을 해지 예약(`cancel_scheduled`)으로 바꾸고, 이미 결제한 기간은 끝까지 이용한다.
+- Apple 구독은 수풀잉 서버가 해지하거나 다음 결제를 멈출 수 없다. 철회하면 철회를 기록하고, 보호자 철회 완료 화면과 학생 화면에 App Store 구독 해지 방법을 안내한다. 철회 뒤에도 Apple 갱신이 일어나면 운영 알림을 보내고 Apple 환불 요청 방법을 안내한다. 이 처리의 적정성은 Q24에서 법률 검토를 받는다.
 - 보호자 동의를 받고 맺은 계약은 미성년자라는 이유로 취소할 수 없다는 점(민법 제5조)을 보호자 동의 화면에 안내한다. 동의 없이 결제가 이뤄지는 경로가 없어야 한다.
 - 19세 이상 자기 신고가 사실과 다를 수 있다. 신고 값과 시각을 남기고, 보호자가 미동의 결제를 알려오면 환불 정책(Q2)에 따라 처리한다.
 - 보호자 연락처는 동의 요청·동의 기록·철회 안내에만 쓴다. 마케팅이나 다른 안내에 쓰지 않는다.
@@ -257,9 +296,11 @@ free_access_end   = max(trial_end, open_promo_end)
 
 ### 5.1 처리 규칙
 
+> §5.1~§5.3의 결제일·갱신 시각·실패 유예·재시도·해지 규칙은 **토스(웹) 구독**에만 적용한다. Apple 구독은 결제일·갱신·결제 재시도·유예를 Apple이 정하며, 상태 반영은 §6A.4를 따른다.
+
 | 항목 | 규칙 |
 |---|---|
-| 첫 결제 | 체험 종료 후 사용자가 구독을 시작한 시점에 즉시 13,900원 |
+| 첫 결제 | 체험 종료 후 사용자가 구독을 시작한 시점에 즉시 27,000원 |
 | 체험 중 구독 | **[Q1]** 체험 중에도 구독 시작을 허용할지 결정 필요. 허용한다면 기본안: 즉시 결제, 남은 체험 기간은 소멸 |
 | 다음 결제 | 첫 결제일 기준 매월 같은 날짜(결제일). 결제일 03:00 KST에 시도하고, 이용 기간은 결제일 다음 날 00:00에 끝난다. 즉 **이용 기간이 끝나기 하루 전에 결제를 시도한다** (Q13 결정, §5.2) |
 | 월말 결제 | 해당 날짜가 없는 달은 말일에 결제하고, 그다음 달은 원래 기준일로 복원 |
@@ -333,6 +374,8 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | `expired` | 이용 기간 종료, 결제 없음 | 없음 |
 | `refunded` | 환불로 권한 회수 | 없음 |
 
+- Apple 구독도 같은 상태값을 쓴다. 다만 전이는 서버 작업이 아니라 Apple 거래·알림 검증 결과로 일어난다(§6A.4).
+
 ---
 
 ## 6. 토스페이먼츠 빌링 연동
@@ -357,7 +400,7 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
    │                           │◀──────── billingKey, 카드 정보 ─────│
    │                           │ 빌링키 암호화 저장                   │
    │                           │ 6. payment_order 생성(orderId)      │
-   │                           │ 7. 빌링 결제 요청(13,900원) ────────▶│
+   │                           │ 7. 빌링 결제 요청(27,000원) ────────▶│
    │                           │◀──────────── 승인 결과 ─────────────│
    │                           │ 8. 트랜잭션: attempt/order/subscription│
    │◀── 결과(성공/실패 사유) ────│     /이용 기간 저장                  │
@@ -373,13 +416,14 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | 웹훅 | 결제 상태 변경 이벤트, 빌링키 삭제 이벤트(`BILLING_DELETED`, 확인 필요) | 서명 제공 여부 확인 필요. 수신 시 조회 API로 재확인 후 반영(웹훅 본문만 믿지 않음). 빌링키 삭제 이벤트를 받으면 `billing_methods.status = 'deleted'`, 다음 갱신 전 카드 변경 안내 |
 
 ### 6.2 customerKey
-- 서버가 사용자별로 **무작위 값**(UUID v4 등)을 만든다. 이메일·전화번호·user_id를 그대로 쓰지 않는다.
+- 서버가 사용자별로 **무작위 값(UUID v4)**을 만든다. 이메일·전화번호·user_id를 그대로 쓰지 않는다. Apple `appAccountToken`이 UUID 형식만 받으므로 UUID v4로 고정한다(2026-11-23).
 - 사용자당 1개를 `profiles.customer_key`에 보관하고 카드 변경 시에도 재사용한다.
 - successUrl로 돌아온 `customerKey`가 로그인 사용자의 값과 다르면 즉시 거부하고 로그를 남긴다.
+- **Apple `appAccountToken`도 이 값을 그대로 쓴다(2026-11-23 결정).** 이유: 두 값 모두 "서버가 만든, 개인정보가 아닌, 사용자당 하나인 무작위 값으로 외부 결제를 우리 사용자에 되돌려 연결한다"는 같은 역할이다. 하나로 두면 컬럼·고유 제약·검증 코드가 하나로 끝나고, 이미 본인에게 보이는 값이라 새로 노출되는 정보도 없다. 토스와 Apple은 서로의 값을 보지 못하므로 같은 값을 써도 두 결제사 사이에 연결되는 정보는 없다. 토스 결제를 한 적 없는 사용자도 Apple 구매 전에 서버가 이 값을 만든다.
 
 ### 6.3 정기 결제 스케줄
 - **토스페이먼츠는 매월 결제 일정을 관리하지 않는다.** 수풀잉 서버가 스케줄을 관리하고 빌링 API를 호출한다.
-- 정기 작업(cron): 매일 KST 03:00(UTC 18:00) 실행. 대상은 `status = 'active' AND next_billing_at <= now AND now < current_period_end`인 구독. `next_billing_at = current_period_end - 1일`이므로 결제일 당일에 시도한다(§5.2). 실행 환경은 Q14에서 정한다.
+- 정기 작업(cron): 매일 KST 03:00(UTC 18:00) 실행. 대상은 `provider = 'toss' AND status = 'active' AND next_billing_at <= now AND now < current_period_end`인 구독(Apple 구독은 대상이 아니다, §6A). `next_billing_at = current_period_end - 1일`이므로 결제일 당일에 시도한다(§5.2). 실행 환경은 Q14에서 정한다.
 - 결제 성공: 새 `payment_order`의 기간을 `[current_period_end, 다음 period_end)`로 저장하고, 구독의 `current_period_*`와 `next_billing_at`을 다음 기간으로 옮긴다.
 - 결제 실패: 구독을 `past_due`로 바꾸고 `next_billing_at`은 그대로 둔다(같은 기간을 다시 자동 청구하지 않는다. 재시도는 사용자가 직접 한다).
 - 구독마다:
@@ -409,6 +453,85 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 
 ---
 
+## 6A. Apple 인앱결제 연동 (BILL-13, 2026-11-23 추가)
+
+> iPad/iOS 앱은 기존 웹앱을 Capacitor로 감싸 App Store로 배포한다. 앱 자체(래핑, StoreKit 구매 화면, 심사)는 별도 트랙이다. 이 절은 **서버 측 연동**과 앱이 지켜야 할 결제 규칙만 정한다. 아래 API 이름·필드명은 구현 시 Apple 개발자 문서(StoreKit 2, App Store Server API, App Store Server Notifications V2) 최신판으로 다시 확인한다.
+
+### 6A.1 원칙
+- iOS 앱의 결제 경로는 Apple 인앱결제(자동 갱신 구독) 하나다. iOS 앱에는 토스 결제를 넣지 않는다. 웹에는 Apple 결제를 넣지 않는다.
+- 이용 권한은 `getEntitlement` 하나로 판정한다(§3.4). Apple 구독도 `subscriptions` 행 하나로 저장한다.
+- 앱이 보낸 거래와 Apple이 보낸 알림은 **신호로만 쓴다.** 서명(JWS)을 검증하고, App Store Server API로 다시 조회한 결과만 반영한다(토스 웹훅과 같은 원칙, §8).
+- 결제일·갱신·결제 재시도·유예 기간은 Apple이 관리한다. §5.2의 기준일 계산과 03:00 정기 결제 작업은 Apple 구독에 쓰지 않는다. `current_period_end`는 Apple 거래의 `expiresDate`(유예 중이면 유예 종료 시각)다.
+- 해지·결제 수단 변경·환불은 사용자가 Apple에서 한다. 수풀잉은 결과 알림을 받아 상태만 맞춘다.
+- App Store 소개 혜택(무료 체험)은 설정하지 않는다. 무료 체험은 서버의 7일 체험(§3.2)만 쓴다. 가족 공유도 켜지 않는다.
+- Apple 결제 개시는 iOS 앱이 App Store 승인을 받는 시점이며, 웹 유료 시작(12/30)과 묶지 않는다. 그 전에는 `billing_settings.apple_iap_enabled = false`로 Apple 구매 자격 확인을 막는다.
+- 약관 v1.2·개정 처리방침 시행 전에는 Apple 구매 자격 확인도 막는다(BILL-12).
+
+### 6A.2 처리 순서 (첫 구매)
+
+```
+iOS 앱                        수풀잉 서버                            Apple
+  │ 1. 구매 자격 확인            │                                     │
+  │───────────────────────────▶│ 약관 시행·apple_iap_enabled·다른 결제사  │
+  │                            │ 구독·연령 신고·보호자 동의 확인(§6A.3)   │
+  │◀── productId, appAccountToken(= customer_key) ─│                  │
+  │ 2. 결제 전 고지·동의 → 동의 저장(provider = apple) ─▶│               │
+  │ 3. Product.purchase(appAccountToken) ──────────────────────────────▶│
+  │◀──────────────────────────── 서명 거래(JWS) ─────────────────────────│
+  │ 4. 서명 거래 전달 ──────────▶│ JWS 검증(인증서 체인·bundleId·환경)     │
+  │                            │ appAccountToken = 로그인 사용자 확인    │
+  │                            │ 5. 거래·구독 상태 조회 ────────────────▶│
+  │                            │◀─────── 검증된 거래·구독 상태 ──────────│
+  │                            │ 6. 트랜잭션: apple_transactions,        │
+  │                            │    subscriptions(provider = apple) 저장 │
+  │◀── 결과(Basic 시작/실패 사유) ─│                                     │
+  │ 7. 서버 확인 후 transaction.finish()                                │
+```
+
+- 결제 전 고지: 앱은 StoreKit 상품 정보로 실제 App Store 가격(`displayPrice`), 매월 자동 갱신, "갱신·해지는 App Store 구독 관리에서 할 수 있어요", "환불은 Apple에 요청해요", 이용약관·처리방침 링크를 보여준다. 동의 체크 규칙은 §4.2와 같다. 서버는 `subscription_consents`에 `provider = 'apple'`, 보여준 가격·주기를 저장한다.
+- 앱은 서버가 거래를 확인한 뒤에만 `finish()`한다. 확인 전에 앱이 꺼지면 다음 실행 때 `Transaction.updates`로 다시 받은 거래를 같은 API로 보낸다. 서버는 `transactionId`로 멱등 처리한다.
+- 구매 복원(다른 기기, 앱 재설치)도 같은 `POST /api/billing/apple/transactions`로 처리한다.
+
+### 6A.3 서버 검증 규칙
+- 서명 거래·알림은 Apple 루트 인증서까지 인증서 체인을 검증하고, `bundleId`가 수풀잉 앱과 같은지, `productId`가 `plans.apple_product_id`인지 확인한다.
+- 거래의 `appAccountToken`이 요청한 로그인 사용자의 `customer_key`와 다르면 거부한다(`409 apple_transaction_owned_by_other_user`).
+- 사용자 연결은 `originalTransactionId` 기준으로 한 번 정해지면 바뀌지 않는다. 같은 Apple 계정의 구독을 다른 수풀잉 계정이 복원해도 다른 계정에 붙이지 않는다.
+- 검증 후 App Store Server API(거래 정보 조회, 구독 상태 조회)로 다시 확인하고 그 결과를 저장한다. 요청 본문의 만료 시각·상태는 쓰지 않는다.
+- **결제사 간 중복 방지:** 사용자당 진행 중 구독(`incomplete`·`active`·`cancel_scheduled`·`past_due`)은 결제사를 통틀어 1개다(§7.1 부분 고유 인덱스). 토스 구독이 진행 중인 사용자가 Apple 구매 자격을 확인하면 `409 subscription_exists_other_provider`, 반대로 Apple 구독이 진행 중인 사용자가 토스 구독 신청(`checkout/start`·`checkout/confirm`·`retry`)을 하면 같은 오류를 준다. 앱·웹은 이 오류를 받으면 구매 버튼 대신 다른 결제사 구독 안내를 보여준다(§4.4).
+- 구매 자격 확인 뒤에도 Apple에서 결제가 일어날 수 있다(예: 기기 설정의 만료된 구독에서 재구독). 이미 Apple이 청구한 거래가 들어오면 다음과 같이 처리한다.
+  - 다른 결제사 구독이 진행 중이면 Apple 거래를 저장하고 운영 알림을 보낸다. 권한은 하나만 판정되므로 이중 혜택은 없다. 사용자에게 한쪽 해지와 Apple 환불 요청 방법을 안내한다.
+  - 만 19세 미만인데 보호자 동의가 없으면 거래를 저장하고 Basic을 주되, 학생 화면에 보호자 동의 요청을 띄우고 운영 알림을 보낸다. 보호자가 동의하지 않으면 Apple 환불 요청 방법을 안내한다. 이 기본안은 Q24에서 법률 검토를 받는다.
+- 운영 서버에 샌드박스 거래가 오면(App Store 심사, TestFlight) 지정한 심사·테스트 계정에만 권한을 준다(기본안, Q26). 샌드박스 거래는 `apple_environment = 'Sandbox'`로 저장하고 매출·지표에서 뺀다.
+- App Store Server API 키(.p8), Key ID, Issuer ID, Bundle ID는 서버 환경변수/시크릿으로만 관리한다(§6.4와 같은 수준). Apple 공식 서버 라이브러리 등 새 의존성은 추가 전에 승인을 받는다.
+
+### 6A.4 Apple 상태 → `subscriptions` 반영
+
+알림을 받으면 서명을 검증하고, `notificationUUID`로 중복을 거른 뒤, `originalTransactionId`로 구독 상태를 다시 조회해 아래처럼 반영한다.
+
+| Apple 알림(V2) / 상태 | `status` | `current_period_end` | 비고 |
+|---|---|---|---|
+| `SUBSCRIBED`(첫 구매·재구독), `DID_RENEW` | 자동 갱신 켬 `active`, 끔 `cancel_scheduled` | 새 `expiresDate` | 거래를 `apple_transactions`에 추가 |
+| `DID_RENEW`(`BILLING_RECOVERY`) | `active` | 새 `expiresDate` | 결제 재시도 성공 |
+| `DID_CHANGE_RENEWAL_STATUS` 자동 갱신 끔 / 켬 | `cancel_scheduled` / `active` | 그대로 | Apple 설정에서 해지·해지 취소 |
+| `DID_FAIL_TO_RENEW`(`GRACE_PERIOD`) | `past_due` | 유예 종료 시각 | 유예 중 Basic 유지. 유예 사용 여부는 Q27 |
+| `DID_FAIL_TO_RENEW`(유예 없음, 결제 재시도 중) | `past_due` | 그대로(`expiresDate`가 지나 권한 없음) | 화면에 "App Store 결제 수단을 확인해 주세요" |
+| `GRACE_PERIOD_EXPIRED` | `past_due` | 그대로(유예 종료 시각이 지나 권한 없음) | Apple 재시도는 계속될 수 있다 |
+| `EXPIRED`(모든 하위 유형) | `expired` | 그대로 | |
+| `REFUND` | `refunded` | 환불 시각(`revocationDate`) | 즉시 권한 회수. 해당 거래 상태를 환불로 기록 |
+| `REFUND_REVERSED` | 다시 조회한 상태 | 다시 조회한 `expiresDate` | 환불 취소 |
+| `REVOKE` | `expired` | `revocationDate` | 가족 공유를 쓰지 않으므로 예외 상황. 운영 알림 |
+| `PRICE_INCREASE` | 변경 없음 | 그대로 | 기록. 만 19세 미만은 새 가격으로 보호자 재동의 필요(§4.5) |
+| `CONSUMPTION_REQUEST`, `TEST`, 그 밖 | 변경 없음 | 그대로 | 기록만. `TEST`는 연결 확인용 |
+
+- `past_due`는 Apple 구독에서 "Apple이 결제를 재시도하는 중"을 뜻한다. 토스와 달리 `period_end`가 지나도 바로 `expired`가 되지 않고 Apple의 `EXPIRED` 알림을 기다린다. 이 동안 진행 중 구독으로 남으므로 토스 구독 신청은 `409 subscription_exists_other_provider`다. 화면은 "App Store에서 결제 수단을 확인하거나 구독을 해지해 주세요"를 보여준다.
+- 알림 순서가 뒤바뀌어도 결과가 같도록, 알림 본문이 아니라 매번 다시 조회한 최신 상태로 덮어쓴다. 같은 `notificationUUID`는 한 번만 처리한다.
+- 알림 엔드포인트는 서명 검증·저장 후 바로 200을 돌려준다. 처리에 실패해도 저장된 알림을 대사 작업이 다시 처리한다. 서명 검증에 실패하면 상태를 바꾸지 않는다.
+- 대사: 하루 1회 진행 중인 Apple 구독 전체의 상태를 다시 조회하고, Apple 알림 이력 조회 API로 놓친 알림을 채운다.
+- `POST /api/billing/cancel`·`cancel/undo`·`card/change/*`를 Apple 구독자가 호출하면 `409 managed_by_app_store`를 반환한다(`retry`는 §6A.3의 `subscription_exists_other_provider`).
+- 환불 요청은 Apple이 받고 결정한다. Q2 환불 정책과 `POST /admin/billing/refund`는 Apple 구독에 쓰지 않는다.
+
+---
+
 ## 7. 데이터 모델 (Supabase / Postgres)
 
 > 모든 결제 관련 테이블은 **서버 전용**이다. 사용자 JWT로는 조회·수정 불가(RLS로 차단, service role만 접근). 사용자 화면은 서버 API가 필요한 필드만 골라 내려준다.
@@ -419,11 +542,12 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | 컬럼 | 타입 | 설명 |
 |---|---|---|
 | open_promo_start_at | timestamptz | 2026-11-02 00:00 KST |
-| open_promo_end_at | timestamptz | 2026-12-01 00:00 KST (반열린 구간 끝) |
+| open_promo_end_at | timestamptz | 2026-12-30 00:00 KST (반열린 구간 끝, 2026-11-23 변경) |
 | paid_mode_enabled | boolean | 유료 전환 스위치 |
 | trial_days | int | 7 |
 | legacy_trial_days | int | 30 (약관 v1.0 가입자 경과 조치) |
 | trial_7d_effective_at | timestamptz | 2026-10-29 00:00 KST (약관 v1.1 시행). 이 시각 전 가입자는 30일 |
+| apple_iap_enabled | boolean | Apple 구매 자격 확인 스위치. iOS 앱 App Store 승인 전 `false` (§6A.1) |
 | updated_at | timestamptz | |
 
 **plans**
@@ -432,7 +556,8 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | id | text PK | `basic_monthly` |
 | name | text | Basic |
 | currency | text | KRW |
-| amount | int | 13900 |
+| amount | int | 27000 (토스 청구액) |
+| apple_product_id | text | App Store Connect 자동 갱신 구독 상품 ID. App Store 가격 등급은 Q23 |
 | interval | text | `month` |
 | usage_limits | jsonb | Basic 제공량 (현재 한도 기준으로 명시) |
 | is_active | boolean | |
@@ -440,12 +565,12 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 **profiles** (기존 테이블 확장 — `supabase/migrations/20260909000000_profiles.sql`)
 | 컬럼 | 타입 | 설명 |
 |---|---|---|
-| user_id | uuid PK FK | 기존 |
+| id | uuid PK FK | 기존. `auth.users.id`와 같은 값(이 문서의 다른 테이블 `user_id`에 대응). 실제 PK 컬럼 이름이 `id`다 |
 | trial_ends_at | timestamptz | 기존. 체험 종료 시각 |
 | plan | text | 기존(`trial`/`paid`/`expired`). **권한 판정에 쓰지 않는다.** 제거 여부는 Q18 |
 | trial_started_at | timestamptz | 신규. 기본 `auth.users.created_at` (Q10) |
 | trial_source | text | 신규. `terms_v1_30d` / `signup_7d` |
-| customer_key | text UNIQUE | 신규. 토스 customerKey(무작위 값, 사용자당 1개, §6.2) |
+| customer_key | text UNIQUE | 신규. 토스 customerKey이자 Apple `appAccountToken`(UUID v4, 사용자당 1개, §6.2) |
 
 - 기존 RLS(본인 SELECT만 허용, 쓰기 정책 없음)는 유지한다. 쓰기는 서버(service role)만 한다.
 
@@ -455,15 +580,20 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | id | uuid PK | |
 | user_id | uuid FK | |
 | plan_id | text FK | |
+| provider | text | `toss` / `apple` (2026-11-23 추가, 기본 `toss`) |
 | status | text | 5.3 상태값 |
-| billing_anchor_day | int | 1~31 |
+| billing_anchor_day | int null | 1~31. 토스만. Apple은 null |
 | current_period_start | timestamptz | |
 | current_period_end | timestamptz | |
-| next_billing_at | timestamptz | 해지 예약 시 null |
+| next_billing_at | timestamptz | 토스만. 해지 예약 시 null. Apple은 항상 null(Apple이 갱신) |
 | cancel_requested_at | timestamptz | |
-| billing_method_id | uuid FK | |
+| billing_method_id | uuid FK null | 토스만 |
+| apple_original_transaction_id | text UNIQUE null | Apple 구독 식별자. 한 번 연결되면 다른 사용자로 바꾸지 않는다 |
+| apple_product_id | text null | |
+| apple_environment | text null | `Production` / `Sandbox` |
+| apple_auto_renew | boolean null | Apple 자동 갱신 상태 |
 | created_at / updated_at | timestamptz | |
-| 제약 | | 사용자당 `status IN ('incomplete','active','cancel_scheduled','past_due')` 구독 1개 (부분 고유 인덱스) |
+| 제약 | | 사용자당 `status IN ('incomplete','active','cancel_scheduled','past_due')` 구독 1개 (부분 고유 인덱스, **결제사를 통틀어** 1개). `provider = 'apple'`이면 `apple_original_transaction_id` NOT NULL, `provider = 'toss'`이면 `billing_anchor_day` NOT NULL(첫 결제 승인 후) |
 
 **billing_methods**
 | 컬럼 | 타입 | 설명 |
@@ -515,6 +645,7 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | age_declaration | text | `adult_19_plus` / `minor_under_19` (자기 신고) |
 | age_declared_at | timestamptz | |
 | guardian_consent_id | uuid FK null | 만 19세 미만이면 필수. `guardian_consents` 참조 |
+| provider | text | `toss` / `apple`. 어느 결제 화면에서 동의했는지 |
 
 **guardian_consents** (신규, §4.5)
 | 컬럼 | 타입 | 설명 |
@@ -533,10 +664,38 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | created_at | timestamptz | |
 | 제약 | | 학생당 `pending` 1건(부분 고유 인덱스). 같은 조건의 `approved`가 있으면 재사용 |
 
-- **계정 삭제와 결제 기록 (Q12 결정)**: 결제 테이블(`subscriptions`, `billing_methods`, `payment_orders`, `payment_attempts`, `subscription_consents`, `guardian_consents`)의 `user_id` FK는 `on delete set null`이다. 계정을 삭제하면 학습 기록은 지금처럼 지우고, 결제·동의 기록은 사용자와 연결을 끊은 채 법정 보관 기간(전자상거래법상 대금결제·계약 기록 5년)까지 분리 보관한 뒤 파기한다. 빌링키는 계정 삭제 즉시 토스에서 삭제 요청하고 DB에서도 지운다.
+**apple_transactions** (신규, 2026-11-23, §6A)
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| id | uuid PK | |
+| transaction_id | text UNIQUE | Apple `transactionId`. 같은 거래 중복 반영 방지 |
+| original_transaction_id | text | Apple `originalTransactionId` |
+| user_id / subscription_id | uuid FK | |
+| product_id | text | |
+| purchase_date / expires_date | timestamptz | 이 거래로 산 이용 기간 |
+| price / currency | int / text | 거래 정보에 있을 때 저장(결제내역 표시용) |
+| environment | text | `Production` / `Sandbox` |
+| revocation_date / revocation_reason | timestamptz / text | 환불·취소 |
+| app_account_token | uuid | 거래에 실린 값(`profiles.customer_key`와 대조) |
+| raw_payload | jsonb | 검증·디코딩한 거래 정보 |
+| created_at | timestamptz | |
+
+**apple_notifications** (신규, 2026-11-23, §6A.4)
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| id | uuid PK | |
+| notification_uuid | text UNIQUE | 같은 알림 중복 처리 방지 |
+| notification_type / subtype | text | |
+| original_transaction_id | text | |
+| environment | text | |
+| signed_date / received_at / processed_at | timestamptz | |
+| status | text | `received` / `processed` / `failed` / `ignored` |
+| raw_payload | jsonb | 서명 검증 후 디코딩한 본문 |
+
+- **계정 삭제와 결제 기록 (Q12 결정)**: 결제 테이블(`subscriptions`, `billing_methods`, `payment_orders`, `payment_attempts`, `subscription_consents`, `guardian_consents`, `apple_transactions`)의 `user_id` FK는 `on delete set null`이다. 계정을 삭제하면 학습 기록은 지금처럼 지우고, 결제·동의 기록은 사용자와 연결을 끊은 채 법정 보관 기간(전자상거래법상 대금결제·계약 기록 5년)까지 분리 보관한 뒤 파기한다. 빌링키는 계정 삭제 즉시 토스에서 삭제 요청하고 DB에서도 지운다. Apple 구독은 수풀잉이 해지할 수 없으므로, 진행 중인 Apple 구독이 있으면 계정 삭제 전에 App Store에서 해지하라고 안내한다.
 
 ### 7.2 RLS·권한
-- `profiles`를 뺀 결제 테이블(`billing_settings`, `plans`, `subscriptions`, `billing_methods`, `payment_orders`, `payment_attempts`, `subscription_consents`, `guardian_consents`)은 `anon`/`authenticated` 역할에 SELECT/INSERT/UPDATE/DELETE 정책을 두지 않는다(=전부 거부).
+- `profiles`를 뺀 결제 테이블(`billing_settings`, `plans`, `subscriptions`, `billing_methods`, `payment_orders`, `payment_attempts`, `subscription_consents`, `guardian_consents`, `apple_transactions`, `apple_notifications`)은 `anon`/`authenticated` 역할에 SELECT/INSERT/UPDATE/DELETE 정책을 두지 않는다(=전부 거부).
 - 프론트엔드에서 Supabase 클라이언트로 위 테이블을 직접 읽는 코드가 있으면 서버 API로 바꾼다.
 - `profiles.plan`은 권한 판정에 쓰지 않는다. 판정은 `getEntitlement`만 한다. `profiles`의 본인 SELECT 정책으로 `customer_key`가 본인에게 보이는 것은 허용한다(빌링키가 아니며 카드 등록창 호출에 쓰는 값).
 
@@ -546,17 +705,17 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 
 | 개정 항목 | 내용 |
 |---|---|
-| 수집 항목 추가 | 결제 기록(주문번호, 결제 금액·일시, 결제 상태, 카드사, 마스킹된 카드번호, 결제대행사 거래번호), 자동결제 고객 식별값(customerKey), 정기결제 동의 기록(동의 일시, 약관 버전, 고지 금액·주기, IP, 브라우저 정보), 연령 자기 신고(만 19세 이상/미만), 보호자 동의 기록(보호자 이름·관계·연락처, 동의 일시·결과, IP, 브라우저 정보) |
-| 수집하지 않는 항목 | 카드번호 전체, 유효기간, CVC, 카드 비밀번호(결제대행사 결제창에서만 입력) |
+| 수집 항목 추가 | 결제 기록(주문번호, 결제 금액·일시, 결제 상태, 카드사, 마스킹된 카드번호, 결제대행사 거래번호), 자동결제 고객 식별값(customerKey, Apple 구매의 appAccountToken과 같은 값), Apple 인앱결제 기록(Apple 거래 식별값 originalTransactionId·transactionId, 상품 ID, 구매·만료·환불 일시, 결제 환경, 결제 금액), 정기결제 동의 기록(동의 일시, 약관 버전, 고지 금액·주기, IP, 브라우저 정보), 연령 자기 신고(만 19세 이상/미만), 보호자 동의 기록(보호자 이름·관계·연락처, 동의 일시·결과, IP, 브라우저 정보) |
+| 수집하지 않는 항목 | 카드번호 전체, 유효기간, CVC, 카드 비밀번호(결제대행사 결제창에서만 입력), Apple 계정 정보와 App Store 결제 수단 |
 | 이용 목적 | 요금 결제·정기결제, 결제 분쟁 대응, 만 19세 미만 이용자의 법정대리인 동의 확인 |
-| 처리 위탁 | 토스페이먼츠(결제 처리, 자동결제 빌링키 관리), 보호자 동의 메일 발송 업체(Q19 결정 후 기재) |
+| 처리 위탁·제공 | 토스페이먼츠(웹 결제 처리, 자동결제 빌링키 관리), Apple(iOS 앱 인앱결제 처리 — 이용자가 Apple 계정으로 직접 결제하고 수풀잉은 Apple에서 거래 식별값·구독 상태를 받는다. 위탁인지 제3자 제공인지 표기 방식은 법률 검토), 보호자 동의 메일 발송 업체(Q19 결정 후 기재) |
 | 보관 기간 | 대금결제·계약 기록 5년(전자상거래법), 그 밖의 결제 관련 정보는 목적 달성 후 파기. 탈퇴 시 학습 기록은 즉시 삭제하고 결제 기록은 분리 보관 |
 | 기존 문구 교체 | `privacy.html:61`("결제 승인 결과와 거래 번호만 보관")을 위 내용으로 바꾼다 |
 
 - L0 AUTH-4(수집 최소화)에 결제·보호자 동의 기록을 예외로 추가한다(L0와 같은 커밋).
 - **이용약관은 두 번 개정한다.**
   1. **v1.1 (완료, 2026-10-29 시행):** 무료 체험 7일, 무료 운영 기간, 무료 이용 종료 후 안내. v1.0 가입자 경과 조치(30일 유지)를 부칙에 둬서 기존 이용자에게 불리한 변경이 없게 했다.
-  2. **v1.2 (유료 조항):** 요금(월 13,900원), 정기결제, 해지, 청약철회·환불 기준(Q2), 만 19세 미만 법정대리인 동의 절차. 구독은 이용자가 직접 신청할 때만 성립하고 자동으로 청구되지 않으므로, 기본안은 **시행 7일 전 고지**다. 불리한 변경(30일 전)에 해당하는지 법률 검토를 받는다(Q21).
+  2. **v1.2 (유료 조항):** 요금(월 27,000원), 정기결제, 해지, 청약철회·환불 기준(Q2), 만 19세 미만 법정대리인 동의 절차, **App Store 결제 조항**(iOS 앱 결제는 Apple이 처리하고 갱신·해지·환불은 Apple 정책과 App Store 구독 관리를 따른다는 점). Apple 결제는 12/30 뒤에 열리지만, 나중에 약관을 다시 고치지 않도록 v1.2와 이번 처리방침 개정에 미리 넣는다. 구독은 이용자가 직접 신청할 때만 성립하고 자동으로 청구되지 않으므로, 기본안은 **시행 7일 전 고지**다. 불리한 변경(30일 전)에 해당하는지 법률 검토를 받는다(Q21).
 - 처리방침 개정과 약관 v1.2는 같은 날 고지하고 같은 날 시행한다.
 - 처리방침 제13조는 "이용자 권리에 중요한 변경은 30일 전"이라고도 정한다. 보호자 연락처 같은 새 항목 추가가 여기에 해당하는지도 함께 검토한다(Q21). 30일이 필요하다고 판단되면 고지일을 앞당기거나 시작일을 늦춘다.
 
@@ -584,7 +743,12 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | `GET /api/billing/guardian-consents/current` | 학생의 현재 보호자 동의 상태 | 사용자 |
 | `GET /api/guardian-consents/:token` | 보호자 동의 화면 데이터(결제 조건, 학생 닉네임·마스킹 이메일) | 토큰 |
 | `POST /api/guardian-consents/:token/decision` | 보호자 동의/거절 | 토큰 |
-| `POST /api/guardian-consents/:token/revoke` | 보호자 동의 철회 → 구독 해지 예약 | 토큰(철회용, 동의 완료 안내에 포함) |
+| `POST /api/guardian-consents/:token/revoke` | 보호자 동의 철회 → 구독 해지 예약(Apple 구독은 철회 기록 + App Store 해지 안내, §4.5) | 토큰(철회용, 동의 완료 안내에 포함) |
+| `GET /api/billing/apple/purchase-eligibility` | Apple 구매 자격 확인(약관 시행, `apple_iap_enabled`, 다른 결제사 구독, 연령 신고·보호자 동의) → `productId`, `appAccountToken` 반환 (§6A.3) | 사용자 |
+| `POST /api/billing/apple/purchase-start` | 결제 전 동의 저장(`provider = 'apple'`), 자격 다시 확인 | 사용자 |
+| `POST /api/billing/apple/transactions` | 서명 거래 검증 → App Store Server API 재조회 → 저장·권한 반영. 첫 구매·미완료 거래·구매 복원 공통, `transactionId` 기준 멱등 | 사용자 |
+| `POST /api/billing/apple/notifications` | App Store Server Notifications V2 수신 → 서명 검증, `notificationUUID` 중복 제거, 재조회 결과만 반영 (§6A.4) | 공개(Apple 서명 JWS 검증) |
+| `POST /internal/billing/apple/reconcile` | Apple 구독 상태 재조회·놓친 알림 채우기 | 내부(`CRON_SECRET` 헤더) |
 
 공통 규칙
 - 요청 본문의 `amount`, `planId` 이외의 가격 정보는 무시한다. 금액은 항상 서버가 계산한다.
@@ -595,6 +759,8 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 - 오류 응답은 기존 형식 `{ error: { code, message } }`을 따른다. 결제 관련 코드는 `ErrorCode`에 추가한다(`subscription_required` 등).
 - 사용자별 잠금은 기존 `rate-limiter`처럼 메모리로 하지 않고 DB(부분 고유 인덱스, advisory lock)로 한다. 서버 인스턴스가 늘거나 재시작돼도 유지되어야 한다.
 - 웹훅: 토스 결제 웹훅은 서명이 제공되지 않을 수 있다. 서명이나 IP 검증에 의존하지 않고, 받은 `orderId`/`paymentKey`로 결제 조회 API를 호출해 확인된 상태만 반영한다. 이 방식이면 위조 웹훅이 와도 상태가 바뀌지 않는다.
+- 결제사 관련 오류 코드(2026-11-23 추가): `subscription_exists_other_provider`(409, 다른 결제사로 진행 중인 구독이 있음), `managed_by_app_store`(409, Apple 구독은 App Store에서 관리), `apple_transaction_invalid`(400, 서명·번들·상품 검증 실패), `apple_transaction_owned_by_other_user`(409), `apple_iap_disabled`(403, Apple 결제 개시 전).
+- 토스 결제 엔드포인트(`checkout/start`·`checkout/confirm`·`retry`)도 Apple 구독이 진행 중이면 `409 subscription_exists_other_provider`를 반환한다.
 - 이 절의 엔드포인트는 `docs/API_SPEC.md`의 billing 절에도 같은 내용으로 적는다.
 
 ---
@@ -604,15 +770,16 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 진행 순서: **plan-agent → design-agent → development-agent → stage-qa-agent**
 
 ### Phase 1. 정책·DB·권한 판정
-- 범위: `profiles` 확장·백필, `billing_settings`, `plans` 및 결제 테이블 마이그레이션, RLS, 기존 체험(15일) 이전, `getEntitlement`, `requireEntitlement`, `GET /api/billing/status`, 체험·무료 운영 안내 배너
+- 범위: `profiles` 확장·백필(운영 10행, Q15·Q22), `billing_settings`, `plans` 및 결제 테이블 마이그레이션(`subscriptions.provider`와 Apple 컬럼, `subscription_consents.provider`, `apple_transactions`, `apple_notifications` 포함), RLS, 기존 체험(15일) 이전, `getEntitlement`(결제사 공통), `requireEntitlement`, `GET /api/billing/status`, 체험·무료 운영 안내 배너
 - 완료 기준
   - [ ] 3.2의 E1~E7과 4.1 기대 문구가 단위 테스트로 통과
   - [ ] 마이그레이션 후 만료일이 줄어든 기존 회원 0명
   - [ ] 만료 사용자가 API를 직접 호출해도 AI 요청이 402로 차단됨
   - [ ] `authenticated` 역할로 결제 테이블 SELECT/UPDATE 시도가 모두 거부됨
+  - [ ] `provider = 'apple'` 테스트 행으로도 `getEntitlement`가 같은 규칙으로 판정됨. 결제사가 달라도 사용자당 진행 중 구독 2개를 넣을 수 없음
 
 ### Phase 2. 구독 신청·첫 결제
-- 범위: 체험 종료 화면, 구독 신청 화면(고지·동의), 토스 카드 등록창, 빌링키 발급, 첫 결제, 성공·실패 화면
+- 범위: 체험 종료 화면, 구독 신청 화면(고지·동의), 연령 신고·보호자 동의, 토스 카드 등록창, 빌링키 발급, 첫 결제, 성공·실패 화면 (테스트 키)
 - 완료 기준
   - [ ] 테스트 키로 카드 등록 → 첫 결제 → Basic 활성화
   - [ ] 카드 등록 성공 + 결제 실패 시 Basic 미활성화, 재시도 가능
@@ -620,7 +787,7 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
   - [ ] 동의 기록(약관 버전, 금액, 주기, 시각) 저장
 
 ### Phase 3. 정기 운영
-- 범위: 정기 결제 작업, 월말 규칙, 해지·해지 취소, 카드 변경, 결제내역, 대사 작업, 웹훅, 관리자 환불
+- 범위: 토스 정기 결제 작업, 월말 규칙, 해지·해지 취소, 카드 변경, 결제내역, 대사 작업, 웹훅, 관리자 환불
 - 완료 기준
   - [ ] 시간을 앞당긴 테스트 환경에서 다음 달 갱신 성공
   - [ ] 1/31 기준 구독이 2/28 → 3/31로 갱신
@@ -628,11 +795,26 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
   - [ ] 갱신 실패 → 만료 → 카드 변경 후 재결제 → 새 기준일로 활성화
   - [ ] 토스 승인 후 DB 저장을 강제로 실패시켜도 대사 작업이 복구
 
+### Phase 3A. Apple 인앱결제 서버 연동 (Phase 3과 병행)
+- 범위: 구매 자격 확인, 결제 전 동의 저장(`provider = 'apple'`), 서명 거래 검증(JWS)·App Store Server API 재조회, `POST /api/billing/apple/notifications`(Notifications V2), 상태 반영(§6A.4), Apple 대사, 결제사 간 중복 방지, 마이페이지 구독 관리의 Apple 표시 데이터(`GET /api/billing/status`·`payments`)
+- 전제: App Store Connect의 유료 앱 계약·세금·계좌 정보, 자동 갱신 구독 상품(가격 등급 Q23), App Store Server API 키, 알림 URL(운영·샌드박스) 설정. 오너가 준비한다.
+- 서버 테스트: 서명 거래·알림 고정 데이터(fixture) 단위 테스트, App Store Server API의 테스트 알림 요청으로 샌드박스 알림 수신 확인. StoreKit으로 실제 샌드박스 구매·갱신·해지·환불을 끝까지 확인하는 것은 iOS 앱 빌드가 있어야 하므로 iOS 앱 트랙 QA에서 한다.
+- 완료 기준
+  - [ ] 인증서 체인이 틀리거나, 다른 `bundleId`·`productId`이거나, `appAccountToken`이 로그인 사용자와 다른 서명 거래는 거부되고 Basic이 생기지 않음
+  - [ ] 같은 거래·같은 알림을 두 번 보내도 한 번만 반영
+  - [ ] §6A.4 표의 알림 유형별로 `status`·`current_period_end`가 기대값과 일치. `REFUND` 수신 즉시 AI 요청 402
+  - [ ] 토스 구독자의 Apple 구매 자격 확인, Apple 구독자의 토스 `checkout/start`가 모두 `409 subscription_exists_other_provider`
+  - [ ] Apple 구독자의 `POST /api/billing/cancel`이 `409 managed_by_app_store`
+  - [ ] 19세 미만 신고 후 보호자 동의 없이 구매 자격 확인 → 403. `apple_iap_enabled = false`이면 403 `apple_iap_disabled`
+  - [ ] 새 Apple 테이블에 `authenticated` 역할 접근 거부
+
+Apple 결제 개시: iOS 앱 트랙의 샌드박스 구매·갱신·해지·환불 확인과 App Store 승인 뒤 `apple_iap_enabled = true`로 켠다. 12/30 웹 유료 시작과 묶지 않으며, Apple 트랙이 늦어도 웹 유료 시작은 그대로 간다.
+
 ### Phase 4. QA (stage-qa-agent)
 
 | 영역 | 시나리오 |
 |---|---|
-| 무료 기간 경계 | 11/30 23:59:59 vs 12/01 00:00:00, 체험 종료 정각, 약관 v1.1 경계 10/28 23:59:59 vs 10/29 00:00:00, E1~E7 |
+| 무료 기간 경계 | 12/29 23:59:59 vs 12/30 00:00:00, 체험 종료 정각, 약관 v1.1 경계 10/28 23:59:59 vs 10/29 00:00:00, E1~E7 |
 | 월말 결제 | 1/31, 3/31, 윤년 2/29 기준 구독 |
 | 결제 시각 | 결제일 03:00 시도 성공 시 기간 연속(빈틈 없음), 실패 시 결제일 24:00까지 이용 후 만료, 해지 예약을 결제일 00:00~03:00 사이에 해도 결제되지 않음 |
 | 보호자 동의 | 19세 미만 신고 후 동의 없이 결제 API 직접 호출 → 403, 링크 만료·거절·재요청, 동의 철회 → 해지 예약, 토큰 재사용 불가, 가격 변경 시 재동의 |
@@ -641,48 +823,55 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | 응답 유실 | 결제 요청 타임아웃 → 조회 후 성공/실패 분기, 재청구 없음 |
 | 동시 실행 | 해지 요청과 정기 결제 작업 동시 실행, cron 2개 동시 실행 |
 | 권한 우회 | 만료 계정으로 AI API 직접 호출, 요청 본문 금액 조작, Supabase 클라이언트로 결제 테이블 직접 접근 |
+| 결제사 충돌 | 토스 구독자가 Apple 구매 자격 확인 → 409, `provider = 'apple'` 테스트 구독 사용자가 토스 구독 신청 → 409, Apple 구독자 웹 접속 시 Basic 권한·App Store 관리 안내 표시 |
 | 기기 | **iPad Safari** 카드 등록창(팝업 차단, 리다이렉트 복귀, 세션 유지), iOS Safari, Android Chrome, 데스크톱 Chrome |
 | 화면 문구 | 남은 일수, 다음 결제일, 해지 예약 문구가 서버 계산과 일치 |
 
 ### 출시 기준
 "카드가 등록된다"가 아니라 **첫 결제 · 다음 달 갱신 · 해지 · 실패 복구**가 테스트 환경에서 모두 검증되어야 출시한다. 여기에 토스페이먼츠 자동결제 계약 완료와 라이브 키 소액 실결제·취소 확인을 더한다.
 
-### 일정 (2026-10-28 확정, Q20)
+Apple 결제는 따로 출시한다. Phase 3A 완료 기준, iOS 앱 트랙의 샌드박스 구매·갱신·해지·환불 확인, App Store 승인이 모두 끝나야 연다.
 
-**유료 시작: 2026-12-01(화) 00:00 KST (확정).** 오픈 무료 운영은 11/2(월) ~ 11/30(월)로 늘리고 `open_promo_end_at = 2026-12-01 00:00 KST`로 둔다.
+### 일정 (2026-11-23 재결정, Q20)
 
-무료 체험을 7일로 바꾼 약관 v1.1(10/29 시행)에 경과 조치를 둬서, **약관 30일 전 고지는 더 이상 시작일을 막지 않는다.** 이제 시작일은 개발·QA·토스 계약이 정한다.
+**유료 시작: 2026-12-30(수) 00:00 KST (2026-11-23 재결정).** 오픈 무료 운영은 11/2(월) ~ 12/29(화)로 늘리고 `open_promo_end_at = 2026-12-30 00:00 KST`로 둔다.
+
+이전 결정(2026-10-28, 12/1 시작)은 결제 코드가 아직 없어(Phase 1 미착수) 지킬 수 없으므로 이 일정으로 바꾼다. 무료 운영 연장은 이용자에게 유리한 변경이고, 약관 v1.1이 무료 운영 기간을 "운영자가 화면에 알린 기간"으로 정하므로 사전 고지 기간 제약이 없다.
+
+무료 체험을 7일로 바꾼 약관 v1.1(10/29 시행)에 경과 조치를 둬서, **약관 30일 전 고지는 시작일을 막지 않는다.** 시작일은 개발·QA·토스 계약이 정한다.
 
 | 조건 | 필요한 기간 | 가장 이른 날짜 |
 |---|---|---|
-| 약관 v1.1 (7일 체험) | 신규 가입자는 동의 시점 적용 | **10/29 시행 (완료, 배포 필요)** |
-| 약관 v1.2 (유료 조항) + 처리방침 개정 | 시행 7일 전 고지 (Q21 법률 검토) | Q2 환불 정책 확정 후. 12/1 시행이면 **11/24까지 고지** |
-| 토스페이먼츠 자동결제 계약 | 심사 보통 1~2주 이상 | 10/29 신청 → 11/13~11/20 승인 예상 |
-| 개발 Phase 1~3 + 보호자 동의 | 약 3.5주 | 11/24 |
-| QA + 라이브 키 소액 결제·취소 확인 | 약 1주 | 11/28 |
+| 약관 v1.1 (7일 체험) | 신규 가입자는 동의 시점 적용 | **10/29 시행 (완료)** |
+| 약관 v1.2 (유료 조항) + 처리방침 개정 | 시행 7일 전 고지 (Q21 법률 검토) | 개정안 12/11 확정. 12/30 시행이면 **12/23(수)까지 고지** |
+| 토스페이먼츠 자동결제 계약 | 승인 필요(라이브 전제) | 라이브 키 소액 결제(12/19~12/28) 전까지 승인 |
+| 개발 Phase 1~3 + 보호자 동의 | 약 3.5주 | 12/18 |
+| QA + 라이브 키 소액 결제·취소 확인 | 약 1.5주 | 12/28 |
+| Apple 인앱결제 (Phase 3A + iOS 앱 트랙) | 서버는 12/18까지. 개시는 App Store 승인 후 | 12/30과 무관 |
 
 | 기간 | 작업 |
 |---|---|
-| 10/28~10/29 | 약관 v1.1 배포(7일 체험), 토스 자동결제 계약 신청(미성년자 대상 서비스임을 알림) |
-| 11/2~11/6 | Phase 1: `profiles` 확장·백필, `billing_settings`, 권한 판정(무료 운영 중이라 차단 없음), 안내 배너 · design-agent: 체험 종료·구독 신청·보호자 동의·마이페이지 구독 관리 Figma 프레임 |
-| 11/9~11/18 | Phase 2: 구독 신청, 연령 신고·보호자 동의, 카드 등록, 첫 결제 (테스트 키) |
-| ~11/20 | Q2 환불 정책 확정, 약관 v1.2·처리방침 개정안 확정 |
-| 11/16~11/24 | Phase 3: 정기 결제 작업(결제일 03:00), 해지·카드 변경·결제내역, 대사, 웹훅, 환불 |
-| **11/24(화)까지** | 약관 v1.2·처리방침 개정 고지 (시행 12/1) |
-| 11/23~11/28 | Phase 4 QA, 토스 승인 후 라이브 키 소액 결제·취소 확인 |
-| 11/30(월) | 최종 점검, 설정값 확인 |
-| **12/1(화) 00:00** | 약관 v1.2·처리방침 시행, 유료 운영 시작 |
+| 11/24(화)~11/30(월) | Phase 1: `profiles` 확장·백필, `billing_settings`, `plans`, 결제 테이블(결제사 컬럼 포함), RLS, `getEntitlement`, `requireEntitlement`, `GET /api/billing/status`, 안내 배너(무료 운영 중이라 차단 없음) · design-agent: 체험 종료(결제 유도)·구독 신청·보호자 동의·마이페이지 구독 관리 Figma 프레임 |
+| 12/1(화)~12/11(금) | Phase 2: 토스 구독 신청, 연령 신고·보호자 동의, 카드 등록, 첫 결제 (테스트 키) |
+| 12/9(수)~12/18(금) | Phase 3: 토스 정기 결제 작업(결제일 03:00), 해지·해지 취소, 카드 변경, 결제내역, 대사, 웹훅, 환불 · **Phase 3A**(병행): Apple 서버 연동 |
+| **12/11(금)까지** | Q2 환불 정책 확정, 약관 v1.2·처리방침 개정안 확정 |
+| **12/23(수)까지** | 약관 v1.2·처리방침 개정 고지 (시행 12/30) |
+| 12/19(토)~12/28(월) | Phase 4 QA, 토스 라이브 키 소액 결제·취소 확인 |
+| 12/29(화) | 최종 점검, 설정값 확인 |
+| **12/30(수) 00:00** | 약관 v1.2·처리방침 시행, 유료 운영 시작(웹·토스) |
+| iOS 앱 App Store 승인 후 | `apple_iap_enabled = true`, Apple 결제 시작 |
 
-무료 이용이 끝나는 시점(유료 시작 12/1 기준):
-- 10/29 이후 가입자: `free_access_end = max(가입 + 7일, 12/1 00:00)`. 11/24 00:00 이전 가입자는 12/1 00:00에, 그 이후 가입자는 가입 7일 뒤에 끝난다.
-- 10/26~10/28 가입자(경과 조치 30일): 늦어도 11/27에 체험이 끝나므로 12/1 00:00에 끝난다. 7일 가입자와 차이가 없다.
-- 12/1 이후 가입자: 가입 + 7일.
+무료 이용이 끝나는 시점(유료 시작 12/30 기준):
+- 10/29 이후 가입자: `free_access_end = max(가입 + 7일, 12/30 00:00)`. 12/23 00:00 이전 가입자는 12/30 00:00에, 그 이후 가입자는 가입 7일 뒤에 끝난다.
+- 10/26~10/28 가입자(경과 조치 30일): 늦어도 11/27에 체험이 끝나므로 12/30 00:00에 끝난다. 7일 가입자와 차이가 없다.
+- 12/30 이후 가입자: 가입 + 7일.
 
 오픈 무료 운영을 유지하는 이유: 결제 기능이 준비되기 전에 체험이 끝나면 사용자가 결제할 방법 없이 막힌다(예: 11/2 가입자는 11/9에 만료). 무료 운영은 결제가 열리는 날까지 이 공백을 메운다.
 
 지연 시나리오:
-- 개발·QA·토스 계약이 늦어지면 `open_promo_end_at`만 늦춰 무료 운영을 연장한다(코드 배포 없이 설정만 변경, 이용자에게 유리한 변경이라 사전 고지 기간 제약 없음). 약관 v1.2·처리방침 시행일도 새 시작일에 맞춘다.
+- 개발·QA가 늦어지거나 토스 자동결제 계약 승인이 늦어지면 `open_promo_end_at`만 늦춰 무료 운영을 연장한다(코드 배포 없이 설정만 변경, 이용자에게 유리한 변경이라 사전 고지 기간 제약 없음). 약관 v1.2·처리방침 시행일도 새 시작일에 맞춘다.
 - 개발이 일정보다 빠르면 시작일을 앞당길 수 있다. 이때도 약관 v1.2·처리방침은 시행 7일 전에 고지해야 한다.
+- Apple 트랙(Phase 3A, iOS 앱 심사)이 늦어져도 웹 유료 시작은 미루지 않는다. 그동안 iOS 앱 사용자는 무료 이용 종료 후 구매 버튼 없이 "이용 종료" 상태가 될 수 있으므로, iOS 앱 공개는 Apple 결제 개시와 함께 하는 것을 기본으로 한다(앱 트랙에서 확정).
 
 
 ---
@@ -696,7 +885,9 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | 구독 신청 이탈률 | 구독 신청 화면 진입 → 결제 성공까지 단계별 이탈 |
 | 월 해지율 | 해지 예약 수 / 월초 활성 구독 수 |
 | 중복 청구 건수 | 같은 `(subscription_id, period)`에 승인 2건 이상 — **목표 0** |
-| 대사 불일치 건수 | 토스 내역과 DB 상태가 다른 건 — **목표 0** |
+| 대사 불일치 건수 | 토스·Apple 내역과 DB 상태가 다른 건 — **목표 0** |
+
+- 모든 지표는 결제사(`toss`/`apple`)별로 나눠서도 본다. Apple 샌드박스 거래는 뺀다.
 
 ---
 
@@ -705,8 +896,8 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | # | 질문 | 기본안 | 결정 주체 |
 |---|---|---|---|
 | Q1 | 체험 중(또는 오픈 무료 운영 중)에도 구독 시작을 허용하나? | 허용하되 즉시 결제, 남은 무료 기간 소멸을 결제 전에 고지 | 대표 |
-| Q2 | 환불 정책 (전액/부분/미사용 시 기준, 청약철회 기간) | 법률 검토 후 확정. 확정 전까지는 관리자 수동 환불만 | 대표·법률 |
-| Q3 | 과세 구분과 부가세 표기 | 사업자 설정 확인 | 회계 |
+| Q2 | 환불 정책 (전액/부분/미사용 시 기준, 청약철회 기간) | 법률 검토 후 **12/11까지** 확정(약관 v1.2에 들어감). 확정 전까지는 관리자 수동 환불만. Apple 구독 환불은 Apple이 처리하므로 이 정책의 대상이 아니다(§6A.4) | 대표·법률 |
+| Q3 | 과세 구분과 부가세 표기 | 사업자 설정 확인. Apple 결제분의 부가세 처리·수수료(15%/30%)·정산도 함께 확인(§3.1 참고) | 회계 |
 | Q4 | ~~이용 기간 경계~~ | **결정(2026-10-28):** 이용 기간은 결제일 다음 날 00:00 KST에 끝난다(§5.2) | 대표 |
 | Q5 | 탈퇴 후 재가입 시 체험 재지급 방지 기준 | 동일 인증 수단(이메일·소셜 ID) 기준 1회 | 대표 |
 | Q6 | Basic 이용 한도 수치 | 현재 무료 한도 유지, 수치를 `plans.usage_limits`에 명시 | 대표 |
@@ -723,10 +914,21 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | Q12 | ~~결제 기록 보관 범위~~ | **결정(2026-10-28):** 처리방침을 개정해 결제·동의·보호자 정보를 수집 항목에 넣고 시행 7일 전 고지(§7.3). 결제 기록 5년 분리 보관, `on delete set null`. AUTH-4 예외 추가 | 대표 |
 | Q13 | ~~`next_billing_at`과 `period_end` 관계~~ | **결정(2026-10-28):** 하루 전 시도. `next_billing_at = period_end - 1일`, 결제일 03:00 시도, `past_due`는 period_end까지 이용(§5.2) | 대표 |
 | Q14 | 정기 작업 실행 환경 (현재 api `plan: free`는 유휴 시 잠듦) | Render 유료 플랜 또는 Render Cron Job / Supabase pg_cron 중 선택 | 대표 |
-| Q15 | 운영 DB에 `profiles`(15일 체험 트리거)가 적용됐는지, 실제 15일 체험 사용자가 있는지 | 오너가 `select count(*) from profiles`로 확인 | 대표 |
+| Q15 | ~~운영 DB에 `profiles`가 적용됐는지~~ | **확인(2026-11-23):** 적용돼 있고 10행(오너 본인 계정 4개 포함). §3.3 백필 규칙을 그대로 적용한다. 10/29 이후 가입자의 15일 값 처리는 Q22 | 대표 |
 | Q16 | 하루 사용량 경계(현재 UTC 자정)를 KST로 바꿀지, Basic의 하루 10회를 계속 "경고만"으로 둘지 | 결정 필요 | 대표 |
-| Q17 | 무료 운영 연장 시 사용자 공지 채널과 시점 | 결정 필요 | 대표 |
+| Q17 | 무료 운영 연장 시 사용자 공지 채널과 시점 | 결정 필요. 12/1 → 12/30 연장(2026-11-23)에 바로 해당한다. 기본안: 안내 배너 날짜가 설정값으로 바뀌는 것으로 충분(§4.1) | 대표 |
 | Q18 | 기존 `profiles.plan` 컬럼 제거 vs 판정에 쓰지 않는 컬럼으로 유지 | 판정에 쓰지 않음 | plan-agent |
 | Q19 | 보호자 동의 확인 수단: 이메일 링크 vs 휴대폰 문자 링크 vs 휴대폰 본인인증 | 이메일 링크(1회용 토큰). 메일 발송 업체 선정 필요(새 외부 서비스·의존성 승인 대상). 본인인증이 필요한지 법률 검토 | 대표·법률 |
-| Q20 | ~~유료 시작일~~ | **결정(2026-10-28):** 2026-12-01(화) 00:00 KST. 오픈 무료 운영 11/2~11/30. 약관 v1.2·처리방침 고지 11/24까지 (§9 일정) | 대표 |
-| Q21 | 약관 v1.2(유료 조항)가 "불리한 변경"(30일 전)인지, 처리방침의 보호자 연락처 수집이 "중요한 변경"(30일 전)인지 | 둘 다 7일 전 고지(구독은 이용자가 직접 신청할 때만 성립). 30일로 판단되면 고지를 10/31까지 하거나 시작일을 늦춘다 | 법률 |
+| Q20 | ~~유료 시작일~~ | **재결정(2026-11-23):** 2026-12-30(수) 00:00 KST. 오픈 무료 운영 11/2~12/29. 약관 v1.2·처리방침 고지 12/23(수)까지 (§9 일정). 이전 결정(2026-10-28: 12/1 시작, 고지 11/24)은 결제 코드 미착수로 대체 | 대표 |
+| Q21 | 약관 v1.2(유료 조항)가 "불리한 변경"(30일 전)인지, 처리방침의 보호자 연락처 수집이 "중요한 변경"(30일 전)인지 | 둘 다 7일 전 고지(구독은 이용자가 직접 신청할 때만 성립). 30일로 판단되면 12/30 시행에는 11/30까지 고지해야 하는데 개정안 확정(12/11)보다 이르므로 시작일을 늦춘다(예: 12/11 고지 → 2027-01-10 시행) | 법률 |
+
+**2026-11-23 오너 결정(유료 시작 12/30, Apple 인앱결제 추가)에서 추가된 항목**
+
+| # | 질문 | 기본안 | 결정 주체 |
+|---|---|---|---|
+| Q22 | 10/29 이후 가입자 행에 15일 체험 값이 있을 때, §3.3 백필(`created_at + 7일`)이 만료일을 줄이는 문제 | `greatest(기존 trial_ends_at, created_at + 7일)`로 줄이지 않는다. 해당 행은 늦어도 12월 중순에 체험이 끝나 `free_access_end`(12/30 00:00)에는 영향이 없다. plan-agent가 운영 10행 값을 확인해 보고 | 대표·plan-agent |
+| Q23 | App Store 가격 등급: 27,000원과 같은 원화 가격 등급을 고를 수 있는지 | App Store Connect에서 확인. 같은 등급이 없으면 가장 가까운 등급을 고르고, 웹과 가격이 다르다는 점을 오너가 승인 | 대표 |
+| Q24 | Apple 구매와 보호자 동의: Apple 가족 공유·구매 요청·스크린 타임이 BILL-11 절차를 바꾸는지, 앱 밖(기기 설정의 재구독)에서 보호자 동의 없이 결제된 경우 처리, 보호자 철회 시 수풀잉이 Apple 결제를 멈출 수 없는 점 | 서버 보호자 동의 확인을 Apple 구매에도 똑같이 적용(§4.5). 동의 없이 들어온 Apple 결제는 권한을 주고 보호자 동의 요청·운영 알림, 미동의 시 Apple 환불 안내. 철회 시 App Store 해지 안내(§4.5, §6A.3) | 법률 |
+| Q25 | iOS 앱 안에서 토스(웹) 구독자에게 무엇을 보여줄지 (App Store 심사 지침의 외부 결제 안내 제한) | 플랜·다음 결제일 등 상태만 보여주고 외부 결제·관리 링크와 버튼은 넣지 않는다. iOS 앱 트랙에서 심사 지침 확인 | 대표 |
+| Q26 | 운영 서버에 들어온 샌드박스 거래(App Store 심사·TestFlight) 처리 | 지정한 심사·테스트 계정에만 권한 부여, 나머지는 거부하고 기록. 매출·지표에서 제외 | 대표 |
+| Q27 | App Store 결제 유예 기간(Billing Grace Period) 사용 여부 | 켜지 않는다. 토스의 "별도 유예 일수 없음"(Q9)과 맞춘다. 켜면 유예 중 `past_due`로 Basic 유지(§6A.4) | 대표 |

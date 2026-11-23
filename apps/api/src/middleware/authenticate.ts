@@ -19,7 +19,7 @@ function extractGrade(value: unknown): Grade | undefined {
 
 /**
  * Authorization: Bearer <token> 헤더를 Supabase(service role client)로 검증하고
- * 성공 시 req.user = { id, grade }를 채운다. 실패 시 401을 응답한다.
+ * 성공 시 req.user = { id, grade, createdAt? }를 채운다. 실패 시 401을 응답한다.
  */
 export async function authenticate(req: Request, res: Response, next: NextFunction): Promise<void> {
   const token = extractBearerToken(req.header("authorization"));
@@ -37,9 +37,12 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     return;
   }
 
+  const createdAt: unknown = data.user.created_at;
   setRequestUser(req, {
     id: data.user.id,
     grade: extractGrade(data.user.user_metadata?.["grade"]),
+    // 값이 없으면 키를 만들지 않는다(기존 req.user 모양 유지).
+    ...(typeof createdAt === "string" && createdAt !== "" ? { createdAt } : {}),
   });
   next();
 }

@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import type { Grade } from "shared-types";
 import { workLinesResponseSchema } from "validation";
 import { authenticate } from "../../middleware/authenticate";
+import { requireEntitlement } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { AppError } from "../../shared/errors/AppError";
 import type { LLMAdapter } from "../../infrastructure/ai/adapter";
@@ -79,6 +80,7 @@ export function createWorkRouter(adapter: LLMAdapter = resolveAdapter()): Router
   router.post(
     "/problems/:problemId/work-lines",
     authenticate,
+    requireEntitlement,
     rateLimiter,
     uploadProblemImage,
     requireImageFile,

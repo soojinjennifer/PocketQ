@@ -105,6 +105,21 @@ vi.mock("../shared/api/problemHistory", () => ({
   }),
 }));
 
+// 결제 Phase 1: MyPage의 이용 안내 배너가 부르는 `GET /api/billing/status`. 안내 없음(null)으로 고정해 실제 요청을 막고
+// 기존 DOM을 그대로 유지한다.
+vi.mock("../shared/api/billingStatus", () => ({
+  fetchBillingStatus: vi.fn().mockResolvedValue({
+    entitlement: "open_promo",
+    canUseAi: true,
+    freeAccessEndAt: null,
+    trialEndsAt: null,
+    openPromoEndAt: "2026-12-29T15:00:00.000Z",
+    notice: null,
+    subscription: null,
+    serverNow: "2026-11-23T00:00:00.000Z",
+  }),
+}));
+
 vi.mock("../shared/api/solveProblem", () => ({
   // 기본 mock: 헤더가 붙은 delta 하나만 오고 바로 done — `parseStreamingSolve`가 헤더 기준으로
   // 파싱하므로, 헤더 없는 raw 텍스트는 더 이상 화면에 그대로 노출되지 않는다(P0 회귀 테스트들은

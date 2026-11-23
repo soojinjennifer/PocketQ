@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import type { Grade, RecognizedProblem, Solution } from "shared-types";
 import { solveRequestSchema, type SolveRequestDto } from "validation";
 import { authenticate } from "../../middleware/authenticate";
+import { requireEntitlement } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
 import { AppError } from "../../shared/errors/AppError";
@@ -144,6 +145,7 @@ export function createSolutionsRouter(
   router.post(
     "/problems/:problemId/solve",
     authenticate,
+    requireEntitlement,
     rateLimiter,
     validateRequest(solveRequestSchema),
     createHandleSolve(adapter, { figuresEnabled, ...figureOptions }),

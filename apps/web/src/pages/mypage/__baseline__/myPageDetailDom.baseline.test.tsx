@@ -29,6 +29,21 @@ vi.mock("../../../shared/api/problemHistory", () => ({
   bulkDeleteProblemHistory: vi.fn(),
 }));
 
+// 결제 Phase 1: MyPage의 이용 안내 배너가 부르는 `GET /api/billing/status`. 안내 없음(null)으로 고정해 실제 요청을 막고
+// 기존 DOM을 그대로 유지한다.
+vi.mock("../../../shared/api/billingStatus", () => ({
+  fetchBillingStatus: vi.fn().mockResolvedValue({
+    entitlement: "open_promo",
+    canUseAi: true,
+    freeAccessEndAt: null,
+    trialEndsAt: null,
+    openPromoEndAt: "2026-12-29T15:00:00.000Z",
+    notice: null,
+    subscription: null,
+    serverNow: "2026-11-23T00:00:00.000Z",
+  }),
+}));
+
 const { getProblemHistoryDetail, listProblemHistory } = await import("../../../shared/api/problemHistory");
 const { MyPage } = await import("../MyPage");
 

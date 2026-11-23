@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { suggestedQuestionsResponseSchema } from "validation";
 import { authenticate } from "../../middleware/authenticate";
+import { requireEntitlement } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { AppError } from "../../shared/errors/AppError";
 import type { LLMAdapter } from "../../infrastructure/ai/adapter";
@@ -39,6 +40,7 @@ export function createSuggestionsRouter(adapter: LLMAdapter = resolveAdapter()):
   router.post(
     "/problems/:problemId/suggestions",
     authenticate,
+    requireEntitlement,
     rateLimiter,
     createHandleSuggestQuestions(adapter),
   );
