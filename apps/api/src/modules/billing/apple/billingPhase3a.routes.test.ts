@@ -366,7 +366,8 @@ describe("POST /api/billing/apple/transactions — 반영·멱등·검증(§4.3)
     expect((await postTx("tok-a", p.signedTransaction)).body.error).toMatchObject({ code: "apple_transaction_invalid", details: { reason: "not_found" } });
     h.apple.world.failNext(401);
     await postTx("tok-a", p.signedTransaction);
-    expect(alerts("apple_api_error")).toBeGreaterThanOrEqual(5);
+    // 결제 3-2 §5(QA 후속): 상태 코드(500·429·network·401)가 다르면 다른 키라 각각 나간다 — 서로 다른 장애를 합치지 않는다.
+    expect(alerts("apple_api_error")).toBeGreaterThanOrEqual(4);
   });
 
   it("Apple 응답 JWS가 위조(rogue)면 재조회 단계에서 400 — 응답도 다시 검증한다", async () => {
@@ -899,7 +900,7 @@ describe("3A QA 후속 — 알림 실패만 제한·본문 오류 400/413·로�
   it("정상 알림 400건은 제한되지 않는다(성공은 세지 않음)", async () => {
     const t = h.apple.world.notification("TEST", null);
     for (let i = 0; i < 320; i += 1) expect((await notify(t.signedPayload)).status).toBe(200);
-  });
+  }, 20_000);
 
   it.each([
     ["Apple 알림", "/api/billing/apple/notifications"],

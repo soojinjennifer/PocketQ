@@ -9,6 +9,8 @@
  * RPC 13개(claim·갱신 반영·복구·해지·해지 취소·만료·카드 교체·환불·lease)를 `opsRepo`로 흉내 낸다. RPC 본문은 await 없이 한 번에 실행해
  * 행 잠금(트랜잭션) 의미를 지킨다. `inject(메서드, k)`로 저장소 메서드 k번째 호출 1회 예외를 주입한다(R4·§7.2 ⑨).
  * 모든 메서드는 한 번 이상 await를 거쳐 실제 비동기 경합(동시 요청)을 흉내 낸다.
+ * 3-2(`20270105000000_billing_phase3_2.sql`): toss_webhook_events(dedupe_key unique), billing_methods.billing_key_fingerprint(부분 unique),
+ * payment_refunds 재전송 컬럼, billing_reconcile_reports, subscriptions.overdue_alerted_for와 RPC 9개를 같은 의미로 흉내 낸다.
  */
 import type { AgeDeclaration, SubscriptionStatus } from "shared-types";
 import type { BillingSettings } from "../modules/billing/billingSettings";
@@ -30,7 +32,11 @@ import type {
   OrderDetail,
   RefundEntitlementAction,
   RefundStatus,
+  ReconcileReportRow,
+  RenewalPrediction,
+  TossWebhookStatus,
 } from "../infrastructure/persistence/billingOpsRepository";
+import { TOSS_WEBHOOK_MAX_ATTEMPTS } from "../infrastructure/persistence/billingOpsRepository";
 import type {
   GuardianConsentRecord,
   GuardianConsentRepository,
@@ -64,6 +70,8 @@ interface SubscriptionRow extends SubscriptionRecord {
   refundedAt: Date | null;
   createdAt: Date;
   updatedAt?: Date;
+  /** 3-2 renewal_overdue를 보낸 결제일(KST). */
+  overdueAlertedFor?: string | null;
   // 3A Apple 컬럼(토스 행은 비어 있다)
   appleOriginalTransactionId?: string | null;
   appleProductId?: string | null;
@@ -108,6 +116,31 @@ interface AppleNotificationRow extends StoredNotification {
 interface OrderRow extends OrderDetail {
   lastCheckedAt: Date | null;
   recheckUntil: Date | null;
+  lastFullCheckAt?: Date | null;
+}
+
+interface MethodRow extends BillingMethodRecord {
+  billingKeyFingerprint?: string | null;
+  deletedAt?: Date | null;
+  createdAt?: Date;
+}
+
+interface WebhookRow {
+  id: string;
+  dedupeKey: string;
+  eventId: string | null;
+  eventType: string | null;
+  eventCreatedAt: Date | null;
+  fingerprint: string | null;
+  status: TossWebhookStatus;
+  outcome: string | null;
+  attempts: number;
+  retriedCount: number | null;
+  lastError: string | null;
+  nextAttemptAt: Date | null;
+  payload: Record<string, unknown>;
+  receivedAt: Date;
+  processedAt: Date | null;
 }
 
 interface RefundRow {
@@ -122,12 +155,18 @@ interface RefundRow {
   transactionKey: string | null;
   errorCode: string | null;
   createdAt: Date;
+  resendCount?: number;
+  nextCheckAt?: Date | null;
+  lastTossCode?: string | null;
+  lastTossStatus?: number | null;
+  sameErrorCount?: number;
 }
 
 interface LeaseRow {
   name: string;
   holder: string | null;
   lockedUntil: Date | null;
+  lastStartedAt?: Date | null;
   lastFinishedAt: Date | null;
   lastResult: Record<string, unknown> | null;
 }
@@ -242,7 +281,9 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
   const profiles = new Map<string, ProfileRow>();
   const students = new Map<string, StudentInfo>();
   const subscriptions: SubscriptionRow[] = [];
-  const methods: BillingMethodRecord[] = [];
+  const methods: MethodRow[] = [];
+  const webhooks: WebhookRow[] = [];
+  const reports = new Map<string, ReconcileReportRow>();
   const orders: OrderRow[] = [];
   const refunds: RefundRow[] = [];
   const leases = new Map<string, LeaseRow>();
@@ -409,7 +450,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     },
     async insertBillingMethod(input) {
       await tick();
-      const row: BillingMethodRecord = { id: nextId("bm"), status: "active", ...input };
+      const row: MethodRow = { id: nextId("bm"), status: "active", ...input, billingKeyFingerprint: input.billingKeyFingerprint ?? null, createdAt: clock() };
+      if (row.billingKeyFingerprint && methods.some((m) => m.billingKeyFingerprint === row.billingKeyFingerprint)) throw new UniqueViolation("billing_methods_fingerprint_key");
       methods.push(row);
       for (const other of methods) if (other.userId === input.userId && other.status === "active" && other.id !== row.id) other.status = "replaced";
       return clone(row);
@@ -775,6 +817,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       const row = leases.get(name) ?? { name, holder: null, lockedUntil: null, lastFinishedAt: null, lastResult: null };
       leases.set(name, row);
       if (row.lockedUntil && row.lockedUntil.getTime() >= clock().getTime()) return false;
+      row.lastStartedAt = clock();
       row.holder = holder;
       row.lockedUntil = new Date(clock().getTime() + Math.max(ttlSeconds, 1) * 1000);
       return true;
@@ -980,7 +1023,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     },
     async insertDetachedBillingMethod(input) {
       await tick();
-      const row: BillingMethodRecord = { id: nextId("bm"), status: "active", ...input };
+      const row: MethodRow = { id: nextId("bm"), status: "active", ...input, billingKeyFingerprint: input.billingKeyFingerprint ?? null, createdAt: clock() };
+      if (row.billingKeyFingerprint && methods.some((m) => m.billingKeyFingerprint === row.billingKeyFingerprint)) throw new UniqueViolation("billing_methods_fingerprint_key");
       methods.push(row);
       return clone(row);
     },
@@ -1107,7 +1151,30 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
           status: r.status as "requested" | "unknown",
           requestedBy: r.requestedBy,
           createdAt: r.createdAt,
+          resendCount: r.resendCount ?? 0,
+          nextCheckAt: r.nextCheckAt ?? null,
+          lastTossCode: r.lastTossCode ?? null,
+          sameErrorCount: r.sameErrorCount ?? 0,
         }));
+    },
+    async getOpenRefund(refundId) {
+      await tick();
+      const r = refunds.find((x) => x.id === refundId && (x.status === "requested" || x.status === "unknown"));
+      if (!r) return null;
+      return {
+        id: r.id,
+        orderUuid: r.paymentOrderId,
+        amount: r.amount,
+        reason: r.reason,
+        idempotencyKey: r.idempotencyKey,
+        status: r.status as "requested" | "unknown",
+        requestedBy: r.requestedBy,
+        createdAt: r.createdAt,
+        resendCount: r.resendCount ?? 0,
+        nextCheckAt: r.nextCheckAt ?? null,
+        lastTossCode: r.lastTossCode ?? null,
+        sameErrorCount: r.sameErrorCount ?? 0,
+      };
     },
     async setOrderAttention(orderUuid, attention) {
       await tick();
@@ -1146,6 +1213,271 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         }
       }
       return { applied: true, status: input.status, orderStatus: order?.status ?? null, canceledAmount: order?.canceledAmount ?? 0, subscriptionStatus: sub?.status ?? null };
+    },
+
+    // ── 3-2 ──
+    async getLease(name) {
+      await tick();
+      const row = leases.get(name);
+      return row ? { lastStartedAt: row.lastStartedAt ?? null, lastFinishedAt: row.lastFinishedAt, lastResult: row.lastResult ? clone(row.lastResult) : null } : null;
+    },
+    async recordTossWebhook(input) {
+      await tick();
+      const existing = webhooks.find((w) => w.dedupeKey === input.dedupeKey);
+      if (existing) {
+        existing.retriedCount = Math.max(existing.retriedCount ?? 0, input.retriedCount ?? 0);
+        return { inserted: false, id: existing.id, status: existing.status };
+      }
+      const row: WebhookRow = {
+        id: nextId("wh"),
+        dedupeKey: input.dedupeKey,
+        eventId: input.eventId,
+        eventType: input.eventType,
+        eventCreatedAt: input.eventCreatedAt,
+        fingerprint: input.fingerprint,
+        status: "received",
+        outcome: null,
+        attempts: 0,
+        retriedCount: input.retriedCount,
+        lastError: null,
+        nextAttemptAt: null,
+        payload: clone(input.payload),
+        receivedAt: clock(),
+        processedAt: null,
+      };
+      webhooks.push(row);
+      return { inserted: true, id: row.id, status: row.status };
+    },
+    async finishTossWebhook(input) {
+      await tick();
+      const row = webhooks.find((w) => w.id === input.id);
+      if (!row || (row.status !== "received" && row.status !== "failed")) return false;
+      row.status = input.status;
+      row.outcome = input.outcome;
+      row.lastError = input.error;
+      row.nextAttemptAt = input.status === "failed" ? input.nextAttemptAt : null;
+      row.attempts += 1;
+      if (input.status !== "failed") row.processedAt = clock();
+      return true;
+    },
+    async listTossWebhooksToRetry(now, receivedBefore, limit) {
+      await tick();
+      return webhooks
+        .filter(
+          (w) =>
+            (w.status === "received" || w.status === "failed") &&
+            w.eventType === "BILLING_DELETED" &&
+            w.fingerprint !== null &&
+            w.attempts < TOSS_WEBHOOK_MAX_ATTEMPTS &&
+            w.receivedAt.getTime() < receivedBefore.getTime() &&
+            (w.nextAttemptAt === null || w.nextAttemptAt.getTime() <= now.getTime()),
+        )
+        .slice(0, limit)
+        .map((w) => ({ id: w.id, eventType: w.eventType, fingerprint: w.fingerprint, attempts: w.attempts, status: w.status }));
+    },
+    async markMethodDeleted(fingerprint, now) {
+      await tick();
+      const none = { methodId: null, userId: null, inUse: false, subscriptionId: null, subscriptionStatus: null, previousStatus: null };
+      const method = methods.find((m) => m.billingKeyFingerprint === fingerprint);
+      if (!method) return { outcome: methods.some((m) => !m.billingKeyFingerprint) ? "pending_backfill" : "not_found", ...none };
+      const sub = [...subscriptions].reverse().find((x) => x.billingMethodId === method.id && OPEN_SUB.includes(x.status));
+      const base = {
+        methodId: method.id,
+        userId: method.userId,
+        inUse: sub !== undefined,
+        subscriptionId: sub?.id ?? null,
+        subscriptionStatus: sub?.status ?? null,
+        previousStatus: method.status,
+      };
+      if (method.status === "deleted") return { outcome: "already", ...base };
+      method.status = "deleted";
+      method.deletedAt ??= now;
+      return { outcome: "deleted", ...base };
+    },
+    async listMethodsWithoutFingerprint(limit) {
+      await tick();
+      return methods
+        .filter((m) => !m.billingKeyFingerprint)
+        .slice(0, limit)
+        .map((m) => ({ id: m.id, userId: m.userId, billingKeyEncrypted: m.billingKeyEncrypted }));
+    },
+    async setMethodFingerprint(methodId, fingerprint) {
+      await tick();
+      const method = methods.find((m) => m.id === methodId);
+      if (!method) return "not_found";
+      if (method.billingKeyFingerprint) return "already";
+      if (methods.some((m) => m.billingKeyFingerprint === fingerprint)) return "conflict";
+      method.billingKeyFingerprint = fingerprint;
+      return "set";
+    },
+    async noteRefundResend(input) {
+      await tick();
+      const refund = refunds.find((r) => r.id === input.refundId);
+      if (!refund || (refund.status !== "requested" && refund.status !== "unknown")) return { applied: false, resendCount: refund?.resendCount ?? 0, sameErrorCount: refund?.sameErrorCount ?? 0 };
+      refund.resendCount = (refund.resendCount ?? 0) + 1;
+      refund.sameErrorCount = input.code === null ? 0 : refund.lastTossCode === input.code ? (refund.sameErrorCount ?? 0) + 1 : 1;
+      refund.lastTossCode = input.code;
+      refund.lastTossStatus = input.httpStatus;
+      refund.nextCheckAt = input.nextCheckAt;
+      return { applied: true, resendCount: refund.resendCount, sameErrorCount: refund.sameErrorCount };
+    },
+    async syncExternalCancel(orderUuid, cancels) {
+      await tick();
+      const empty = { externalCreated: 0, lateMatched: 0, lateMatchedRefundIds: [] as string[] };
+      const order = orders.find((o) => o.id === orderUuid);
+      if (!order) return { applied: false, reason: "not_found", ...empty, orderStatus: null, canceledAmount: 0 };
+      const state = { applied: false, orderStatus: order.status, canceledAmount: order.canceledAmount };
+      if (!["paid", "partial_canceled", "canceled", "duplicate"].includes(order.status)) return { ...state, reason: "not_paid", ...empty };
+      if (refunds.some((r) => r.paymentOrderId === order.id && (r.status === "requested" || r.status === "unknown"))) return { ...state, reason: "in_progress", ...empty };
+      const cap = order.approvedAmount ?? order.amount;
+      const tossTotal = cancels.reduce((sum, c) => sum + c.amount, 0);
+      let gap = Math.min(tossTotal, cap) - order.canceledAmount;
+      if (gap <= 0) return { ...state, reason: "no_gap", ...empty };
+      let canceled = order.canceledAmount;
+      const result = { externalCreated: 0, lateMatched: 0, lateMatchedRefundIds: [] as string[] };
+      const sorted = [...cancels].sort((a, b) => (a.canceledAt ?? "\uffff").localeCompare(b.canceledAt ?? "\uffff"));
+      for (const cancel of sorted) {
+        if (cancel.amount <= 0 || cancel.amount > gap) continue;
+        if (refunds.some((r) => r.paymentOrderId === order.id && r.status === "done" && (r.transactionKey === cancel.transactionKey || r.idempotencyKey === `ext_${cancel.transactionKey}`))) continue;
+        const late = refunds
+          .filter((r) => r.paymentOrderId === order.id && r.status === "failed" && r.amount === cancel.amount && ["UNRESOLVED_RELEASED", "UNRESOLVED_EXPIRED", "REPLAY_SERVER_ERROR"].includes(r.errorCode ?? ""))
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
+        if (late) {
+          late.status = "done";
+          late.transactionKey = cancel.transactionKey;
+          late.errorCode = "LATE_REFUND_MATCHED";
+          result.lateMatched += 1;
+          result.lateMatchedRefundIds.push(late.id);
+        } else {
+          if (refunds.some((r) => r.idempotencyKey === `ext_${cancel.transactionKey}`)) continue;
+          refunds.push({
+            id: nextId("rf"),
+            paymentOrderId: order.id,
+            amount: cancel.amount,
+            reason: "토스 외부 취소 반영(일일 대조)",
+            requestedBy: "external:toss",
+            entitlementAction: "none",
+            idempotencyKey: `ext_${cancel.transactionKey}`,
+            status: "done",
+            transactionKey: cancel.transactionKey,
+            errorCode: null,
+            createdAt: clock(),
+          });
+          result.externalCreated += 1;
+        }
+        gap -= cancel.amount;
+        canceled += cancel.amount;
+      }
+      const applied = result.externalCreated + result.lateMatched > 0;
+      if (applied) {
+        order.canceledAmount = canceled;
+        if (order.status === "duplicate") {
+          if (canceled >= cap) order.attention = "duplicate_refunded";
+        } else {
+          order.status = canceled >= cap ? "canceled" : "partial_canceled";
+        }
+      }
+      return { applied, reason: null, ...result, orderStatus: order.status, canceledAmount: order.canceledAmount };
+    },
+    async saveReconcileReport(input) {
+      await tick();
+      const existing = reports.get(input.runDate);
+      if (!existing) {
+        reports.set(input.runDate, {
+          runDate: input.runDate,
+          windowStart: input.windowStart,
+          windowEnd: input.windowEnd,
+          tossTransactions: input.tossTransactions,
+          ordersCompared: input.ordersCompared,
+          mismatches: input.mismatches,
+          autoFixed: input.autoFixed,
+          partial: input.partial,
+          runs: 1,
+          details: clone(input.details),
+          updatedAt: clock(),
+        });
+        return;
+      }
+      existing.windowStart = existing.windowStart && existing.windowStart < input.windowStart ? existing.windowStart : input.windowStart;
+      existing.windowEnd = existing.windowEnd && existing.windowEnd > input.windowEnd ? existing.windowEnd : input.windowEnd;
+      existing.tossTransactions += input.tossTransactions;
+      existing.ordersCompared += input.ordersCompared;
+      existing.mismatches += input.mismatches;
+      existing.autoFixed += input.autoFixed;
+      existing.partial = input.partial;
+      existing.runs += 1;
+      existing.details = [...existing.details, ...clone(input.details)].slice(-200);
+      existing.updatedAt = clock();
+    },
+    async listReconcileReports(fromDay, toDay) {
+      await tick();
+      return [...reports.values()]
+        .filter((r) => r.runDate >= fromDay && r.runDate <= toDay)
+        .sort((a, b) => (a.runDate < b.runDate ? 1 : -1))
+        .map((r) => clone(r));
+    },
+    async listOrdersCreatedBetween(start, end, limit) {
+      await tick();
+      return orders
+        .filter((o) => o.createdAt.getTime() >= start.getTime() && o.createdAt.getTime() < end.getTime())
+        .slice(0, limit)
+        .map((o) => ({ ...clone(o), lastFullCheckAt: o.lastFullCheckAt ?? null }));
+    },
+    async getOrdersByOrderIds(orderIds) {
+      await tick();
+      return orders.filter((o) => orderIds.includes(o.orderId)).map((o) => ({ ...clone(o), lastFullCheckAt: o.lastFullCheckAt ?? null }));
+    },
+    async listRefundsForOrders(orderUuids) {
+      await tick();
+      return refunds.filter((r) => orderUuids.includes(r.paymentOrderId)).map((r) => ({ orderUuid: r.paymentOrderId, amount: r.amount, status: r.status }));
+    },
+    async touchOrderFullCheck(orderUuid, at) {
+      await tick();
+      const order = orders.find((o) => o.id === orderUuid);
+      if (order) order.lastFullCheckAt = at;
+    },
+    async listRenewalPreview(from, to, limit) {
+      await tick();
+      const out = subscriptions
+        .filter((x) => x.provider === "toss" && x.status === "active" && x.nextBillingAt !== null)
+        .map((x) => ({ sub: x, attemptAt: new Date((x.nextBillingAt ?? new Date(0)).getTime() + 3 * 60 * 60 * 1000) }))
+        .filter(({ attemptAt }) => attemptAt.getTime() >= from.getTime() && attemptAt.getTime() < to.getTime())
+        .sort((a, b) => a.attemptAt.getTime() - b.attemptAt.getTime())
+        .slice(0, limit);
+      return out.map(({ sub, attemptAt }) => {
+        const plan = plans.find((p) => p.id === sub.planId);
+        const method = methods.find((m) => m.id === sub.billingMethodId);
+        let predicted: RenewalPrediction = "ok";
+        if (sub.currentPeriodEnd && effectiveForPeriod(sub.id, sub.currentPeriodEnd)) predicted = "already_ordered";
+        else if (method?.status !== "active") predicted = "no_card";
+        else if (profiles.get(sub.userId)?.ageDeclaration === "minor_under_19" && !guardianApproved(sub.userId, sub.planId, plan?.amount ?? -1)) predicted = "guardian_missing";
+        else if (orders.some((o) => o.userId === sub.userId && (o.status === "pending" || o.status === "unknown"))) predicted = "inflight";
+        return {
+          subscriptionId: sub.id,
+          userId: sub.userId,
+          nextBillingAt: sub.nextBillingAt,
+          attemptAt,
+          currentPeriodEnd: sub.currentPeriodEnd,
+          planId: sub.planId,
+          amount: plan?.amount ?? null,
+          predicted,
+        };
+      });
+    },
+    async claimOverdueAlerts(now, limit) {
+      await tick();
+      const out: { subscriptionId: string; userId: string | null; billingDate: string | null; orderStatus: OrderRow["status"] | null }[] = [];
+      for (const sub of subscriptions) {
+        if (out.length >= limit) break;
+        if (sub.provider !== "toss" || sub.status !== "active" || !sub.nextBillingAt || !sub.currentPeriodEnd) continue;
+        if (sub.nextBillingAt.getTime() + 12 * 60 * 60 * 1000 > now.getTime() || now.getTime() >= sub.currentPeriodEnd.getTime()) continue;
+        const billingDate = new Date(sub.nextBillingAt.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        if (sub.overdueAlertedFor === billingDate) continue;
+        sub.overdueAlertedFor = billingDate;
+        const periodOrders = orders.filter((o) => o.subscriptionId === sub.id && sub.currentPeriodEnd && o.periodStart.getTime() === sub.currentPeriodEnd.getTime());
+        out.push({ subscriptionId: sub.id, userId: sub.userId, billingDate, orderStatus: periodOrders.at(-1)?.status ?? null });
+      }
+      return out;
     },
   };
 
@@ -1521,6 +1853,25 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       opsSettings = next;
     },
     refunds: () => clone(refunds),
+    webhooks: () => clone(webhooks),
+    reports: () => clone([...reports.values()]),
+    patchMethod(id: string, patch: Partial<MethodRow>): void {
+      const row = methods.find((m) => m.id === id);
+      if (row) Object.assign(row, patch);
+    },
+    patchWebhook(id: string, patch: Partial<WebhookRow>): void {
+      const row = webhooks.find((w) => w.id === id);
+      if (row) Object.assign(row, patch);
+    },
+    patchRefund(id: string, patch: Partial<RefundRow>): void {
+      const row = refunds.find((r) => r.id === id);
+      if (row) Object.assign(row, patch);
+    },
+    patchLease(name: string, patch: Partial<LeaseRow>): void {
+      const row = leases.get(name) ?? { name, holder: null, lockedUntil: null, lastFinishedAt: null, lastResult: null };
+      Object.assign(row, patch);
+      leases.set(name, row);
+    },
     leases: () => clone([...leases.values()]),
     addUser(userId: string, init: Partial<Omit<ProfileRow, "id">> & { nickname?: string | null; email?: string | null } = {}): void {
       profiles.set(userId, {

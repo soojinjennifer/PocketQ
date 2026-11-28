@@ -13,7 +13,7 @@ export function PlanSummary({ plan, message }: PlanSummaryProps) {
     <div className="flex flex-col gap-0.5 py-3">
       <p className={HEADLINE}>{plan}</p>
       {message ? (
-        <p className="text-label-secondary text-[15px] leading-[20px]">{message}</p>
+        <p className="text-label-secondary text-[15px] leading-[20px] break-keep">{message}</p>
       ) : null}
     </div>
   );

@@ -17,6 +17,7 @@ import { createAdminBillingRouter } from "./modules/billing/adminBilling.router"
 import { createAppleNotificationRouter, createAppleRouter } from "./modules/billing/apple/apple.router";
 import { createInternalBillingRouter } from "./modules/billing/internalBilling.router";
 import { createSubscriptionRouter } from "./modules/billing/subscription.router";
+import { createTossWebhookRouter } from "./modules/billing/tossWebhook.router";
 import { createChatRouter } from "./modules/chat/chat.router";
 import { createDiagnosisRouter } from "./modules/diagnosis/diagnosis.router";
 import { healthRouter } from "./modules/health/health.router";
@@ -58,6 +59,8 @@ export function createApp(
   app.use(cors(corsOptions));
   // 결제 3A: Apple 알림 수신은 전역 express.json보다 앞 — 자체 파싱으로 본문 오류도 "실패"로 세고(실패만 제한) 400/413으로 답한다.
   app.use(createAppleNotificationRouter(billing));
+  // 결제 3-2: 토스 웹훅도 전역 express.json보다 앞 — 서명을 원문 바이트로 검증한다(express.raw 64KB, 실패만 제한).
+  app.use(createTossWebhookRouter(billing));
   app.use(express.json());
 
   app.use(healthRouter);

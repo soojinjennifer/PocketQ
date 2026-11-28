@@ -846,7 +846,7 @@ describe("QA MEDIUM-2 내부·관리자 인증 — 실패만 제한, 정상 호�
   });
 });
 
-describe("QA MEDIUM-1·3 미확정 환불의 출구(재전송 없음, 30분 기한 해제)", () => {
+describe("QA MEDIUM-1·3 미확정 환불의 출구(3-2 §1.1: 같은 키 재전송 — 3-1의 30분 해제를 대체)", () => {
   async function adminRefund(idempotencyKey: string, extra: Record<string, unknown> = {}) {
     const orderId = h.store.orders()[0]?.orderId ?? "";
     return request(h.app)
@@ -855,35 +855,28 @@ describe("QA MEDIUM-1·3 미확정 환불의 출구(재전송 없음, 30분 기�
       .send({ orderId, reason: "테스트", entitlementAction: "revoke_now", idempotencyKey, ...extra });
   }
 
-  function alerts(kind: string): number {
-    return consoleOutput.filter((line) => line.includes(`"kind":"${kind}"`)).length;
-  }
-
-  it("요청 미도달(타임아웃) → unknown, 같은 키 재요청·tick은 재전송 없이 대기 → 30분 뒤 해제+알림 → 새 키로 환불", async () => {
+  it("요청 미도달(타임아웃) → unknown(다른 키는 409) → 2분 뒤 tick이 같은 키·같은 금액으로 재전송 → done, 실제 취소 1회", async () => {
     await subscribe();
     const start = h.now().getTime();
     h.toss.queueCancel({ type: "timeout_before_cancel" });
     expect((await adminRefund("refund-key-u-0001")).body.status).toBe("unknown");
-    expect((await adminRefund("refund-key-u-0001")).body.status).toBe("unknown");
-    h.setNow(new Date(start + 10 * 60 * 1000));
-    await tick();
-    expect(h.store.refunds()[0]?.status).toBe("unknown");
-    expect(alerts("refund_unresolved_released")).toBe(0);
     expect((await adminRefund("refund-key-u-0002")).body.error.code).toBe("refund_in_progress");
-
-    h.setNow(new Date(start + 31 * 60 * 1000));
+    h.setNow(new Date(start + 1 * 60 * 1000));
     await tick();
-    expect(h.store.refunds()[0]).toMatchObject({ status: "failed", errorCode: "UNRESOLVED_RELEASED" });
-    expect(alerts("refund_unresolved_released")).toBe(1);
     expect(h.toss.calls.cancel).toHaveLength(1);
-    expect((await adminRefund("refund-key-u-0001")).status).toBe(409);
+    expect(h.store.refunds()[0]?.status).toBe("unknown");
 
-    const fresh = await adminRefund("refund-key-u-0003");
-    expect(fresh.body).toMatchObject({ status: "done", canceledAmount: 27000 });
+    h.setNow(new Date(start + 3 * 60 * 1000));
+    await tick();
+    expect(h.store.refunds()[0]?.status).toBe("done");
+    expect(h.toss.calls.cancel.map((c) => c.input.idempotencyKey)).toEqual(["refund-key-u-0001", "refund-key-u-0001"]);
+    expect(h.toss.calls.cancel[1]?.input).toMatchObject({ cancelAmount: 27000, cancelReason: "테스트" });
     expect(h.toss.actualCancels).toBe(1);
+    expect((await adminRefund("refund-key-u-0001")).body).toMatchObject({ status: "done", canceledAmount: 27000 });
+    expect(h.toss.calls.cancel).toHaveLength(2);
   });
 
-  it("응답 유실 + 조회 실패 → unknown, 다음 tick의 대사가 조회로 done(재취소 0)", async () => {
+  it("응답 유실 + 조회 실패 → unknown, 다음 tick이 같은 키로 재전송 → 첫 결과 재생으로 done(실제 재취소 0)", async () => {
     await subscribe();
     h.toss.queueCancel({ type: "timeout_after_cancel" });
     const original = h.toss.client.getPaymentByOrderId.bind(h.toss.client);
@@ -900,7 +893,7 @@ describe("QA MEDIUM-1·3 미확정 환불의 출구(재전송 없음, 30분 기�
     await tick();
     expect(h.store.refunds()[0]?.status).toBe("done");
     expect(h.store.orders()[0]).toMatchObject({ status: "canceled", canceledAmount: 27000 });
-    expect(h.toss.calls.cancel).toHaveLength(1);
+    expect(h.toss.actualCancels).toBe(1);
   });
 
   it("토스 4xx(이미 취소됨)면 조회부터 — 취소가 반영돼 있으면 done", async () => {

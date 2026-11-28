@@ -33,14 +33,20 @@ export interface ManageButton {
   id: ManageButtonId;
   label: string;
   variant: "pill-primary" | "pill-glass";
+  /**
+   * 요청 중(`disabled` + `aria-busy`)일 때 바꿔 보여 줄 라벨(3-2 D-3, 최대 120초 대기). 없으면 라벨을 그대로 둔다.
+   * 구독 신청 화면 `RetryPaymentCard`의 "결제를 확인하고 있어요"와 같은 방식이다.
+   */
+  busyLabel?: string;
 }
 
 /**
  * 플랜 카드 안내 상자. pastDue·ended는 문구 한 개, apple은 8D 고정 3문단, applePastDue는 문구 + iPad 설정 경로(3A W1),
  * guardian은 미성년 Apple 구독자 보호자 동의 안내(3A W4, Apple 안내 상자 위에 따로 그린다).
+ * cardDeleted는 토스 등록 카드가 삭제된 active·해지 예약 구독 안내(3-2 W1) — 웹 상수 문구, 서버 `notice`로 대체하지 않는다.
  */
 export type ManageNotice =
-  | { kind: "pastDue" | "ended" | "applePastDue"; message: string }
+  | { kind: "pastDue" | "ended" | "applePastDue" | "cardDeleted"; message: string }
   | { kind: "apple" };
 
 /** 미성년 Apple 구독자 보호자 동의 안내(3A W4, design §5). 정적 문구 — 알림(aria-live)을 쓰지 않는다. */
@@ -70,6 +76,17 @@ export type ManageView =
 /** L1 §4.1 "갱신 실패·만료" 문구(Figma 프레임 없음, DN-7). */
 export const PAST_DUE_MESSAGE = "결제가 완료되지 않아 Basic 이용이 멈췄어요. 카드를 확인해 주세요.";
 
+/** 토스 active + 카드 삭제 안내(3-2 W1, 오너 확정 C-1). 날짜는 바로 위 "다음 결제일" 행에 있어 넣지 않는다. */
+export const CARD_DELETED_MESSAGE = "등록한 카드를 더 이상 쓸 수 없어요. 다음 결제일 전에 카드를 변경해 주세요.";
+
+/** 토스 해지 예약 + 카드 삭제 안내(3-2 W1, 오너 확정 B2·C-4). */
+export const CARD_DELETED_CANCEL_SCHEDULED_MESSAGE =
+  "등록한 카드를 더 이상 쓸 수 없어요. 구독을 계속하려면 먼저 카드를 변경해 주세요.";
+
+/** 요청 중 라벨(3-2 D-3, 오너 확정). 재결제는 L1 §4.1 `:187` 문구를 쓴다. */
+export const RETRY_BUSY_LABEL = "결제를 확인하고 있어요";
+export const UNDO_CANCEL_BUSY_LABEL = "구독을 다시 시작하고 있어요";
+
 /** Apple past_due 대체 문구(서버 `notice`가 없을 때, L1 §6A.4 `:526`, DA7-2). */
 export const APPLE_PAST_DUE_MESSAGE = "App Store에서 결제 수단을 확인하거나 구독을 해지해 주세요.";
 
@@ -91,11 +108,13 @@ const GUARDIAN_NOTICE: Record<Exclude<GuardianConsentStatus, "approved">, { mess
 const BUTTON = {
   changeCard: { id: "changeCard", label: "카드 변경", variant: "pill-primary" },
   cancel: { id: "cancel", label: "구독 해지", variant: "pill-glass" },
-  undoCancel: { id: "undoCancel", label: "구독 계속하기", variant: "pill-primary" },
+  undoCancel: { id: "undoCancel", label: "구독 계속하기", variant: "pill-primary", busyLabel: UNDO_CANCEL_BUSY_LABEL },
+  /** 해지 예약 + 카드 삭제(3-2 B2) — Figma 8B에 없는 버튼(오너 승인). "구독 계속하기"(primary) 앞의 보조 버튼. */
+  changeCardSecondary: { id: "changeCard", label: "카드 변경", variant: "pill-glass" },
   /** past_due — L1 §4.1 버튼 문구. 카드 변경(토스 창)부터 시작한다. */
   changeCardThenPay: { id: "changeCard", label: "카드 변경 후 결제하기", variant: "pill-primary" },
   /** past_due — 등록된 카드로 다시 결제(`POST /api/billing/retry`). 문구는 2단계 재결제와 같다(DN-12). */
-  retry: { id: "retry", label: "결제 다시 시도", variant: "pill-glass" },
+  retry: { id: "retry", label: "결제 다시 시도", variant: "pill-glass", busyLabel: RETRY_BUSY_LABEL },
   /** 만료 — 새 카드 등록(구독 신청 흐름, DQ-3). */
   resubscribe: { id: "resubscribe", label: "카드 변경 후 결제하기", variant: "pill-primary" },
   /** Apple 만료·환불 — 등록 카드가 없으므로 "구독 신청"(설정 2단계 행 문구, DA7-3) → `/billing/subscribe`. */
@@ -141,9 +160,17 @@ function statusKind(sub: BillingSubscriptionResponse): ManageStatusKind | null {
   }
 }
 
+/**
+ * 토스 등록 카드가 삭제됐는지(3-2 W1). 서버 `noticeCode: "card_deleted"`(active·해지 예약, 이용 기간 안) 또는 `cardStatus: "deleted"`.
+ * 구독 관리·설정 두 파생 함수가 함께 쓴다.
+ */
+export function isCardDeleted(sub: BillingSubscriptionResponse): boolean {
+  return sub.noticeCode === "card_deleted" || sub.cardStatus === "deleted";
+}
+
 /** "신한 ****1234". 카드가 없거나 삭제됐으면 null(행 생략, DN-7). */
 export function cardLabel(sub: BillingSubscriptionResponse): string | null {
-  if (!sub.card || sub.cardStatus === "deleted") return null;
+  if (!sub.card || isCardDeleted(sub)) return null;
   const label = [sub.card.company, sub.card.numberMasked].filter(Boolean).join(" ");
   return label === "" ? null : label;
 }
@@ -231,7 +258,11 @@ function buttons(kind: ManageStatusKind, sub: BillingSubscriptionResponse): Mana
     case "toss_active":
       return [actions.changeCard ? BUTTON.changeCard : null, actions.cancel ? BUTTON.cancel : null].filter(present);
     case "toss_cancel_scheduled":
-      return actions.undoCancel ? [BUTTON.undoCancel] : [];
+      // 카드 삭제면 "카드 변경"(보조)을 "구독 계속하기" 앞에 둔다(3-2 B2). 표시는 서버 `actions.changeCard`가 정한다.
+      return [
+        isCardDeleted(sub) && actions.changeCard ? BUTTON.changeCardSecondary : null,
+        actions.undoCancel ? BUTTON.undoCancel : null,
+      ].filter(present);
     case "toss_past_due":
       return [
         actions.changeCard ? BUTTON.changeCardThenPay : null,
@@ -268,9 +299,11 @@ function notice(kind: ManageStatusKind, sub: BillingSubscriptionResponse): Manag
     case "apple_ended":
       // L1에 Apple 만료·환불 전용 문구가 없다 — 서버 문구가 있을 때만(DN-21과 같은 원칙).
       return sub.notice ? { kind: "ended", message: sub.notice } : null;
+    // 카드 삭제 안내는 웹 상수 — 해지 예약의 서버 해지 문구(`sub.notice`)가 덮지 않는다(3-2 design §1.1).
     case "toss_active":
+      return isCardDeleted(sub) ? { kind: "cardDeleted", message: CARD_DELETED_MESSAGE } : null;
     case "toss_cancel_scheduled":
-      return null;
+      return isCardDeleted(sub) ? { kind: "cardDeleted", message: CARD_DELETED_CANCEL_SCHEDULED_MESSAGE } : null;
   }
 }
 

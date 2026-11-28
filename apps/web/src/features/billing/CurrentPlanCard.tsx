@@ -39,7 +39,8 @@ const BUTTON_ROW_END = "flex flex-wrap justify-end gap-3";
 
 /**
  * BILL-8A/8B/8D Plan Card(`507:3492`·`491:414`·`491:502`) — `<h3>` "현재 플랜" + InfoRows + (보호자 안내) + (안내 상자) + 버튼 행.
- * 버튼은 서버 `actions`로 정해진 목록만 그린다. 요청 중인 버튼은 `disabled` + `aria-busy`(중복 호출은 훅 ref 가드가 막는다).
+ * 버튼은 서버 `actions`로 정해진 목록만 그린다. 요청 중인 버튼은 `disabled` + `aria-busy`(중복 호출은 훅 ref 가드가 막는다)이고,
+ * `busyLabel`이 있으면 라벨을 바꿔 오래 걸리는 대기(최대 120초)를 보여 준다(3-2 D-3).
  */
 export function CurrentPlanCard({
   rows,
@@ -106,7 +107,7 @@ export function CurrentPlanCard({
                 aria-describedby={blockedByConsent ? hintId : undefined}
                 onClick={() => onButton(button.id)}
               >
-                {button.label}
+                {isBusy && button.busyLabel ? button.busyLabel : button.label}
               </Button>
             );
           })}

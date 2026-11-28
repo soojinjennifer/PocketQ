@@ -1,4 +1,4 @@
-import { parseTossBillingAuthorization, parseTossPayment } from "./sanitizeTossPayment";
+import { parseTossBillingAuthorization, parseTossPayment, parseTossTransactions } from "./sanitizeTossPayment";
 import {
   isTossBillingNotFound,
   issueIdempotencyKey,
@@ -7,6 +7,7 @@ import {
   type CancelPaymentInput,
   type ChargeBillingInput,
   type IssueBillingKeyInput,
+  type ListTransactionsInput,
   type TossClient,
   type TossPayment,
 } from "./tossClient";
@@ -15,7 +16,7 @@ import { TOSS_LONG_TIMEOUT_MS, TOSS_LOOKUP_TIMEOUT_MS } from "./tossTimeouts";
 /**
  * 토스페이먼츠 HTTP 클라이언트 — Node 내장 fetch만 쓴다(새 의존성 없음).
  * - 인증: `Authorization: Basic base64("{secretKey}:")`(콜론 포함, https://docs.tosspayments.com/reference/using-api/authorization)
- * - 타임아웃은 작업별(결제 3-2a T1): 자동결제 승인·취소·빌링키 발급·삭제·거래 조회는 65초(토스 문서: 승인·거래 조회 최대 60초),
+ * - 타임아웃은 작업별(결제 3-2a T1): 자동결제 승인·취소·빌링키 발급·삭제·거래 조회(`listTransactions`, 3-2)는 65초(토스 문서: 승인·거래 조회 최대 60초),
  *   GET 결제 조회는 30초. 타임아웃·네트워크 오류는 TossNetworkError → 호출 측이 결제 조회로 확인한다(§6.5).
  * - 본문은 text()로 읽는다. 2xx 빈 본문은 빌링키 삭제(`allowEmpty`)에서만 성공이다(T5-a). JSON이 필요한 엔드포인트의
  *   빈 본문은 invalid_response — 결과를 모르므로 호출 측이 unknown → 조회로 확정한다.
@@ -129,6 +130,13 @@ export function createTossHttpClient({
         // 이미 없는 빌링키 — 지우려던 상태가 이미 됐다(T5-b). 빌링키는 로그에 싣지 않는다.
         console.info("[toss] 삭제할 빌링키가 토스에 이미 없습니다(404 NOT_FOUND_BILLING) — 삭제 완료로 처리합니다.");
       }
+    },
+    async listTransactions({ startDate, endDate, startingAfter, limit }: ListTransactionsInput) {
+      const query = new URLSearchParams({ startDate, endDate, limit: String(limit) });
+      if (startingAfter) query.set("startingAfter", startingAfter);
+      const transactions = parseTossTransactions(await request("GET", `/v1/transactions?${query.toString()}`, longTimeoutMs));
+      if (!transactions) throw new TossNetworkError("invalid_response", "거래 조회 응답 형식이 올바르지 않습니다.");
+      return transactions;
     },
   };
 }

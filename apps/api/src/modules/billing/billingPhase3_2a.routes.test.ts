@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { kst } from "../../test-support/billingFixtures";
 import { createHarness, TEST_ADMIN_TOKEN, TEST_CRON_SECRET, type Harness, type HarnessOptions } from "../../test-support/billingPhase2Harness";
 import { createTossHttpClient } from "../../infrastructure/payments/toss/tossHttpClient";
-import type { TossPayment } from "../../infrastructure/payments/toss/tossClient";
+import { TossNetworkError, type TossPayment } from "../../infrastructure/payments/toss/tossClient";
 import type { ApplyRefundResult } from "../../infrastructure/persistence/billingOpsRepository";
 import { TICK_TIME_BUDGET_MS } from "./billingJobs";
 import { RENEWAL_CHARGE_WORST_MS } from "./renewalService";
@@ -292,18 +292,20 @@ describe("§5 미확정 환불 이중 알림 수정", () => {
     });
   }
 
-  it("관리자 같은 키 재호출과 tick이 동시에 기한 해제 → refund_unresolved_released 1건(applied 조건)", async () => {
+  it("관리자 같은 키 재호출과 tick이 동시에 14일 기한 해제 → refund_unresolved_expired 1건(applied 조건, 3-2 §1.1)", async () => {
     await subscribe();
     const start = h.now().getTime();
-    h.toss.queueCancel({ type: "timeout_before_cancel" });
+    vi.spyOn(h.toss.client, "cancelPayment").mockRejectedValue(new TossNetworkError("timeout", "응답 없음"));
     expect((await adminRefund("refund-key-c-0001")).body.status).toBe("unknown");
-    h.setNow(new Date(start + 31 * 60 * 1000));
+    h.setNow(new Date(start + 14 * 24 * 60 * 60 * 1000 + 60 * 1000));
     holdLookups(2);
     const [admin] = await Promise.all([adminRefund("refund-key-c-0001"), tick()]);
     expect([200, 502]).toContain(admin.status);
-    expect(h.store.refunds()[0]).toMatchObject({ status: "failed", errorCode: "UNRESOLVED_RELEASED" });
-    expect(alerts("refund_unresolved_released")).toBe(1);
-    expect(h.toss.calls.cancel).toHaveLength(1);
+    expect(h.store.refunds()[0]).toMatchObject({ status: "failed", errorCode: "UNRESOLVED_EXPIRED" });
+    expect(alerts("refund_unresolved_expired")).toBe(1);
+    // 기한 뒤에는 다시 보내지 않는다(첫 요청 1회뿐).
+    expect(h.toss.calls.cancel).toHaveLength(0);
+    expect(h.toss.actualCancels).toBe(0);
   });
 
   it("중복 승인 자동 취소가 기한 해제되면 알림은 duplicate_refund_failed 1건뿐", async () => {
@@ -323,17 +325,20 @@ describe("§5 미확정 환불 이중 알림 수정", () => {
     if (!("order" in created)) throw new Error("주문 생성 실패");
     h.store.patchOrder(created.order.id, { status: "failed", recheckUntil: new Date(h.now().getTime() + 2 * 60 * 60 * 1000) });
     h.toss.markCharged({ billingKey: "k", customerKey: "c", amount: 27000, orderId: created.order.orderId, orderName: "중복", idempotencyKey: created.order.orderId });
-    h.toss.queueCancel({ type: "timeout_before_cancel" });
+    const cancelSpy = vi.spyOn(h.toss.client, "cancelPayment").mockRejectedValue(new TossNetworkError("timeout", "응답 없음"));
     const start = h.now().getTime();
-    for (const minutes of [5, 15, 25, 40, 50, 60]) {
-      h.setNow(new Date(start + minutes * 60 * 1000));
+    const DAY = 24 * 60 * 60 * 1000;
+    for (const at of [5 * 60 * 1000, 20 * 60 * 1000, 2 * DAY, 15 * DAY, 15 * DAY + 10 * 60 * 1000]) {
+      h.setNow(new Date(start + at));
       await tick();
     }
     const dupRefund = h.store.refunds().find((r) => r.paymentOrderId === created.order.id);
-    expect(dupRefund).toMatchObject({ status: "failed", errorCode: "UNRESOLVED_RELEASED" });
+    expect(dupRefund).toMatchObject({ status: "failed", errorCode: "UNRESOLVED_EXPIRED" });
     expect(alerts("duplicate_refund_failed")).toBe(1);
-    expect(alerts("refund_unresolved_released")).toBe(0);
-    expect(h.toss.calls.cancel).toHaveLength(1);
+    expect(alerts("refund_unresolved_expired")).toBe(0);
+    // 첫 요청 + 재전송(20분·2일) — 모두 같은 키. 기한 뒤에는 보내지 않는다.
+    expect(new Set(cancelSpy.mock.calls.map((call) => call[1].idempotencyKey)).size).toBe(1);
+    expect(cancelSpy.mock.calls.length).toBe(3);
   });
 });
 
@@ -379,18 +384,22 @@ describe("빈 2xx 본문은 삭제에서만 성공 — JSON 엔드포인트는 i
     expect(h.toss.calls.lookup.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("조회 200 + 빈 본문 → '취소 없음'으로 읽지 않는다: 30분이 지나도 해제하지 않고 unknown 유지", async () => {
+  it("조회·취소 200 + 빈 본문 → '취소 없음'으로 읽지 않는다: 재전송·14일 기한에도 해제하지 않고 unknown 유지", async () => {
     await subscribe();
     const start = h.now().getTime();
     h.toss.queueCancel({ type: "timeout_before_cancel" });
     expect((await adminRefundCall("refund-key-e-0002")).body.status).toBe("unknown");
     const http = emptyBodyClient();
     vi.spyOn(h.toss.client, "getPaymentByOrderId").mockImplementation((orderId) => http.getPaymentByOrderId(orderId));
+    vi.spyOn(h.toss.client, "cancelPayment").mockImplementation((paymentKey, input) => http.cancelPayment(paymentKey, input));
     h.setNow(new Date(start + 31 * 60 * 1000));
     await tick();
     expect((await adminRefundCall("refund-key-e-0002")).body.status).toBe("unknown");
     expect(h.store.refunds()[0]?.status).toBe("unknown");
-    expect(alerts("refund_unresolved_released")).toBe(0);
+    h.setNow(new Date(start + 15 * 24 * 60 * 60 * 1000));
+    await tick();
+    expect(h.store.refunds()[0]?.status).toBe("unknown");
+    expect(alerts("refund_unresolved_expired")).toBe(0);
   });
 
   it("빈 본문 삭제는 여전히 성공", async () => {
@@ -470,17 +479,17 @@ describe("환불 전이 판정(transitioned·applied) — 동시 정리 시 결�
     expect(res.body.status).toBe("done");
   });
 
-  it("기한 해제 때 다른 호출이 이미 done으로 정리했으면 200 done, 알림 없음", async () => {
+  it("14일 기한 해제 때 다른 호출이 이미 done으로 정리했으면 200 done, 알림 없음", async () => {
     await subscribe();
     const start = h.now().getTime();
     h.toss.queueCancel({ type: "timeout_before_cancel" });
     expect((await adminRefundCall("refund-key-t-0002")).body.status).toBe("unknown");
-    h.setNow(new Date(start + 31 * 60 * 1000));
+    h.setNow(new Date(start + 14 * 24 * 60 * 60 * 1000 + 60 * 1000));
     vi.spyOn(h.store.opsRepo, "applyRefund").mockResolvedValueOnce(notApplied("done"));
     const res = await adminRefundCall("refund-key-t-0002");
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ status: "done", canceledAmount: 27000 });
-    expect(alerts("refund_unresolved_released")).toBe(0);
+    expect(alerts("refund_unresolved_expired")).toBe(0);
   });
 
   it("transactionKey는 마지막 DONE(또는 상태 없음) 취소의 키다", async () => {

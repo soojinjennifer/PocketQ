@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { AppError } from "../../shared/errors/AppError";
 import { createRequireCronSecret } from "../../middleware/require-ops-access";
 import type { BillingPhase2Deps } from "./billingDeps";
 import type { JobScope } from "./billingJobs";
@@ -31,5 +32,37 @@ export function createInternalBillingRouter(deps: BillingPhase2Deps): Router {
       }),
     );
   }
+
+  /** ISO 시각 쿼리(없으면 undefined, 틀리면 400). */
+  function isoQuery(value: unknown): Date | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/.test(value) || Number.isNaN(Date.parse(value))) {
+      throw new AppError("validation_error", "요청 형식이 올바르지 않습니다.", 400);
+    }
+    return new Date(value);
+  }
+
+  // 3-2 §4: 갱신 미리보기(읽기 전용). from·to(ISO) 생략 시 지금부터 72시간, 최대 14일. 사용자 id는 앞 4자만.
+  router.get(
+    "/internal/billing/renewal-preview",
+    requireCronSecret,
+    asyncHandler(async (req, res) => {
+      const from = isoQuery(req.query["from"]);
+      const to = isoQuery(req.query["to"]);
+      if (from && to && to.getTime() <= from.getTime()) throw new AppError("validation_error", "요청 형식이 올바르지 않습니다.", 400);
+      res.status(200).json(await deps.renewal.preview({ ...(from ? { from } : {}), ...(to ? { to } : {}) }));
+    }),
+  );
+
+  // 3-2 §3: 일일 전체 대조 보고서 요약. date(KST YYYY-MM-DD) 하루, 생략 시 최근 7일.
+  router.get(
+    "/internal/billing/reconcile-report",
+    requireCronSecret,
+    asyncHandler(async (req, res) => {
+      const date = req.query["date"];
+      if (date !== undefined && (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date))) throw new AppError("validation_error", "요청 형식이 올바르지 않습니다.", 400);
+      res.status(200).json(await deps.reconcileReports(typeof date === "string" ? date : null));
+    }),
+  );
   return router;
 }

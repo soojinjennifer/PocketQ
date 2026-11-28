@@ -1,6 +1,6 @@
 import type { BillingSubscriptionResponse } from "shared-types";
 import { formatMonthDay, formatYmd } from "../../shared/lib/format/billingFormat";
-import { APPLE_PAST_DUE_MESSAGE, appleUsableUntilLabel, cardLabel } from "./deriveManageView";
+import { APPLE_PAST_DUE_MESSAGE, appleUsableUntilLabel, cardLabel, isCardDeleted } from "./deriveManageView";
 
 /** 설정 구독 섹션의 3-1·3A 표시(BILL-10C/10D/10E). 각 항목이 null이면 그 행을 그리지 않는다(2단계 표시 유지). */
 export interface SettingsSubscriptionView {
@@ -14,6 +14,11 @@ export interface SettingsSubscriptionView {
   paymentsRow: boolean;
   /** "결제 카드 변경"(값 = 등록 카드) — 토스 카드 등록창을 바로 연다(DN-4). */
   cardChangeRow: { value?: string } | null;
+}
+
+/** 10C 요약 둘째 줄 — 토스 active + 카드 삭제(3-2 W1, 오너 확정 S-1). 날짜는 서버 `nextBillingDate`의 형식만 바꾼다. */
+export function cardDeletedSummaryMessage(nextBillingDate: string | null): string {
+  return nextBillingDate ? `${formatYmd(nextBillingDate)} 결제 전에 카드를 변경해 주세요` : "카드를 변경해 주세요";
 }
 
 const NONE: SettingsSubscriptionView = {
@@ -40,9 +45,13 @@ export function deriveSettingsSubscription(sub: BillingSubscriptionResponse | nu
       summary: {
         plan: planName,
         message:
-          sub.status === "active" && sub.nextBillingDate
-            ? `다음 결제일 ${formatYmd(sub.nextBillingDate)}`
-            : sub.notice,
+          sub.status !== "active"
+            ? sub.notice
+            : isCardDeleted(sub)
+              ? cardDeletedSummaryMessage(sub.nextBillingDate)
+              : sub.nextBillingDate
+                ? `다음 결제일 ${formatYmd(sub.nextBillingDate)}`
+                : sub.notice,
       },
       manageRow: { label: "구독 신청 및 관리", value: planName },
       undoRow: false,

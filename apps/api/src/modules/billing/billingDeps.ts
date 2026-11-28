@@ -1,3 +1,4 @@
+import type { ReconcileReportResponse } from "shared-types";
 import { env } from "../../config/env";
 import {
   getDefaultBillingCheckoutRepository,
@@ -21,7 +22,9 @@ import { createAppleNotificationService, type AppleNotificationService } from ".
 import { createAppleReconcileService } from "./apple/appleReconcileService";
 import { createAppleSync } from "./apple/appleSync";
 import { createAppleTransactionService, type AppleTransactionService } from "./apple/appleTransactionService";
-import { billingAlert } from "./opsAlert";
+import { billingAlert, setBillingAlertClock } from "./opsAlert";
+import { createTossDailyReconcileService } from "./tossDailyReconcileService";
+import { createTossWebhookService, type TossWebhookService, type TossWebhookSettings } from "./tossWebhookService";
 import { createAgeDeclarationService, type AgeDeclarationService } from "./ageDeclarationService";
 import { createBillingJobs, type BillingJobs } from "./billingJobs";
 import { createCardChangeService, type CardChangeService } from "./cardChangeService";
@@ -30,7 +33,7 @@ import { createPaymentHistoryService, type PaymentHistoryService } from "./payme
 import { createPaymentSettlement } from "./paymentSettlement";
 import { createReconcileService } from "./reconcileService";
 import { createRefundService, type RefundService } from "./refundService";
-import { createRenewalService } from "./renewalService";
+import { createRenewalService, type RenewalService } from "./renewalService";
 import { createSubscriptionManagementService, type SubscriptionManagementService } from "./subscriptionManagementService";
 import {
   createCheckoutAvailability,
@@ -85,6 +88,12 @@ export interface BillingPhase2Deps {
   access: BillingOpsAccess;
   /** 3A Apple 인앱결제. */
   apple: AppleBillingDeps;
+  /** 3-2 토스 웹훅(BILLING_DELETED). TOSS_WEBHOOK_SECRET이 비면 enabled=false(503). */
+  tossWebhook: TossWebhookService;
+  /** 3-2 갱신 미리보기(`/internal/billing/renewal-preview`)·결제일 지연 알림. */
+  renewal: RenewalService;
+  /** 3-2 일일 대조 보고서 요약(`/internal/billing/reconcile-report`). date(KST "YYYY-MM-DD")가 없으면 최근 7일. */
+  reconcileReports(date: string | null): Promise<ReconcileReportResponse>;
 }
 
 export interface BillingPhase2Parts {
@@ -106,10 +115,18 @@ export interface BillingPhase2Parts {
   confirmPollMs?: number;
   /** 3A Apple. 생략하면 닫힘(env 기본값과 같다). */
   apple?: AppleBillingParts;
+  /** 3-2 토스 웹훅 서명 설정. 생략하면 닫힘(secret ""). */
+  tossWebhook?: TossWebhookSettings;
+  /** 3-2 일일 대조 개별 조회 간격 대기(테스트 주입). */
+  reconcileSleep?: (ms: number) => Promise<void>;
+  /** 3-2 웹훅 서명 시각 비교·일일 대조 예산 측정(테스트 주입). 기본 Date.now. */
+  nowMs?: () => number;
 }
 
 export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase2Deps {
   const { repo, ops, guardianRepo, notifier, tossFactory, entitlement, clock, config } = parts;
+  // 알림 억제·집계 시계를 앱 시계에 맞춘다(3-2 §5).
+  setBillingAlertClock(() => clock().getTime());
   const loadSettings = parts.loadSettings ?? (() => repo.getCheckoutSettings());
   const availability = createCheckoutAvailability({
     config,
@@ -164,13 +181,53 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   const renewal = createRenewalService({ repo, ops, settlement, tossFactory, config, envEnabled: parts.renewalsEnabled === true, clock });
   const refund = createRefundService({ ops, tossFactory, config, clock });
   const reconcile = createReconcileService({ repo, ops, settlement, refund, tossFactory, config, clock });
+  const tossWebhook = createTossWebhookService({
+    ops,
+    config,
+    settings: parts.tossWebhook ?? { secret: "" },
+    clock,
+    ...(parts.nowMs ? { nowMs: parts.nowMs } : {}),
+  });
+  const tossDaily = createTossDailyReconcileService({
+    ops,
+    settlement,
+    tossFactory,
+    config,
+    clock,
+    holder: () => crypto.randomUUID(),
+    ...(parts.nowMs ? { nowMs: parts.nowMs } : {}),
+    ...(parts.reconcileSleep ? { sleep: parts.reconcileSleep } : {}),
+  });
+  const kstDay = (date: Date) => new Date(date.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
   return {
     availability,
     entitlement,
     management: createSubscriptionManagementService({ repo, ops, guardianRepo, history, expiry, renewal, availability, config, clock }),
     cardChange: createCardChangeService({ repo, ops, expiry, tossFactory, config, clock, ...(parts.sleep ? { sleep: parts.sleep } : {}) }),
     history,
-    jobs: createBillingJobs({ ops, reconcile, expiry, renewal, apple: appleReconcile, clock }),
+    jobs: createBillingJobs({ ops, reconcile, expiry, renewal, apple: appleReconcile, tossDaily, tossWebhook, clock }),
+    tossWebhook,
+    renewal,
+    async reconcileReports(date) {
+      const today = kstDay(clock());
+      const from = date ?? kstDay(new Date(clock().getTime() - 6 * 24 * 60 * 60 * 1000));
+      const rows = await ops.listReconcileReports(from, date ?? today);
+      return {
+        reports: rows.map((row) => ({
+          runDate: row.runDate,
+          windowStart: row.windowStart ? row.windowStart.toISOString() : null,
+          windowEnd: row.windowEnd ? row.windowEnd.toISOString() : null,
+          tossTransactions: row.tossTransactions,
+          ordersCompared: row.ordersCompared,
+          mismatches: row.mismatches,
+          autoFixed: row.autoFixed,
+          partial: row.partial,
+          runs: row.runs,
+          details: row.details,
+          updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
+        })),
+      };
+    },
     refund,
     access: parts.access ?? { cronSecret: "", adminToken: "", adminUserIds: [] },
     apple,
@@ -250,6 +307,7 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
     ops: getDefaultBillingOpsRepository(),
     renewalsEnabled: env.billingRenewalsEnabled,
     access: { cronSecret: env.cronSecret, adminToken: env.billingAdminToken, adminUserIds: env.billingAdminUserIds },
+    tossWebhook: { secret: env.tossWebhookSecret, keyFormat: env.tossWebhookKeyFormat },
     guardianRepo: getDefaultGuardianConsentRepository(),
     notifier: resolveGuardianNotifier({ nodeEnv: env.nodeEnv, guardianNotifier: env.guardianNotifier }),
     tossFactory: createLazyTossClientFactory(),

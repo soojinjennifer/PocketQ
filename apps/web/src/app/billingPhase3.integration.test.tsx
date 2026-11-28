@@ -681,7 +681,8 @@ describe("결제 Phase 3-1 — 카드 변경", () => {
       .mockResolvedValueOnce({ outcome: "succeeded", card: { company: "국민", numberMasked: "****5678" } });
     const router = renderApp([CARD_SUCCESS_URL]);
 
-    expect((await screen.findByText("로딩 중")).closest('[role="status"]')).toBeInTheDocument();
+    // 3-2 D-3: 최대 120초 대기라 보이는 한 줄 문구(LoadingMark label).
+    expect((await screen.findByText("카드 정보를 확인하고 있어요")).closest('[role="status"]')).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "설정" })).toBeInTheDocument();
     await waitFor(() => expect(manageApi.confirmCardChange).toHaveBeenCalledTimes(1));
     expect(router.state.location.pathname).toBe("/billing/card/success");

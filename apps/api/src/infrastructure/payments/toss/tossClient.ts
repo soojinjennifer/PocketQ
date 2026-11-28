@@ -94,6 +94,31 @@ export interface CancelPaymentInput {
   idempotencyKey: string;
 }
 
+/**
+ * 거래 조회 결과 1건(`GET /v1/transactions`, 결제 3-2 §3). 우리가 읽는 필드만 — customerKey·mId·receiptUrl은 버린다(`parseTossTransactions`).
+ * 판정은 이 값으로 하지 않고 개별 결제 조회(`getPaymentByOrderId`)로만 한다(위험 R4, 필드 의미 [확인 필요]).
+ */
+export interface TossTransaction {
+  transactionKey: string | null;
+  paymentKey: string | null;
+  orderId: string | null;
+  /** 토스 결제 상태(DONE·CANCELED·PARTIAL_CANCELED 등). */
+  status: string | null;
+  transactionAt: string | null;
+  amount: number | null;
+  method: string | null;
+}
+
+export interface ListTransactionsInput {
+  /** `yyyy-MM-dd'T'HH:mm:ss`(KST 벽시계). */
+  startDate: string;
+  endDate: string;
+  /** 커서: 앞 페이지 마지막 transactionKey. */
+  startingAfter?: string;
+  /** 1~5000(토스 기본 100). */
+  limit: number;
+}
+
 export interface TossClient {
   issueBillingKey(input: IssueBillingKeyInput): Promise<TossBillingAuthorization>;
   chargeBilling(input: ChargeBillingInput): Promise<TossPayment>;
@@ -108,6 +133,8 @@ export interface TossClient {
    * 404 NOT_FOUND_BILLING(이미 없음)도 성공으로 끝낸다. 재시도는 `deleteBillingKeyWithRetry`.
    */
   deleteBillingKey(billingKey: string): Promise<void>;
+  /** 거래 조회(일일 전체 대조, 타임아웃 65초 — 토스 문서: 최대 60초). 오류 INVALID_DATE·INVALID_TRANSACTION_KEY(400)·429. */
+  listTransactions(input: ListTransactionsInput): Promise<TossTransaction[]>;
 }
 
 /** 토스가 HTTP 오류 응답(`{code, message}`)을 준 경우. 요청은 토스에 도달했다. */

@@ -1,6 +1,15 @@
 import type { BillingSubscriptionResponse } from "shared-types";
 import { describe, expect, it } from "vitest";
-import { APPLE_PAST_DUE_MESSAGE, deriveManageView, PAST_DUE_MESSAGE } from "./deriveManageView";
+import {
+  APPLE_PAST_DUE_MESSAGE,
+  CARD_DELETED_CANCEL_SCHEDULED_MESSAGE,
+  CARD_DELETED_MESSAGE,
+  deriveManageView,
+  isCardDeleted,
+  PAST_DUE_MESSAGE,
+  RETRY_BUSY_LABEL,
+  UNDO_CANCEL_BUSY_LABEL,
+} from "./deriveManageView";
 
 const NO_ACTIONS = { cancel: false, undoCancel: false, changeCard: false, retry: false, manageInAppStore: false };
 
@@ -227,5 +236,82 @@ describe("deriveManageView", () => {
       receiptNote: null,
     };
     expect(ready(sub({ recentPayments: [item, { ...item, id: "b" }] })).recentPayments.map((r) => r.id)).toEqual(["a"]);
+  });
+});
+
+describe("deriveManageView — 3-2 카드 삭제(W1)·대기 라벨(D-3)", () => {
+  const DELETED = { cardStatus: "deleted" as const, noticeCode: "card_deleted" as const };
+  const SCHEDULED = {
+    status: "cancel_scheduled" as const,
+    nextBillingDate: null,
+    usableUntilDate: "2027-01-29",
+    cancelScheduled: true,
+    canUndoCancel: true,
+    notice: "1월 29일까지 이용할 수 있어요.",
+    actions: { ...NO_ACTIONS, undoCancel: true, changeCard: true },
+  };
+
+  it("isCardDeleted: noticeCode card_deleted 또는 cardStatus deleted", () => {
+    expect(isCardDeleted(sub({}))).toBe(false);
+    expect(isCardDeleted(sub({ noticeCode: null }))).toBe(false);
+    expect(isCardDeleted(sub({ noticeCode: "card_deleted" }))).toBe(true);
+    expect(isCardDeleted(sub({ cardStatus: "deleted" }))).toBe(true);
+  });
+
+  it("toss_active + 삭제: cardDeleted 안내(C-1), 등록 카드 행 생략, 버튼 그대로(카드 변경·구독 해지)", () => {
+    const view = ready(sub(DELETED));
+    expect(view.notice).toEqual({ kind: "cardDeleted", message: CARD_DELETED_MESSAGE });
+    expect(view.planRows.map((r) => r.label)).toEqual(["현재 플랜", "다음 결제일"]);
+    expect(view.buttons.map((b) => [b.id, b.label, b.variant])).toEqual([
+      ["changeCard", "카드 변경", "pill-primary"],
+      ["cancel", "구독 해지", "pill-glass"],
+    ]);
+    // noticeCode만 와도(서버 3-2) 안내한다.
+    expect(ready(sub({ noticeCode: "card_deleted" })).notice?.kind).toBe("cardDeleted");
+  });
+
+  it("toss_active + 삭제: 서버 notice가 있어도 웹 상수 문구", () => {
+    expect(ready(sub({ ...DELETED, notice: "서버 문구" })).notice).toEqual({ kind: "cardDeleted", message: CARD_DELETED_MESSAGE });
+  });
+
+  it("toss_cancel_scheduled + 삭제(B2): C-4 안내가 서버 해지 문구를 대신하고, 카드 변경(glass)·구독 계속하기(primary) 순서", () => {
+    const view = ready(sub({ ...SCHEDULED, ...DELETED }));
+    expect(view.notice).toEqual({ kind: "cardDeleted", message: CARD_DELETED_CANCEL_SCHEDULED_MESSAGE });
+    expect(view.planRows.map((r) => r.label)).not.toContain("등록 카드");
+    expect(view.buttons.map((b) => [b.id, b.label, b.variant])).toEqual([
+      ["changeCard", "카드 변경", "pill-glass"],
+      ["undoCancel", "구독 계속하기", "pill-primary"],
+    ]);
+  });
+
+  it("toss_cancel_scheduled + 삭제: actions.changeCard가 false면 카드 변경 버튼 없음(안내는 유지)", () => {
+    const view = ready(sub({ ...SCHEDULED, ...DELETED, actions: { ...NO_ACTIONS, undoCancel: true } }));
+    expect(view.buttons.map((b) => b.id)).toEqual(["undoCancel"]);
+    expect(view.notice?.kind).toBe("cardDeleted");
+  });
+
+  it("toss_cancel_scheduled 카드 정상: 안내 없음·구독 계속하기만(회귀)", () => {
+    const view = ready(sub(SCHEDULED));
+    expect(view.notice).toBeNull();
+    expect(view.buttons.map((b) => b.id)).toEqual(["undoCancel"]);
+  });
+
+  it("toss_past_due + 삭제: 기존 pastDue(서버 문구 우선) 그대로", () => {
+    const actions = { ...NO_ACTIONS, cancel: true, changeCard: true, retry: true };
+    const view = ready(sub({ status: "past_due", nextBillingDate: null, actions, notice: "서버 문구", cardStatus: "deleted" }));
+    expect(view.notice).toEqual({ kind: "pastDue", message: "서버 문구" });
+    expect(view.buttons.map((b) => b.label)).toEqual(["카드 변경 후 결제하기", "결제 다시 시도", "구독 해지"]);
+  });
+
+  it("busyLabel: 결제 다시 시도·구독 계속하기만", () => {
+    const pastDue = ready(sub({ status: "past_due", actions: { ...NO_ACTIONS, cancel: true, changeCard: true, retry: true } }));
+    expect(pastDue.buttons.map((b) => [b.id, b.busyLabel])).toEqual([
+      ["changeCard", undefined],
+      ["retry", RETRY_BUSY_LABEL],
+      ["cancel", undefined],
+    ]);
+    expect(ready(sub(SCHEDULED)).buttons[0]?.busyLabel).toBe(UNDO_CANCEL_BUSY_LABEL);
+    expect(RETRY_BUSY_LABEL).toBe("결제를 확인하고 있어요");
+    expect(UNDO_CANCEL_BUSY_LABEL).toBe("구독을 다시 시작하고 있어요");
   });
 });

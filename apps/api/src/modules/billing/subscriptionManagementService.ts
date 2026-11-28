@@ -164,6 +164,9 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
         manageInAppStore: appleOpen,
       },
       notice,
+      // 3-2 W1: 토스 active·해지 예약 구독의 카드가 토스에서 삭제됨(BILLING_DELETED). 문구는 웹(오너 확정, O-3)이 정한다 — 서버는 코드만.
+      // 이때도 actions.changeCard는 tossOpen && config.ok로 열려 있다(오너 결정 B2).
+      noticeCode: isToss && inPeriod && (sub.status === "active" || cancelScheduled) && method?.status === "deleted" ? "card_deleted" : null,
       recentPayments,
     };
   }

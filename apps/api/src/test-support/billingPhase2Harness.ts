@@ -88,6 +88,8 @@ export interface Harness {
 
 export const TEST_CRON_SECRET = "test-cron-secret-VALUE-0001";
 export const TEST_ADMIN_TOKEN = "test-admin-token-VALUE-0001";
+/** 테스트 전용 웹훅 보안 키(64자 hex — 토스 보안 키 형식 흉내, 실제 키 아님). */
+export const TEST_WEBHOOK_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 export interface HarnessOptions {
   /** env BILLING_RENEWALS_ENABLED. 하네스 기본 true(메모리 DB 스위치도 기본 열림·dry-run 아님 — 갱신 테스트용). */
@@ -98,6 +100,10 @@ export interface HarnessOptions {
   config?: CheckoutConfigResult;
   checkoutSettings?: CheckoutSettings | null;
   trustProxyHops?: number;
+  /** 3-2 웹훅 서명 키(기본 TEST_WEBHOOK_SECRET, ""면 닫힘)·해석 방식. */
+  webhook?: { secret?: string; keyFormat?: "utf8" | "hex" };
+  /** 3-2 가짜 토스 옵션(빌링키 삭제 웹훅 흉내 등). */
+  toss?: { onBillingKeyDeleted?: (billingKey: string) => void };
   /** 3A Apple을 연다(테스트 루트·가짜 App Store·온라인 검사 끔). 기본 닫힘. */
   apple?: {
     acceptedEnvironments?: string;
@@ -124,7 +130,10 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     settings: PAID_SETTINGS,
     checkoutSettings: options.checkoutSettings === undefined ? OPEN_CHECKOUT_SETTINGS : options.checkoutSettings,
   });
-  const toss = createFakeTossClient({ approvedAt: () => clock().toISOString() });
+  const toss = createFakeTossClient({
+    approvedAt: () => clock().toISOString(),
+    ...(options.toss?.onBillingKeyDeleted ? { onBillingKeyDeleted: options.toss.onBillingKeyDeleted } : {}),
+  });
   let factoryCalls = 0;
   const tossFactory: TossClientFactory = () => {
     factoryCalls += 1;
@@ -177,6 +186,9 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5))),
     confirmWaitMs: 3_000,
     confirmPollMs: 5,
+    tossWebhook: { secret: options.webhook?.secret ?? TEST_WEBHOOK_SECRET, ...(options.webhook?.keyFormat ? { keyFormat: options.webhook.keyFormat } : {}) },
+    nowMs: () => clock().getTime(),
+    reconcileSleep: () => Promise.resolve(),
     apple: {
       config: appleConfig,
       repo: store.appleRepo,

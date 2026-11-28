@@ -19,7 +19,7 @@ export function AppleManageNotice() {
   );
 }
 
-/** past_due·만료 안내(`PastDueNotice`, L1 §4.1 문구 또는 서버 문구 — Figma 프레임 없음, DN-7). */
+/** past_due·만료·카드 삭제(3-2 W1) 안내(`PastDueNotice`, L1 §4.1 문구 또는 서버·웹 상수 문구 — Figma 프레임 없음, DN-7). */
 export function PastDueNotice({ message }: { message: string }) {
   return (
     <NoticeBox>
@@ -50,6 +50,7 @@ export function ManageNoticeBox({ notice }: { notice: ManageNotice | ManageGuard
       return <ApplePastDueNotice message={notice.message} />;
     case "pastDue":
     case "ended":
+    case "cardDeleted":
     case "guardian":
       return <PastDueNotice message={notice.message} />;
   }

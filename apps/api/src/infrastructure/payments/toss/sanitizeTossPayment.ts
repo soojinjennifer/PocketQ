@@ -1,5 +1,5 @@
 import { maskCardNumber } from "../../../modules/billing/maskers";
-import type { TossBillingAuthorization, TossCancel, TossCardInfo, TossPayment } from "./tossClient";
+import type { TossBillingAuthorization, TossCancel, TossCardInfo, TossPayment, TossTransaction } from "./tossClient";
 
 /**
  * 토스 응답 → 허용 목록 필드만 남긴 객체(L1 §6.4, 계획 "sanitizeTossPayment").
@@ -61,6 +61,26 @@ export function parseTossPayment(body: unknown): TossPayment {
     failure: failureCode ? { code: failureCode, message: (failure && str(failure["message"])) ?? "" } : null,
     cancels: parseCancels(payment["cancels"]),
   };
+}
+
+/**
+ * 토스 거래 조회 JSON 배열 → TossTransaction[](허용 목록 필드만, customerKey 원문은 남기지 않는다).
+ * 배열이 아니면 null(호출 측이 응답 이상으로 처리한다).
+ */
+export function parseTossTransactions(body: unknown): TossTransaction[] | null {
+  if (!Array.isArray(body)) return null;
+  return body.map((item) => {
+    const tx = record(item) ?? {};
+    return {
+      transactionKey: str(tx["transactionKey"]),
+      paymentKey: str(tx["paymentKey"]),
+      orderId: str(tx["orderId"]),
+      status: str(tx["status"]),
+      transactionAt: str(tx["transactionAt"]),
+      amount: num(tx["amount"]),
+      method: str(tx["method"]),
+    };
+  });
 }
 
 /** 토스 빌링키 발급 JSON → TossBillingAuthorization. billingKey가 없으면 null(호출 측이 응답 이상으로 처리). */

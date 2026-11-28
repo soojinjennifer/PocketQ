@@ -104,6 +104,10 @@ export type ErrorCode =
   | "order_not_found"
   /** 내부 작업 엔드포인트가 설정되지 않았다(CRON_SECRET 미설정, 503). */
   | "internal_unavailable"
+  /** 토스 웹훅 수신이 열려 있지 않다(TOSS_WEBHOOK_SECRET 미설정, 503 — 토스가 재전송한다, 결제 3-2). */
+  | "webhook_unavailable"
+  /** 토스 웹훅 서명 없음·불일치·전송 시각 5분 초과(401, 결제 3-2). */
+  | "webhook_signature_invalid"
   /** Apple 서명 거래(JWS)·알림을 검증하지 못했거나 우리 앱·상품·환경의 거래가 아니다(400, L1 §8). `details.reason`에 이유 코드. */
   | "apple_transaction_invalid"
   /** 이 Apple 거래(originalTransactionId)는 다른 계정에 연결돼 있다(409, L1 §6A.3). */
@@ -791,6 +795,11 @@ export interface BillingSubscriptionResponse {
   actions: SubscriptionActions;
   /** 서버 안내 문구(해지 예약·past_due 등). */
   notice: string | null;
+  /**
+   * 안내 코드(결제 3-2 W1). `card_deleted`: 토스 active·해지 예약 구독의 카드가 토스에서 삭제됐다(BILLING_DELETED) — 다음 결제가 실패한다.
+   * 문구는 오너 확정 전(O-3)이라 서버는 코드만 준다(`notice`는 이 경우 바꾸지 않는다). 없으면 null 또는 생략.
+   */
+  noticeCode?: BillingSubscriptionNoticeCode | null;
   /** 최근 결제(최신순). 개수는 서버 상수(Figma 8A 실측 1건, DN-5). */
   recentPayments: PaymentItem[];
 }
@@ -842,6 +851,22 @@ export interface AppleTickResult {
   daily: { synced: number; drift: number; failed: number; historyRecorded: number } | null;
 }
 
+/** 구독 관리 안내 코드(결제 3-2). 문구는 웹이 오너 확정 문구로 보여 준다(O-3). */
+export type BillingSubscriptionNoticeCode = "card_deleted";
+
+/** tick의 토스 일일 전체 대조 단계 결과(3-2 §3). 실행 조건이 아니면 null. */
+export interface TossDailyReconcileResult {
+  /** 대조한 창(ISO). */
+  windowStart: string;
+  windowEnd: string;
+  tossTransactions: number;
+  ordersCompared: number;
+  mismatches: number;
+  autoFixed: number;
+  /** 예산·429·페이지 상한으로 창 끝까지 못 봤다(30분 뒤 이어서). */
+  partial: boolean;
+}
+
 /** `POST /internal/billing/tick` (CRON_SECRET) */
 export interface BillingTickResponse {
   ran: boolean;
@@ -852,6 +877,60 @@ export interface BillingTickResponse {
   renewals: { due: number; charged: number; failed: number; unknown: number; skipped: number; dryRun: boolean; enabled: boolean } | null;
   /** Apple 알림 재처리·일 1회 대사(3A). Apple 서버 기능이 닫혀 있거나 이번 범위가 아니면 null. */
   apple: AppleTickResult | null;
+  /** 토스 일일 전체 대조(3-2). 실행 조건이 아니거나 범위가 아니면 null. */
+  tossDaily?: TossDailyReconcileResult | null;
+}
+
+/** 갱신 미리보기 예상 결과(claim 조건과 같은 순서). */
+export type RenewalPreviewPrediction = "ok" | "no_card" | "guardian_missing" | "inflight" | "already_ordered";
+
+/** `GET /internal/billing/renewal-preview?from&to` (CRON_SECRET, 읽기 전용, 3-2 §4) */
+export interface RenewalPreviewResponse {
+  from: string;
+  to: string;
+  switches: {
+    /** env BILLING_RENEWALS_ENABLED. */
+    envEnabled: boolean;
+    /** 결제 env 설정(토스 키·암호화 키) 유효. */
+    configOk: boolean;
+    /** DB billing_settings.renewals_enabled. 읽지 못하면 null. */
+    dbEnabled: boolean | null;
+    /** DB billing_settings.renewal_dry_run. 읽지 못하면 null. */
+    dryRun: boolean | null;
+    /** 세 스위치가 모두 열리고 dry-run이 아니면 true(실제 청구). */
+    charging: boolean;
+  };
+  /** 마지막 tick(billing_tick lease) 종료 시각·결과. 없으면 null. */
+  lastTick: { finishedAt: string | null; result: Record<string, unknown> | null } | null;
+  summary: { total: number; amount: number } & Record<RenewalPreviewPrediction, number>;
+  items: {
+    /** 앞 4자만. */
+    subscription: string;
+    user: string;
+    nextBillingAt: string | null;
+    /** 청구 시각(next_billing_at + 3시간). */
+    attemptAt: string | null;
+    currentPeriodEnd: string | null;
+    amount: number | null;
+    predicted: RenewalPreviewPrediction;
+  }[];
+}
+
+/** `GET /internal/billing/reconcile-report?date=` (CRON_SECRET) — 최근 7일(또는 date 하루) 일일 대조 요약. */
+export interface ReconcileReportResponse {
+  reports: {
+    runDate: string;
+    windowStart: string | null;
+    windowEnd: string | null;
+    tossTransactions: number;
+    ordersCompared: number;
+    mismatches: number;
+    autoFixed: number;
+    partial: boolean;
+    runs: number;
+    details: unknown[];
+    updatedAt: string | null;
+  }[];
 }
 
 /** `POST /admin/billing/refund` — 관리자 전용(UI 없음). */

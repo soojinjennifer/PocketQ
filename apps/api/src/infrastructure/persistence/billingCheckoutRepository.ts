@@ -147,6 +147,36 @@ export interface NewBillingMethod {
   cardCompany: string | null;
   cardNumberMasked: string | null;
   cardType: string | null;
+  /** 빌링키 지문(결제 3-2 §2, `billingKeyFingerprint.ts`). 없으면 tick 백필이 채운다. */
+  billingKeyFingerprint?: string | null;
+}
+
+let warnedFingerprintColumn = false;
+
+/**
+ * billing_methods insert(공용, 결제 3-2 R1 호환 경로): 지문 컬럼과 함께 넣고, 컬럼이 없으면(3-2 SQL 적용 전 — 42703·PGRST204)
+ * 지문 없이 **한 번만** 다시 넣는다. 다른 오류는 그대로 던진다. 지문이 빠진 행은 SQL 적용 뒤 tick 백필이 채운다.
+ */
+export async function insertBillingMethodRow(client: SupabaseClient, input: NewBillingMethod, select: string): Promise<Record<string, unknown>[]> {
+  const base: Record<string, unknown> = {
+    user_id: input.userId,
+    billing_key_encrypted: input.billingKeyEncrypted,
+    card_company: input.cardCompany,
+    card_number_masked: input.cardNumberMasked,
+    card_type: input.cardType,
+    status: "active",
+  };
+  const fingerprint = input.billingKeyFingerprint ?? null;
+  const first = await client.from("billing_methods").insert(fingerprint ? { ...base, billing_key_fingerprint: fingerprint } : base).select(select);
+  if (!first.error) return Array.isArray(first.data) ? (first.data as unknown[]).map(asRow) : [];
+  if (!fingerprint || !isMissingSchemaError(first.error)) throw first.error;
+  if (!warnedFingerprintColumn) {
+    warnedFingerprintColumn = true;
+    console.warn("[billing] billing_methods.billing_key_fingerprint 컬럼이 없어 지문 없이 카드를 저장합니다(3-2 SQL 적용 전 — docs/DEPLOYMENT.md 적용 순서 확인).");
+  }
+  const retry = await client.from("billing_methods").insert(base).select(select);
+  if (retry.error) throw retry.error;
+  return Array.isArray(retry.data) ? (retry.data as unknown[]).map(asRow) : [];
 }
 
 export interface ApplyPaymentInput {
@@ -535,19 +565,7 @@ export function createBillingCheckoutRepository(
 
     async insertBillingMethod(input) {
       const client = getClient();
-      const { data, error } = await client
-        .from("billing_methods")
-        .insert({
-          user_id: input.userId,
-          billing_key_encrypted: input.billingKeyEncrypted,
-          card_company: input.cardCompany,
-          card_number_masked: input.cardNumberMasked,
-          card_type: input.cardType,
-          status: "active",
-        })
-        .select(METHOD_COLUMNS);
-      if (error) throw error;
-      const row = Array.isArray(data) && data.length > 0 ? asRow(data[0]) : null;
+      const row = (await insertBillingMethodRow(client, input, METHOD_COLUMNS))[0] ?? null;
       if (!row) throw new Error("[billingCheckoutRepository] 카드를 저장하지 못했습니다.");
       const method = mapMethod(row);
       const { error: replaceError } = await client

@@ -4,6 +4,7 @@ import type { BillingOpsRepository } from "../../../infrastructure/persistence/b
 import type { AppleConfigResult, AppleRuntimeConfig } from "../../../infrastructure/payments/apple/appleConfig";
 import { AppleVerificationError } from "../../../infrastructure/payments/apple/applePorts";
 import type { AppleClientsFactory } from "../../../infrastructure/payments/apple/resolveAppleClients";
+import { dailyJobDue } from "../dailyJobGate";
 import { billingAlert } from "../opsAlert";
 import { errorSummary } from "./appleErrors";
 import type { AppleNotificationService } from "./appleNotificationService";
@@ -50,16 +51,6 @@ export interface AppleReconcileService {
   run(options?: { budgetMs?: number }): Promise<AppleTickResult | null>;
 }
 
-function kstHour(date: Date): number {
-  return new Date(date.getTime() + 9 * 60 * 60 * 1000).getUTCHours();
-}
-
-function dateOf(value: unknown): Date | null {
-  if (typeof value !== "string") return null;
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-}
-
 export function createAppleReconcileService(deps: AppleReconcileDeps): AppleReconcileService {
   const { clientsFactory, appleRepo, ops, notifications, sync, clock, holder } = deps;
   const nowMs = deps.nowMs ?? (() => Date.now());
@@ -79,12 +70,12 @@ export function createAppleReconcileService(deps: AppleReconcileDeps): AppleReco
   }
 
   async function dailyDue(now: Date): Promise<{ due: boolean; lastSucceededAt: Date | null }> {
-    const lease = await appleRepo.getLease(APPLE_DAILY_LEASE);
-    const lastSucceededAt = dateOf(lease?.lastResult?.["succeededAt"]);
-    if (kstHour(now) < DAILY_START_HOUR_KST) return { due: false, lastSucceededAt };
-    if (lastSucceededAt && now.getTime() - lastSucceededAt.getTime() < DAILY_INTERVAL_MS) return { due: false, lastSucceededAt };
-    if (lease?.lastFinishedAt && now.getTime() - lease.lastFinishedAt.getTime() < DAILY_RETRY_SPACING_MS) return { due: false, lastSucceededAt };
-    return { due: true, lastSucceededAt };
+    // 공용 게이트(3-2 §3, 토스 일일 대조와 같은 규칙).
+    return dailyJobDue(await appleRepo.getLease(APPLE_DAILY_LEASE), now, {
+      startHourKst: DAILY_START_HOUR_KST,
+      intervalMs: DAILY_INTERVAL_MS,
+      retrySpacingMs: DAILY_RETRY_SPACING_MS,
+    });
   }
 
   async function resync(config: AppleRuntimeConfig, target: AppleReconcileTarget): Promise<"same" | "drift" | "failed" | "skipped"> {

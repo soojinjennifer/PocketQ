@@ -34,6 +34,7 @@ import { maskCardNumber, maskForLog } from "./maskers";
 import { billingAlert } from "./opsAlert";
 import { createPaymentSettlement, INFLIGHT_NOT_FOUND_GRACE_MS, NOT_FOUND_FAILURE_MESSAGE, type SettleOutcome } from "./paymentSettlement";
 import { nextPeriodEnd } from "./renewalRules";
+import { createBillingKeyFingerprinter } from "./billingKeyFingerprint";
 import { billingKeyAad, createSecretBox } from "./secretBox";
 import { generateOrderId, sha256Hex } from "./tokens";
 
@@ -503,6 +504,8 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
           cardCompany: issued.cardCompany,
           cardNumberMasked: maskCardNumber(issued.cardNumber ?? issued.card?.number ?? null),
           cardType: issued.card?.cardType ?? null,
+          // 3-2 §2: BILLING_DELETED 웹훅으로 이 카드를 찾을 지문.
+          billingKeyFingerprint: createBillingKeyFingerprinter(gate.config.encryptionKey)(issued.billingKey),
         });
       } catch (error) {
         // G5 ③: 발급한 빌링키를 저장하지 못했다 — 같은 authKey로는 다시 발급할 수 없으므로 고아 빌링키를 한 번 지운다.

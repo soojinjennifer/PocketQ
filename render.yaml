@@ -165,6 +165,9 @@ services:
   #
   # 결제 3-2a: tick 한 번은 최대 약 530초(갱신 예산 480초, Apple 단계 포함 전체 상한 530초)까지 걸릴 수 있다 —
   # 토스 자동결제 승인이 최대 60초(서버 타임아웃 65초)라서다. curl --max-time은 540으로 둔다. Render Cron 실행 시간 한도는 확인 필요(docs/DEPLOYMENT.md).
+  # 결제 3-2: 토스 일일 전체 대조(toss_daily)도 같은 tick 안에서 530초 상한의 남은 시간(최대 150초)만 쓴다 — 별도 Cron이 필요 없다.
+  # pocketq-api에 TOSS_WEBHOOK_SECRET(토스 보안 키, 비밀)·TOSS_WEBHOOK_KEY_FORMAT(선택 utf8|hex)을 sync: false로 추가한다.
+  # 3-2 SQL(20270105000000_billing_phase3_2.sql)을 API 배포 **전**에 적용한다(docs/DEPLOYMENT.md "결제·구독 Phase 3-2 적용").
   # - type: cron
   #   name: pocketq-billing-tick
   #   runtime: node

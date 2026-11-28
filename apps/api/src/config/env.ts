@@ -29,6 +29,10 @@ function readAiGateway(value: string | undefined): "runyour" | undefined {
   return value === "runyour" ? value : undefined;
 }
 
+function readWebhookKeyFormat(value: string | undefined): "utf8" | "hex" | undefined {
+  return value === "utf8" || value === "hex" ? value : undefined;
+}
+
 function readAiProvider(value: string | undefined): AiProvider | undefined {
   return value === "openai" || value === "claude" ? value : undefined;
 }
@@ -107,6 +111,16 @@ export const env = {
   billingRenewalsEnabled: process.env["BILLING_RENEWALS_ENABLED"] === "true",
   /** `/internal/billing/*`(정기 작업 tick) 호출 시크릿. 비우면 내부 엔드포인트는 503(닫힘). 값은 로그에 남기지 않는다. */
   cronSecret: process.env["CRON_SECRET"] ?? "",
+  /**
+   * 결제 3-2 토스 웹훅 서명 키(개발자센터 API 개별 키 > 보안 키). 비우면 `POST /api/billing/webhook`은 503(닫힘, 토스가 재전송한다).
+   * **비밀** — 로그·응답에 남기지 않는다.
+   */
+  tossWebhookSecret: process.env["TOSS_WEBHOOK_SECRET"] ?? "",
+  /**
+   * 웹훅 서명 키 해석 방식. 정확히 "utf8"(문자열 바이트) 또는 "hex"(16진수 → 바이트)일 때만 그 방식만 쓴다.
+   * 비우면 둘 다 시도하고 맞은 방식을 로그(`variant`)에 남긴다 — 토스 테스트 MID로 실제 수신을 본 뒤 고정한다(위험 R2).
+   */
+  tossWebhookKeyFormat: readWebhookKeyFormat(process.env["TOSS_WEBHOOK_KEY_FORMAT"]),
   /** 관리자 수동 환불(`/admin/billing/refund`) 토큰. 비우면 관리자 API는 닫힘(401). 값은 로그에 남기지 않는다. */
   billingAdminToken: process.env["BILLING_ADMIN_TOKEN"] ?? "",
   /** 관리자 사용자 id 허용 목록(쉼표 구분 UUID). 비우면 관리자 API는 닫힘. */

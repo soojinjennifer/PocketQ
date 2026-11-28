@@ -16,6 +16,7 @@ import { SESSION_TTL_MS, STALE_CONFIRMING_MS } from "./checkoutService";
 import type { ExpiryService } from "./expiryService";
 import { maskCardNumber, maskForLog } from "./maskers";
 import { billingAlert } from "./opsAlert";
+import { createBillingKeyFingerprinter } from "./billingKeyFingerprint";
 import { billingKeyAad, createSecretBox } from "./secretBox";
 import { sha256Hex } from "./tokens";
 
@@ -26,6 +27,9 @@ import { sha256Hex } from "./tokens";
  * - 새 카드는 이전 카드를 바꾸지 않고 저장한 뒤(detached) RPC `billing_replace_card`가 한 트랜잭션으로 구독 카드 교체·이전 카드 replaced·세션 succeeded.
  * - 예외가 나면 세션을 푼다(R4): 카드 저장 전 → started(같은 authKey로 이어서), 저장 뒤 → processing(재방문이 교체 RPC만 다시 실행).
  * 결제 열림(checkout_opens_at)과 무관하게 env 설정(토스 키·암호화 키)이 유효할 때만 연다.
+ * 3-2 T5-d(O-4 잠정 채택): 교체가 **이번 호출에서** 성공하면(replaced) 이전 카드의 빌링키를 토스에서 best-effort로 지운다
+ * (404는 성공, 실패는 1초 뒤 1회 재시도, 그래도 실패면 `orphan_billing_key` 알림). 삭제 실패는 카드 변경 결과에 영향이 없다.
+ * 삭제되면 토스가 BILLING_DELETED 웹훅을 보내고, 웹훅이 이전 카드(replaced) 행을 deleted로 바꾼다(사용 중이 아니라 알림 없음).
  */
 
 const SESSION_INVALID_MESSAGE = "카드 변경 정보를 찾지 못했어요. 처음부터 다시 진행해 주세요.";
@@ -86,10 +90,32 @@ export function createCardChangeService(deps: CardChangeServiceDeps): CardChange
     if (!deleted.ok) billingAlert("orphan_billing_key", { userId, code: deleted.code });
   }
 
-  /** 저장한 새 카드로 구독 카드를 교체한다(RPC 한 번). 재실행해도 결과가 같다. */
-  async function replace(session: CheckoutSessionRecord, userId: string, method: BillingMethodRecord): Promise<CardChangeResult> {
+  /** 이전 카드 빌링키 best-effort 삭제(T5-d). 어떤 실패도 던지지 않는다. 빌링키는 로그·알림에 싣지 않는다. */
+  async function deletePrevious(cleanup: { toss: TossClient; runtime: CheckoutRuntimeConfig }, previousMethodId: string, userId: string): Promise<void> {
+    try {
+      const previous = await repo.getBillingMethod(previousMethodId);
+      if (previous?.userId !== userId || previous.status === "deleted") return;
+      const billingKey = createSecretBox(cleanup.runtime.encryptionKey).open(previous.billingKeyEncrypted, billingKeyAad(userId));
+      const deleted = await deleteBillingKeyWithRetry(cleanup.toss, billingKey, sleep);
+      if (!deleted.ok) billingAlert("orphan_billing_key", { userId, code: deleted.code, detail: "카드 변경 뒤 이전 빌링키 삭제 실패" });
+    } catch (error) {
+      billingAlert("orphan_billing_key", { userId, code: error instanceof Error ? error.name : "unknown", detail: "카드 변경 뒤 이전 빌링키 삭제 중 오류" });
+    }
+  }
+
+  /** 저장한 새 카드로 구독 카드를 교체한다(RPC 한 번). 재실행해도 결과가 같다. cleanup이 있으면 교체 성공 뒤 이전 키를 지운다. */
+  async function replace(
+    session: CheckoutSessionRecord,
+    userId: string,
+    method: BillingMethodRecord,
+    cleanup?: { toss: TossClient; runtime: CheckoutRuntimeConfig },
+  ): Promise<CardChangeResult> {
     const succeeded: CardChangeResult = { outcome: "succeeded", card: cardOf(method) };
+    const before = cleanup && session.targetSubscriptionId ? await ops.getSubscription(session.targetSubscriptionId) : null;
     const outcome = await ops.replaceCard(session.id, userId, method.id, succeeded);
+    if (outcome === "replaced" && cleanup && before?.billingMethodId && before.billingMethodId !== method.id) {
+      await deletePrevious(cleanup, before.billingMethodId, userId);
+    }
     if (outcome === "replaced" || outcome === "already") return succeeded;
     const failed: CardChangeResult = {
       outcome: "auth_failed",
@@ -111,7 +137,7 @@ export function createCardChangeService(deps: CardChangeServiceDeps): CardChange
     const saved = session.billingMethodId ? await repo.getBillingMethod(session.billingMethodId) : null;
     if (saved?.status === "active" && saved.userId === userId) {
       state.methodSaved = true;
-      return replace(session, userId, saved);
+      return replace(session, userId, saved, { toss, runtime });
     }
     let issued;
     try {
@@ -139,6 +165,7 @@ export function createCardChangeService(deps: CardChangeServiceDeps): CardChange
         cardCompany: issued.cardCompany,
         cardNumberMasked: maskCardNumber(issued.cardNumber ?? issued.card?.number ?? null),
         cardType: issued.card?.cardType ?? null,
+        billingKeyFingerprint: createBillingKeyFingerprinter(runtime.encryptionKey)(issued.billingKey),
       });
     } catch (error) {
       await deleteOrphan(toss, issued.billingKey, userId);
@@ -146,7 +173,7 @@ export function createCardChangeService(deps: CardChangeServiceDeps): CardChange
     }
     state.methodSaved = true;
     await repo.updateSession(session.id, { billingMethodId: method.id });
-    return replace({ ...session, billingMethodId: method.id }, userId, method);
+    return replace({ ...session, billingMethodId: method.id }, userId, method, { toss, runtime });
   }
 
   async function runClaimed(

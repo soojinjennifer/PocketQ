@@ -1,6 +1,6 @@
 import type { BillingSubscriptionResponse } from "shared-types";
 import { describe, expect, it } from "vitest";
-import { deriveSettingsSubscription } from "./deriveSettingsSubscription";
+import { cardDeletedSummaryMessage, deriveSettingsSubscription } from "./deriveSettingsSubscription";
 
 const NO_ACTIONS = { cancel: false, undoCancel: false, changeCard: false, retry: false, manageInAppStore: false };
 
@@ -130,5 +130,37 @@ describe("deriveSettingsSubscription", () => {
         cardChangeRow: null,
       });
     }
+  });
+});
+
+describe("deriveSettingsSubscription — 3-2 카드 삭제(W1)", () => {
+  it("10C active + 삭제: 둘째 줄 S-1 '{날짜} 결제 전에 카드를 변경해 주세요', 결제 카드 변경 행은 값 없음", () => {
+    const view = deriveSettingsSubscription(sub({ cardStatus: "deleted", noticeCode: "card_deleted" }));
+    expect(view.summary).toEqual({ plan: "Basic", message: "2027년 1월 30일 결제 전에 카드를 변경해 주세요" });
+    expect(view.cardChangeRow).toEqual({});
+    expect(view.manageRow).toEqual({ label: "구독 신청 및 관리", value: "Basic" });
+  });
+
+  it("10C active + 삭제 + nextBillingDate null: '카드를 변경해 주세요'(서버 notice로 대체하지 않음)", () => {
+    const view = deriveSettingsSubscription(sub({ noticeCode: "card_deleted", nextBillingDate: null, notice: "서버 문구" }));
+    expect(view.summary).toEqual({ plan: "Basic", message: "카드를 변경해 주세요" });
+  });
+
+  it("cardDeletedSummaryMessage는 형식만 바꾼다", () => {
+    expect(cardDeletedSummaryMessage("2027-02-05")).toBe("2027년 2월 5일 결제 전에 카드를 변경해 주세요");
+    expect(cardDeletedSummaryMessage(null)).toBe("카드를 변경해 주세요");
+  });
+
+  it("past_due + 삭제: 기존 서버 문구 그대로(회귀)", () => {
+    const view = deriveSettingsSubscription(sub({ status: "past_due", nextBillingDate: null, cardStatus: "deleted", notice: "결제가 완료되지 않았어요." }));
+    expect(view.summary).toEqual({ plan: "Basic", message: "결제가 완료되지 않았어요." });
+  });
+
+  it("10D cancel_scheduled + 삭제: 요약은 기존 이용 기간 그대로", () => {
+    const view = deriveSettingsSubscription(
+      sub({ status: "cancel_scheduled", nextBillingDate: null, usableUntilDate: "2027-01-29", noticeCode: "card_deleted", cardStatus: "deleted" }),
+    );
+    expect(view.summary).toEqual({ plan: "Basic(해지 예약)", message: "1월 29일까지 이용 가능" });
+    expect(view.cardChangeRow).toEqual({});
   });
 });

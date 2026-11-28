@@ -1,8 +1,10 @@
+import type { RenewalPreviewPrediction, RenewalPreviewResponse } from "shared-types";
 import type { BillingCheckoutRepository, PaymentOrderRecord } from "../../infrastructure/persistence/billingCheckoutRepository";
 import type { BillingOpsRepository, ManagedSubscription } from "../../infrastructure/persistence/billingOpsRepository";
 import type { TossClientFactory } from "../../infrastructure/payments/toss/resolveTossClient";
 import type { TossClient } from "../../infrastructure/payments/toss/tossClient";
 import { TOSS_LONG_TIMEOUT_MS, TOSS_LOOKUP_TIMEOUT_MS } from "../../infrastructure/payments/toss/tossTimeouts";
+import { classifyChargeFailure } from "./chargeFailure";
 import type { CheckoutConfigResult, CheckoutRuntimeConfig } from "./checkoutAvailability";
 import { maskForLog } from "./maskers";
 import { billingAlert } from "./opsAlert";
@@ -23,6 +25,13 @@ import { billingKeyAad, createSecretBox } from "./secretBox";
 export const RENEWAL_BATCH_LIMIT = 50;
 /** 갱신 1건의 토스 최악 소요: 승인 타임아웃 뒤 조회 1회(3-2a T1-a). tick 예산 판단에 쓴다. */
 export const RENEWAL_CHARGE_WORST_MS = TOSS_LONG_TIMEOUT_MS + TOSS_LOOKUP_TIMEOUT_MS;
+/** 미리보기 기본 창 72시간, 최대 14일(3-2 §4). */
+export const RENEWAL_PREVIEW_DEFAULT_MS = 72 * 60 * 60 * 1000;
+export const RENEWAL_PREVIEW_MAX_MS = 14 * 24 * 60 * 60 * 1000;
+export const RENEWAL_PREVIEW_LIMIT = 500;
+export const OVERDUE_BATCH_LIMIT = 50;
+/** tick lease 이름(billingJobs와 같다 — 순환 import를 피하려고 여기 둔다). */
+export const BILLING_TICK_LEASE = "billing_tick";
 
 export interface RenewalRunResult {
   due: number;
@@ -49,6 +58,13 @@ export interface RenewalService {
   runDue(budget?: RenewalRunBudget): Promise<RenewalRunResult>;
   /** 구독 1건 즉시 갱신(해지 취소 due_now). 스위치가 닫혔거나 dry-run이면 skipped. */
   renewSubscription(subscriptionId: string): Promise<RenewalOutcome>;
+  /**
+   * 결제일 지연 알림(3-2 §4 `renewal_overdue`, critical): 결제일 KST 12:00이 지났는데 그 기간 결제가 반영되지 않은(주문 없음·pending·unknown)
+   * 토스 active 구독. 결제일당 1회(`overdue_alerted_for`). 실제 청구 중(스위치 3중 열림 + dry-run 아님)일 때만 본다. 보낸 건수.
+   */
+  alertOverdue(): Promise<number>;
+  /** 갱신 미리보기(읽기 전용, 3-2 §4). from·to 생략 시 지금부터 72시간, 최대 14일. DB 변경 없음. */
+  preview(range: { from?: Date; to?: Date }): Promise<RenewalPreviewResponse>;
 }
 
 export interface RenewalServiceDeps {
@@ -78,12 +94,16 @@ export function createRenewalService(deps: RenewalServiceDeps): RenewalService {
       case "paid":
       case "already_paid":
         return "charged";
-      case "failed":
-        if (outcome.credential || outcome.failure.code === "NOT_FOUND_PAYMENT") {
-          // 시스템 원인(우리 키·응답 유실). DQ-8 결정 전까지 자동 재시도 없이 past_due + 알림.
+      case "failed": {
+        // 3-2 T3-b: card(알림 없음) / billing_key(빌링키 무효) / system(우리 키·요청·응답 유실·미분류). 모두 past_due, 자동 재시도 없음(DQ-8).
+        const kind = outcome.credential ? "system" : classifyChargeFailure(outcome.failure.code);
+        if (kind === "billing_key") {
+          billingAlert("renewal_billing_key_invalid", { orderId: order.orderId, subscriptionId: order.subscriptionId, code: outcome.failure.code });
+        } else if (kind === "system") {
           billingAlert("renewal_system_failure", { orderId: order.orderId, subscriptionId: order.subscriptionId, code: outcome.failure.code });
         }
         return "failed";
+      }
       case "paid_unapplied":
         billingAlert("paid_unapplied", { orderId: order.orderId, code: outcome.orderStatus });
         return "unknown";
@@ -184,6 +204,59 @@ export function createRenewalService(deps: RenewalServiceDeps): RenewalService {
       if (!state.enabled) return { due: 0, charged: 0, failed: 0, unknown: 0, skipped: 0, dryRun: state.dryRun, enabled: false };
       return run(await ops.listDueRenewals(clock(), RENEWAL_BATCH_LIMIT), state.dryRun, budget);
     },
+    async alertOverdue() {
+      const state = await switchState();
+      if (!state.enabled || state.dryRun) return 0;
+      const rows = await ops.claimOverdueAlerts(clock(), OVERDUE_BATCH_LIMIT);
+      for (const row of rows) {
+        billingAlert("renewal_overdue", {
+          subscriptionId: row.subscriptionId,
+          userId: row.userId,
+          code: row.orderStatus ?? "no_order",
+          detail: `결제일 ${row.billingDate ?? "?"} KST 12:00이 지났는데 결제 미반영`,
+        });
+      }
+      return rows.length;
+    },
+
+    async preview(range) {
+      const now = clock();
+      const from = range.from ?? now;
+      const requestedTo = range.to ?? new Date(from.getTime() + RENEWAL_PREVIEW_DEFAULT_MS);
+      const to = new Date(Math.min(requestedTo.getTime(), from.getTime() + RENEWAL_PREVIEW_MAX_MS));
+      const settings = await ops.getOpsSettings();
+      const [rows, lease] = await Promise.all([ops.listRenewalPreview(from, to, RENEWAL_PREVIEW_LIMIT), ops.getLease(BILLING_TICK_LEASE)]);
+      const summary: RenewalPreviewResponse["summary"] = { total: rows.length, amount: 0, ok: 0, no_card: 0, guardian_missing: 0, inflight: 0, already_ordered: 0 };
+      for (const row of rows) {
+        const key: RenewalPreviewPrediction = row.predicted;
+        summary[key] += 1;
+        if (row.predicted === "ok") summary.amount += row.amount ?? 0;
+      }
+      const charging = envEnabled && config.ok && settings?.renewalsEnabled === true && settings.renewalDryRun === false;
+      return {
+        from: from.toISOString(),
+        to: to.toISOString(),
+        switches: {
+          envEnabled,
+          configOk: config.ok,
+          dbEnabled: settings ? settings.renewalsEnabled : null,
+          dryRun: settings ? settings.renewalDryRun : null,
+          charging,
+        },
+        lastTick: lease ? { finishedAt: lease.lastFinishedAt ? lease.lastFinishedAt.toISOString() : null, result: lease.lastResult } : null,
+        summary,
+        items: rows.map((row) => ({
+          subscription: maskForLog(row.subscriptionId),
+          user: maskForLog(row.userId),
+          nextBillingAt: row.nextBillingAt ? row.nextBillingAt.toISOString() : null,
+          attemptAt: row.attemptAt ? row.attemptAt.toISOString() : null,
+          currentPeriodEnd: row.currentPeriodEnd ? row.currentPeriodEnd.toISOString() : null,
+          amount: row.amount,
+          predicted: row.predicted,
+        })),
+      };
+    },
+
     async renewSubscription(subscriptionId) {
       const state = await switchState();
       if (!state.enabled || state.dryRun || !config.ok) return "skipped";

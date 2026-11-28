@@ -322,7 +322,7 @@ curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" https://pocketq-api.gro
    - 환경변수 `CRON_SECRET`(= `pocketq-api`와 같은 값)·`BILLING_TICK_URL`(= `https://pocketq-api.groundmoyo.com/internal/billing/tick`)
    - 생성 뒤 Trigger Run으로 한 번 실행해 로그가 `"ran":true`인지 본다. Cron Job의 최소 과금·재시도 정책은 Render 문서에서 확인한다(**확인 필요**).
 3. tick은 lease(TTL 10분)와 멱등 RPC로 중복·겹침 호출이 무해하다. 갱신은 tick 시작부터 **480초 예산**(`TICK_TIME_BUDGET_MS`)을 두고, `경과 + 95초(청구 1건 최악: 승인 65초 + 조회 30초) > 480초`면 새 청구를 시작하지 않는다(남은 구독은 claim 전이라 주문이 없고 다음 tick이 이어서 한다. 응답 `renewals.skipped`에 포함되고 `[billing-renewal] tick 시간 예산(480초) 초과` 경고가 남는다). tick 전체 상한은 **530초**(`TICK_HARD_LIMIT_MS`)다 — 갱신 뒤 Apple 단계는 `min(120초, 530초 - 경과)`만 쓰고, 남은 시간이 없으면 다음 tick으로 미룬다(`[billing-tick] tick 상한(530초) 도달` 경고). 보조 스케줄러(Supabase pg_cron + pg_net 1시간마다)는 선택이며, 플랜별 제공 여부를 확인한 뒤 같은 엔드포인트를 부르게 한다(**확인 필요**, 설정은 오너가 SQL Editor에서).
-4. **알림**: 1차 채널은 Render 로그다. `pocketq-api` Logs 알림 규칙을 `[billing-alert]` 접두사로 건다. 종류: `renewal_missed`·`renewal_system_failure`·`renewal_no_card`·`renewal_guardian_missing`·`duplicate_paid`·`duplicate_refund_failed`·`duplicate_refund_pending`·`refund_unresolved_released`·`paid_unapplied`·`period_mismatch`·`orphan_billing_key`·`job_failed`·`amount_mismatch`. 한 줄 JSON이고 키·토큰·전체 이메일은 들어 있지 않다. 관리자 환불은 `[billing-admin]` 로그가 남는다.
+4. **알림**: 1차 채널은 Render 로그다. `pocketq-api` Logs 알림 규칙을 `[billing-alert]` 접두사로 걸고, **`"level":"critical"`이 들어간 줄은 즉시 알림**, `"level":"warn"`은 일일 확인으로 나눈다(3-2). 종류·level 전체 목록과 억제 규칙은 아래 "결제·구독 Phase 3-2 적용 > 운영 알림 목록"을 본다. 한 줄 JSON이고 키·토큰·빌링키·전체 이메일은 들어 있지 않다. 관리자 환불은 `[billing-admin]` 로그가 남는다.
 
 ### 정기결제 켜기 (오너, 1/27~28 dry-run → 1/29 실제 청구)
 
@@ -373,23 +373,31 @@ curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" https://pocketq-api.gro
 
 - **`plans.amount`(월 27,000원)를 수정하지 않는다 — 가격 변경 절차가 생기기 전까지 금지(위험 R6).** 갱신 금액은 청구 시점의 `plans.amount`라, 값을 바꾸면 고지·재동의 없이 다음 갱신부터 새 금액이 청구된다. 가격을 바꿔야 하면 먼저 갱신을 멈추고(`renewals_enabled = false`) 고지·재동의 절차(L1 Q8)를 정한 뒤 진행한다.
 - 관리자 환불은 UI 없이 `POST /admin/billing/refund`(`docs/API_SPEC.md` § 결제·구독 Phase 3-1)로만 한다. 환불 금액 계산·청약철회 기간 같은 정책 의존부는 3-3(Q2 결정 뒤)이다.
-- **환불이 `unknown`(또는 `requested`)에 멈췄을 때** — 아래 "런북: 미확정 환불"
+- **환불이 `unknown`(또는 `requested`)에 멈췄을 때** — 아래 "런북: 미확정 환불"(3-2에서 규칙이 바뀌었다: 30분 해제 → 같은 키 재전송)
 - 로그에 `[billing-alert] paid_unapplied`가 찍히면(토스는 승인인데 주문 반영 실패) 해당 `order_id`를 `payment_orders`·`payment_attempts`와 토스 개발자센터 결제 내역으로 대조한다. `duplicate_paid`는 같은 기간 중복 승인이며 대사가 자동 전액 취소한다(`duplicate_refund_failed`면 수동 확인).
 
-### 런북: 미확정 환불(`payment_refunds.status`가 `requested`·`unknown`)
+### 런북: 미확정 환불(`payment_refunds.status`가 `requested`·`unknown`) — 3-2 규칙
 
-미확정 환불은 그 주문의 잠금이다(`payment_refunds_one_open_per_order`) — 열려 있는 동안 같은 주문의 새 환불은 `409 refund_in_progress`다. 서버는 **취소를 다시 보내지 않는다**(토스 취소 API의 Idempotency-Key 지원이 확인되기 전에는 재전송이 안전하다고 증명할 수 없다). 대신 다음 순서로 저절로 정리된다.
+> 3-2에서 바뀌었다. 3-1의 "30분 뒤 해제(`UNRESOLVED_RELEASED`)"는 **없어졌다**. 늦게 반영되는 부분환불에 새 키로 다시 보내 과환불이 나던 구멍을 막기 위해, 서버가 **같은 Idempotency-Key로 다시 보낸다**(토스: 같은 키는 15일 동안 첫 결과를 재생하고, 처리 중이면 `409 IDEMPOTENT_REQUEST_PROCESSING`). 예전 `UNRESOLVED_RELEASED` 행은 그대로 두며, 일일 대조가 늦은 반영을 맞춘다.
 
-1. 같은 `idempotencyKey`로 다시 부르거나 tick(10분마다)의 대사가 토스 주문을 **조회만** 한다. 토스에 이번 금액만큼 취소가 있으면 `done`으로 반영(주문 `canceled`/`partial_canceled`, 권한 조정 포함).
-2. 환불 요청 뒤 **30분**(`REFUND_UNRESOLVED_RELEASE_MS`)이 지나도 토스에 취소가 없으면 `failed`(`error_code = 'UNRESOLVED_RELEASED'`)로 바꿔 잠금을 풀고 `[billing-alert] refund_unresolved_released`를 **한 번** 남긴다. 30분은 tick 3회 분량이다(취소 호출 타임아웃은 3-2a부터 65초). 같은 키 재호출과 tick이 동시에 정리해도 실제로 상태를 바꾼 쪽만 알린다. 중복 결제 자동 취소(`system:duplicate`)가 이렇게 풀리면 `refund_unresolved_released` 대신 `duplicate_refund_failed` 1건만 남는다.
-   - 토스 조회의 취소 합계는 `cancels[].cancelStatus`가 `DONE`(값이 없으면 DONE으로 본다)인 건만 더한다.
-3. 토스가 4xx로 거절해도 곧바로 실패로 적지 않고 먼저 조회한다(이미 취소된 결제면 `done`). 조회까지 실패하면 `unknown`으로 두고 1·2가 정리한다.
+미확정 환불은 그 주문의 잠금이다(`payment_refunds_one_open_per_order`) — 열려 있는 동안 같은 주문의 새 환불은 `409 refund_in_progress`다. 서버가 다음 순서로 정리한다.
+
+1. **재전송**: tick(10분마다)이 생성 2분 뒤부터, 같은 키 관리자 재호출은 즉시 **같은 키·저장된 금액·저장된 사유**로 다시 보낸다(새 호출의 body는 쓰지 않는다).
+   - 성공 → `done`(주문 `canceled`/`partial_canceled`, 권한 조정 포함)
+   - `409`·`429`·타임아웃·네트워크·"처리됐을 수 있음" 코드 → `unknown` 유지, 다음 재전송까지 **10분 → 30분 → 2시간 → 6시간 → 24시간**(`resend_count`·`next_check_at`)
+   - 4xx 확정 거절 → 먼저 조회. 이미 취소돼 있으면 `done`, 아니면 `failed`(그 코드)
+   - **같은 5xx 3회 연속**(`same_error_count`) → 조회해서 취소가 없으면 `failed`(`REPLAY_SERVER_ERROR`) + `[billing-alert] refund_replay_stuck`(critical) 1회
+2. **최종 기한 14일**(멱등키 유효 15일보다 하루 짧게): 다시 보내지 않고 조회만 한다. 반영이 없으면 `failed`(`UNRESOLVED_EXPIRED`) + `[billing-alert] refund_unresolved_expired`(critical) 1회. 조회가 실패하면 `unknown`으로 두고 다음 tick이 조회만 다시 한다.
+3. 같은 키 재호출과 tick이 동시에 정리해도 실제로 상태를 바꾼 쪽만 알린다. 중복 결제 자동 취소(`system:duplicate`)의 실패는 위 두 알림 대신 `duplicate_refund_failed` 1건만 남는다.
+4. 토스 조회의 취소 합계는 `cancels[].cancelStatus`가 `DONE`(값이 없으면 DONE으로 본다)인 건만 더한다.
 
 오너가 할 일:
 
-- `refund_unresolved_released` 알림을 받으면 토스 개발자센터에서 그 `orderId`의 취소 내역을 확인한다. **취소가 없으면** 새 `idempotencyKey`로 `POST /admin/billing/refund`를 다시 보낸다(같은 키는 `409`). **취소가 있으면**(30분 뒤 늦게 반영된 드문 경우) 새로 보내지 말고 DB를 맞춘다 — 개발자와 함께 `billing_apply_refund`가 아닌 수동 SQL로 `payment_orders.canceled_amount`·`status`를 토스 값에 맞춘다.
-- 지금 열려 있는 환불 보기: `select id, payment_order_id, amount, status, requested_by, created_at from payment_refunds where status in ('requested','unknown') order by created_at;`
-- 중복 결제 자동 취소가 실패하면(`duplicate_refund_failed`) 그 주문은 `attention = 'duplicate_refund_failed'`로 바뀌어 **다시 자동 시도·재알림하지 않는다**. 토스에서 확인한 뒤 관리자 환불을 `entitlementAction: "none"`(구독 불변 — 같은 기간의 다른 결제가 이용 기간을 이미 주고 있다)으로 보내 처리한다. `duplicate_refund_pending`은 같은 주문에 다른 환불이 진행 중이라는 뜻이며 위 1·2가 끝나면 다음 tick에 자동 취소가 다시 시도된다.
+- **`refund_replay_stuck`** 알림: 토스가 같은 키에 계속 5xx를 준 경우다. 토스 개발자센터에서 그 `orderId`의 취소 내역을 본다. **취소가 없으면 이때에만** 새 `idempotencyKey`로 `POST /admin/billing/refund`를 다시 보낸다. 취소가 있으면 새로 보내지 않는다 — 다음 날 일일 대조가 그 실패 행을 `done`(`LATE_REFUND_MATCHED`)으로 맞춘다.
+- **`refund_unresolved_expired`** 알림: 14일 동안 결과를 확정하지 못한 경우다. **새 키로 다시 보내지 않는다**(키가 만료되면 토스가 새 요청으로 받아 과환불이 될 수 있다). 토스 개발자센터에서 취소가 없음을 확인하고, 고객 환불이 여전히 필요하면 토스 고객센터 확인 뒤 새 키로 보낸다. 취소가 늦게 나타나면 일일 대조가 `refund_landed_late`(warn)로 알리고 맞춘다 — 이때 권한 조정(`revoke_now` 등)은 자동으로 하지 않으므로 수동으로 확인한다.
+- **`refund_landed_late`**·**`external_cancel_detected`**(warn): 일일 대조가 토스 쪽 취소(늦게 반영된 우리 요청·콘솔 취소)를 주문에 반영했다. 주문 금액·상태만 바뀌고 **구독은 그대로**다(DQ-11). 이용 권한을 바꿔야 하면 관리자 환불이 아니라 운영 판단으로 처리한다.
+- 지금 열려 있는 환불 보기: `select id, payment_order_id, amount, status, resend_count, next_check_at, last_toss_code, same_error_count, requested_by, created_at from payment_refunds where status in ('requested','unknown') order by created_at;`
+- 중복 결제 자동 취소가 실패하면(`duplicate_refund_failed`) 그 주문은 `attention = 'duplicate_refund_failed'`로 바뀌어 **다시 자동 시도·재알림하지 않는다**. 토스에서 확인한 뒤 관리자 환불을 `entitlementAction: "none"`(구독 불변 — 같은 기간의 다른 결제가 이용 기간을 이미 주고 있다)으로 보내 처리한다. `duplicate_refund_pending`은 같은 주문에 다른 환불이 진행 중이라는 뜻이며, 그 환불이 끝나면 다음 tick에 자동 취소가 다시 시도된다.
 
 ### 토스 호출 타임아웃·오류 처리 (결제 3-2a)
 
@@ -398,7 +406,7 @@ curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" https://pocketq-api.gro
 - **연쇄 값**:
   - 첫 결제 서버 최악 = 발급 65 + 승인 65 + 조회 30 = 160초 < 웹 180초
   - 재결제·해지 취소 즉시 갱신 최악 = 승인 65 + 조회 30 = 95초, 카드 변경 = 발급 65초 + 저장 < 웹 120초
-  - tick: 갱신 예산 480초(마지막 청구 시작 ≤ 385초) → 전체 상한 530초(Apple 포함) < Cron `--max-time 540` < lease TTL 600초
+  - tick: 갱신 예산 480초(마지막 청구 시작 ≤ 385초) → 전체 상한 530초(3-2 토스 일일 대조·Apple 포함) < Cron `--max-time 540` < lease TTL 600초
   - 하나를 바꾸면 나머지도 함께 본다.
 - **"처리됐을 수 있음" 코드**: 결제 승인이 `DUPLICATED_ORDER_ID`·`ALREADY_PROCESSING_REQUEST`·`DUPLICATED_REQUEST`·`FORBIDDEN_CONSECUTIVE_REQUEST`·`IDEMPOTENT_REQUEST_PROCESSING`으로 거절되면 실패로 확정하지 않고 `unknown`으로 둔 뒤 주문 조회로 확정한다(조회 DONE이면 paid).
 - **키 오류**: `UNAUTHORIZED_KEY`·`API_KEY_ACCESS_DENIED`·`INCORRECT_BASIC_AUTH_FORMAT`(시크릿 키 뒤 `:` 누락)은 우리 설정 문제로 분류한다.
@@ -412,10 +420,129 @@ curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" https://pocketq-api.gro
 |---|---|---|
 | 1 | **빌링키 삭제 엔드포인트** | `DELETE /v1/billing/{billingKey}`(`tossHttpClient.ts`) — 토스 문서로 확인됨(성공 200 + 빈 본문). 404 `NOT_FOUND_BILLING`이 실제로 오는지는 테스트 키로 확인 |
 | 2 | **authKey 재사용 시 오류 코드** | 서버는 같은 authKey 재발급이 4xx(409·429 제외)로 거절되면 `auth_failed`와 "카드를 다시 등록해 주세요"로 처리한다(코드 값에 의존하지 않음). fake 토스는 문서상 가장 가까운 `400 INVALID_BILL_KEY_REQUEST`(변형 `404 NOT_FOUND_BILLING`)를 쓴다 — 테스트 키로 실제 코드를 확인한다 |
-| 3 | **결제 취소 `Idempotency-Key` 지원** | `POST /v1/payments/{paymentKey}/cancel`에 `Idempotency-Key`(= `payment_refunds.idempotency_key`)를 보낸다. 지원·재생 동작과 유효 기간이 다르면 응답 유실 시 재취소 방지 근거가 약해진다(서버는 유실 시 주문 조회로 확정하므로 이중 취소는 막지만 확인한다) |
+| 3 | **결제 취소 `Idempotency-Key` 지원** | 토스 문서로 확인됨(모든 POST, 15일, 같은 응답 재생, 처리 중 409). 3-2부터 미확정 환불을 **같은 키로 재전송**한다. 같은 키에 body가 다를 때의 동작은 [확인 불가] — 서버는 항상 저장된 금액·사유를 그대로 보낸다 |
 | 4 | 영수증 URL(`receipt.url`) 공개 범위·유효 기간 | 결제내역 `receiptUrl`로 그대로 노출한다 |
 | 5 | 테스트 키로 빌링 갱신·거절 시나리오 재현(`TossPayments-Test-Code`) | 갱신 실패·past_due 실결제 시험의 가능 범위. 서버 코드는 이 헤더를 넣지 않는다 |
 | 6 | 빌링 승인 호출 간 rate limit | 한 번에 최대 50건 순차 처리(`RENEWAL_BATCH_LIMIT`) |
+
+## 결제·구독 Phase 3-2 적용 (L1_BILLING §9 3-2 — 웹훅·일일 전체 대조·갱신 켜기 감시)
+
+**오너만 적용한다.** 계획: `.omc/plans/billing_phase3_2.md`, 토스 사실: `.omc/research/toss_billing_facts.md`. 3-2a 핫픽스(타임아웃 65/30초 등, 위 "토스 호출 타임아웃")가 먼저 배포돼 있어야 한다.
+
+> **차단 조건 — SQL 먼저, API 나중(위험 R1).** 3-2 API는 카드 저장 때 `billing_methods.billing_key_fingerprint`를 함께 넣고, tick이 웹훅 재처리·지문 백필·재전송 기록·일일 대조 RPC를 부른다. SQL 없이 API를 배포하면: 카드 저장은 지문 없이 한 번 다시 넣는 **호환 경로**로 계속 되지만(`[billing] billing_methods.billing_key_fingerprint 컬럼이 없어…` 경고 1회), tick의 웹훅 유지·일일 대조·결제일 지연 알림 단계가 `job_failed`를 내고, 웹훅 저장은 500(토스가 재전송)이다. **SQL 적용 → verify → API 배포** 순서를 지킨다.
+
+### 적용 순서
+
+1. **스키마**: `supabase/migrations/20270105000000_billing_phase3_2.sql`을 SQL Editor에 붙여넣어 실행(한 트랜잭션, 재실행 안전). 이전 단계 파일은 고치지 않는다.
+   - 새 테이블 `toss_webhook_events`·`billing_reconcile_reports`(RLS on, service_role만)
+   - 새 컬럼: `billing_methods.billing_key_fingerprint`(부분 unique), `payment_refunds.resend_count`·`next_check_at`·`last_toss_code`·`last_toss_status`·`same_error_count`, `payment_orders.last_full_check_at`, `subscriptions.overdue_alerted_for`
+   - RPC 9개(service_role만, security definer): `billing_record_toss_webhook`·`billing_finish_toss_webhook`·`billing_mark_method_deleted`·`billing_set_method_fingerprint`·`billing_note_refund_resend`·`billing_sync_external_cancel`·`billing_save_reconcile_report`·`billing_list_renewal_preview`(읽기 전용)·`billing_claim_overdue_alerts`
+   - 적용해도 동작은 바뀌지 않는다(웹훅은 `TOSS_WEBHOOK_SECRET`이 있어야 열리고, 갱신은 기존 스위치 3중을 따른다).
+2. **검증**: `supabase/checks/billing_phase3_2_verify.sql`의 V1~V8을 블록별로 실행해 기대값과 비교한다(V4~V8은 begin … rollback).
+3. **환경변수**(`pocketq-api`, 이름만 — 값은 대시보드에만):
+
+   | 변수 | 값 | 비고 |
+   |---|---|---|
+   | `TOSS_WEBHOOK_SECRET` | 개발자센터 **API 개별 키 > 보안 키**(테스트 MID 먼저, 그다음 라이브) | 비우면 `POST /api/billing/webhook`은 503(닫힘 — 토스가 최대 7회 재전송한다). **비밀** |
+   | `TOSS_WEBHOOK_KEY_FORMAT` | 비움(처음) → 실수신 확인 뒤 `utf8` 또는 `hex` | 비우면 두 해석을 모두 시도하고 맞은 쪽을 `[toss-webhook] {…"variant":"hex"…}` 로그에 남긴다. 테스트 MID로 실제 수신을 본 뒤 그 값으로 고정한다(위험 R2) |
+
+4. **API 배포** → 아래 "웹훅 등록" → "지문 백필 확인".
+5. **Render Cron**: `--max-time 540`이 들어가 있는지 다시 확인한다(3-2a). 3-2의 토스 일일 대조는 tick 상한 530초 안에서 `min(150초, 남은 시간)`만 쓴다 — 별도 Cron은 필요 없다.
+
+### 웹훅 등록 (오너, 1/26까지 — O-6)
+
+1. 개발자센터 https://developers.tosspayments.com/my/webhooks → **웹훅 등록하기**. MID별로 한다(**테스트 MID 먼저**).
+2. 이름 `pocketq-billing`, URL `https://pocketq-api.groundmoyo.com/api/billing/webhook`, 이벤트는 **`BILLING_DELETED`만** 고른다. 자동결제 승인·취소에는 웹훅이 오지 않으므로(토스 문서) 다른 이벤트는 고르지 않는다 — 와도 `ignored`로 저장만 한다.
+3. 테스트 MID에서 테스트 빌링키를 하나 만들고 `DELETE /v1/billing/{billingKey}`(또는 개발자센터 삭제)로 지운다. 확인:
+   - Render 로그 `[toss-webhook] {"type":"BILLING_DELETED","variant":"utf8|hex","inserted":true,…}` → 이 `variant`로 `TOSS_WEBHOOK_KEY_FORMAT`을 고정
+   - `select dedupe_key, event_type, status, outcome, attempts, received_at from toss_webhook_events order by received_at desc limit 5;` → `processed` 또는 `ignored`(`not_found` — 우리 DB에 없는 키)
+   - 401이 나면(로그 `[billing-alert] {"kind":"webhook_signature_invalid",…"code":"mismatch"}`) 보안 키를 다시 복사한다. `time_skew`면 서버 시계·지연을 본다.
+   - **타임존 확인(QA MEDIUM-2)**: 실제 `tosspayments-webhook-transmission-time` 값의 형식을 개발자센터 전송 이력(또는 임시로 헤더 형식만 남긴 로그)으로 본다. 서버는 epoch 초(소수점 허용)·밀리초·ISO를 받고, **오프셋 없는 ISO는 KST(+09:00)로** 해석한다(서버 TZ와 무관 — Render는 UTC). 형식이 오프셋 없는 ISO인데 토스가 UTC 기준이라면 모든 웹훅이 `time_skew` 401이 된다 → 그때는 개발자에게 알린다(해석 기준을 UTC로 바꿔야 한다). 확인 결과(형식·기준)를 이 문서와 `.omc/research/toss_billing_facts.md`에 적는다.
+4. 같은 절차를 라이브 MID에서 반복한다(라이브 웹훅·라이브 보안 키). **웹훅은 1/29 갱신 켜기의 차단 조건이 아니다** — 웹훅이 없어도 카드 삭제는 다음 갱신에서 `no_card`로 드러난다.
+
+### 지문 백필 확인 (API 배포 뒤)
+
+tick(10분마다)의 대사 단계가 지문이 빈 카드를 한 번에 100건씩 채운다. 다음이 **0**이 될 때까지 본다(보통 첫 tick 한두 번):
+
+```sql
+select count(*) as missing_fingerprint from billing_methods where billing_key_fingerprint is null;
+```
+
+`[billing-alert] fingerprint_conflict`가 나면(같은 지문이 다른 행에 있음) 개발자와 확인한다. 암호화 키(`BILLING_ENCRYPTION_KEY`)를 바꾸면 지문도 다시 계산해야 한다(위험 R7): `update billing_methods set billing_key_fingerprint = null;` 뒤 백필이 다시 채운다. 백필이 끝나기 전에 온 `BILLING_DELETED`는 `failed`(`pending_backfill`)로 남았다가 10분 뒤 자동 재처리된다.
+
+### 갱신 켜기·감시 (1/26 ~ 1/31)
+
+미리보기: `GET /internal/billing/renewal-preview?from=…&to=…`(CRON_SECRET, 읽기 전용, 기본 지금부터 72시간·최대 14일). claim과 같은 조건으로 `predicted`(`ok`·`no_card`·`guardian_missing`·`inflight`·`already_ordered`)를 내고, 사용자 id는 앞 4자만 보인다. 시각은 `Z`(UTC) ISO로 넣거나 `+`를 `%2B`로 인코딩한다.
+
+```bash
+curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://pocketq-api.groundmoyo.com/internal/billing/renewal-preview?from=2027-01-28T15:00:00Z&to=2027-01-31T15:00:00Z"
+```
+
+| 시점 | 작업 | 확인 |
+|---|---|---|
+| ~1/26 | SQL 적용·verify, API 배포, 웹훅 등록(테스트 → 라이브), `TOSS_WEBHOOK_SECRET` 설정 | 지문 백필 0건 남음, 웹훅 수신 로그 |
+| 1/27 | env `BILLING_RENEWALS_ENABLED=true`, `update billing_settings set renewals_enabled = true;`(**`renewal_dry_run`은 true 유지**) | preview `switches`: `envEnabled`·`configOk`·`dbEnabled` true, `dryRun` true, `charging` false |
+| 1/27~28 | preview 목록을 SQL 기대값과 1:1로 대조(`select id, next_billing_at from subscriptions where provider='toss' and status='active' order by next_billing_at;`). `summary.amount` = `ok` 수 × 27,000원. `ok`가 아닌 항목은 원인 확인(`no_card` = 카드 삭제·교체 누락, `guardian_missing`, `inflight` = 진행 중 주문) | 일일 대조(`GET /internal/billing/reconcile-report`) 불일치 0 |
+| 1/28 | 가장 이른 `attemptAt` 확인. **1/29 03:00이면 1/28 22:00까지** `update billing_settings set renewal_dry_run = false;` | preview `charging: true` |
+| 1/30 03:00 이후 | tick 응답 `renewals.charged` = 그 시점 preview의 `ok` 수, `unknown` 0. 대상 사용자 `nextBillingDate`가 2/28 | `[billing-alert]` critical 0 |
+| 결제일 12:00 KST | 결제가 반영되지 않은 active 구독이 있으면 `renewal_overdue`(critical, 결제일당 1회) | 0건 |
+| 1/31 04:30 이후 | 첫 일일 대조 | `reconcile-report` 그날 `mismatches: 0` |
+
+### 일일 전체 대조 (tick의 `toss_daily` 단계)
+
+- 실행: KST **04:30 이후**, 마지막 성공에서 20시간+, 마지막 시도에서 30분+, lease `billing_toss_daily`(600초), 예산 `min(150초, tick 남은 시간)`. 갱신 뒤·Apple 앞에서 돈다.
+- 창: 전일 KST 하루(마지막으로 끝까지 본 시각에서 1시간 겹침, 밀렸으면 최대 7일, 하루 단위). `/v1/transactions`(limit 1000, 최대 20페이지)는 **대상 찾기**에만 쓰고, 판정은 개별 결제 조회(`GET /v1/payments/orders/{orderId}`, 실행당 최대 60건·700ms 간격)로 한다.
+- 429는 바로 멈추고 partial(30분 뒤 이어서), `INVALID_TRANSACTION_KEY`는 그 창을 1회 처음부터 다시 읽는다. partial이 3번 연속이면 `daily_reconcile_incomplete`.
+- 자동 조치는 두 가지뿐이다: DB 미반영 승인 → 복구 RPC, 토스 쪽 추가 취소 → `billing_sync_external_cancel`(주문만 — 구독 불변). 나머지 불일치는 알림만 낸다. 진행 중 환불이 있는 주문은 취소 비교를 건너뛴다.
+- 매 실행 `[billing-reconcile-daily] {…}` 로그(불일치 0건이어도)와 `billing_reconcile_reports` 1행(실행일 KST, 같은 날 재실행은 누적). 요약: `GET /internal/billing/reconcile-report`(최근 7일) 또는 `?date=YYYY-MM-DD`.
+
+### 운영 알림 목록 (`[billing-alert]`, 3-2 기준)
+
+한 줄 JSON `{"kind":…,"level":"critical|warn",…,"repeat":n?}`. **로그 알림 규칙: `[billing-alert]` + `"level":"critical"` → 즉시(메일·푸시), `"level":"warn"` → 일일 확인.**
+
+억제(프로세스 메모리, 재시작하면 초기화): **식별자가 모두 같은** 알림만 묶는다 — 키 `kind|orderId|subscriptionId|userId|otid|code|step`(step = 작업·단계 이름). 사용자·거래·주문·작업이 하나라도 다르면 즉시 따로 나간다(서로 다른 사용자의 critical을 합치지 않는다). 같은 키는 즉시 → 10분 → 1시간 → 6시간 → 24시간 간격으로만 다시 나가고, 그 사이 억제한 건수는 다음 줄의 `repeat`. `job_failed`·`apple_api_error`·`webhook_signature_invalid`는 같은 키의 반복을 10분 창으로 모은다(tick 끝 요약 줄 `"detail":"억제된 같은 알림 요약 (단계)"` — 그 키의 식별자를 그대로 싣는다).
+
+| level | 종류 | 뜻 / 할 일 |
+|---|---|---|
+| critical | `renewal_system_failure` | 갱신 실패가 우리 키·요청·응답 유실·미분류 코드(T3-b). past_due, 자동 재시도 없음(DQ-8) |
+| critical | `renewal_billing_key_invalid` | 빌링키 무효(`INVALID_BILL_KEY_REQUEST`·`NOT_FOUND_BILLING`·`NOT_MATCHES_CUSTOMER_KEY`). past_due, 카드 재등록 필요 |
+| critical | `renewal_overdue` | 결제일 KST 12:00이 지났는데 결제 미반영(`code` = 주문 상태 또는 `no_order`). 결제일당 1회 |
+| critical | `renewal_missed`·`period_mismatch`·`paid_unapplied`·`amount_mismatch`·`duplicate_refund_failed` | 3-1과 같음 |
+| critical | `refund_replay_stuck`·`refund_unresolved_expired` | 미확정 환불 런북 참고 |
+| critical | `toss_unknown_order`·`paid_without_toss`·`cancel_amount_mismatch`·`refund_ledger_mismatch`·`daily_reconcile_mismatch` | 일일 대조 불일치 — 토스 개발자센터와 `payment_orders`·`payment_refunds`를 대조 |
+| critical | `webhook_processing_failed`·`fingerprint_conflict`·`job_failed` | 웹훅 처리 예외(10분 뒤 자동 재처리)·지문 충돌·정기 작업 단계 예외 |
+| critical | `webhook_retry_exhausted` | 웹훅 재처리 20회(`TOSS_WEBHOOK_MAX_ATTEMPTS`) 소진 — 자동 재처리 중지. `select * from toss_webhook_events where status = 'failed' and attempts >= 20;`로 원인(백필 미완·DB 오류) 확인 |
+| critical | `daily_reconcile_report_failed` | 일일 대조 보고서 저장 실패(대조 결과는 `[billing-reconcile-daily]` 로그에 먼저 남는다) |
+| critical | Apple `apple_*`(아래 3A 목록 중 warn 제외) | 3A 런북 |
+| warn | `renewal_no_card`·`renewal_guardian_missing` | 카드 없음·보호자 동의 없음으로 past_due(사용자 조치 대기) |
+| warn | `billing_key_deleted` | 사용 중 카드의 빌링키가 토스에서 삭제됨(구독 화면 `noticeCode: card_deleted`, 다음 갱신 no_card) |
+| warn | `external_cancel_detected`·`refund_landed_late` | 토스 쪽 취소를 주문에 반영(권한은 수동 판단) |
+| warn | `daily_reconcile_incomplete` | 일일 대조 partial 3회 연속(429·예산), 또는 `code: db_order_limit` — 창 안 DB 주문이 2000건 상한에 걸려 partial(잘린 채 끝내지 않는다) |
+| warn | `tick_gap` | 직전 tick 종료가 30분 넘게 전 — Render Cron 상태 확인 |
+| warn | `webhook_signature_invalid` | 서명 불일치·시각 초과(`code`) — 10분 집계. 계속되면 보안 키·`TOSS_WEBHOOK_KEY_FORMAT` 확인 |
+| warn | `duplicate_paid`·`duplicate_refund_pending`·`orphan_billing_key` | 3-1과 같음(카드 변경 뒤 이전 빌링키 삭제 실패도 `orphan_billing_key`, `detail`로 구분) |
+| warn | `apple_unbound_notification`·`apple_sandbox_not_allowed`·`apple_price_increase`·`apple_reconcile_drift` | 3A 런북 |
+
+`refund_unresolved_released`는 3-2에서 없어졌다(같은 키 재전송으로 대체).
+
+### 토스 사실 (2026-11-29 공식 문서 확인, 코드 반영)
+
+| 항목 | 사실 | 코드 |
+|---|---|---|
+| 빌링 웹훅 | 자동결제 승인·취소에는 웹훅이 없다. 빌링 관련은 `BILLING_DELETED`(data `billingKey`, `reason`)뿐 | 그 외 이벤트는 `ignored`로 저장만 |
+| 서명 | `HMAC_SHA256(보안 키, 원문 + ":" + transmission-time)`, 헤더 `v1:` 값들(콤마) base64, 하나라도 맞으면 유효, 5분 넘게 차이 나면 거부 | 키 해석 utf8/hex [확인 불가] → 둘 다 시도, 시각은 epoch 초·밀리초·ISO |
+| 중복 제거 | `eventId`(재시도해도 같음). transmission-id는 매번 바뀐다 | `evt:{eventId}`, 없으면 `body:{sha256}` |
+| 재전송 | 10초 안 200 필요, 실패하면 7회(1·4·16·64·256·1024·4096분) | 저장 뒤 200, 처리는 5초 안(넘으면 tick 재처리) |
+| 멱등키 | 모든 POST, 15일, 같은 응답 재생, 처리 중 `409 IDEMPOTENT_REQUEST_PROCESSING`. 같은 키·다른 body는 [확인 불가] | 환불 재전송 14일까지, 저장된 body 그대로 |
+| 거래 조회 | `GET /v1/transactions` 커서(`startingAfter`), limit 최대 5000, 최대 60초, `INVALID_TRANSACTION_KEY`(400), 429 가능(수치 비공개) | limit 1000·65초·429 즉시 중단 |
+| 빌링키 삭제 | `DELETE /v1/billing/{billingKey}` 200 + 빈 본문, 삭제하면 `BILLING_DELETED` | 카드 변경 뒤 이전 키 best-effort 삭제(O-4) |
+| 테스트 rate limit | 테스트 환경 각 API 분당 100건 | 일일 대조 조회 700ms 간격(분당 ≤ 86) |
+
+### 롤백
+
+- 웹훅 닫기: `TOSS_WEBHOOK_SECRET`을 지운다(503 — 토스가 재전송하므로 다시 열면 따라잡는다).
+- 일일 대조만 멈추기: 별도 스위치는 없다. 문제가 있으면 `CRON_SECRET`을 지워 tick 전체를 멈추거나 API를 3-2a로 되돌린다. SQL은 추가 위주라 3-2a 코드가 새 컬럼·테이블을 무시한다(지문 컬럼에 값이 있어도 무해).
+- API를 3-2a로 되돌리면 미확정 환불 규칙이 30분 해제로 돌아간다 — 되돌리기 전에 `select count(*) from payment_refunds where status in ('requested','unknown') and resend_count > 0;`이 0인지 확인한다.
 
 ## 결제·구독 Phase 3A 적용 — Apple 인앱결제 서버 (L1_BILLING §6A·§9 3A)
 
