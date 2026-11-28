@@ -34,7 +34,12 @@ function parseCancels(value: unknown): TossCancel[] | null {
   if (!Array.isArray(value)) return null;
   return value.map((item) => {
     const cancel = record(item) ?? {};
-    return { transactionKey: str(cancel["transactionKey"]), cancelAmount: num(cancel["cancelAmount"]), canceledAt: str(cancel["canceledAt"]) };
+    return {
+      transactionKey: str(cancel["transactionKey"]),
+      cancelAmount: num(cancel["cancelAmount"]),
+      canceledAt: str(cancel["canceledAt"]),
+      cancelStatus: str(cancel["cancelStatus"]),
+    };
   });
 }
 

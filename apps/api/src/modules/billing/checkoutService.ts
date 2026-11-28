@@ -17,7 +17,13 @@ import type {
 import type { GuardianConsentRepository } from "../../infrastructure/persistence/guardianConsentRepository";
 import type { BillingOpsRepository } from "../../infrastructure/persistence/billingOpsRepository";
 import type { TossClientFactory } from "../../infrastructure/payments/toss/resolveTossClient";
-import { TossApiError, isTossCredentialError, type TossClient } from "../../infrastructure/payments/toss/tossClient";
+import {
+  TossApiError,
+  deleteBillingKeyWithRetry,
+  isTossCredentialError,
+  isTossRetryLater,
+  type TossClient,
+} from "../../infrastructure/payments/toss/tossClient";
 import { AppError } from "../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../shared/types/auth-user";
 import type { OpenCheckoutGate, RequestMeta } from "./billingContext";
@@ -410,11 +416,12 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
   }
 
   async function deleteOrphanBillingKey(toss: TossClient, billingKey: string, userId: string): Promise<void> {
-    try {
-      await toss.deleteBillingKey(billingKey);
-      console.warn(`[checkout] 저장하지 못한 빌링키를 토스에서 삭제했습니다(user ${maskForLog(userId)})`);
-    } catch (error) {
-      billingAlert("orphan_billing_key", { userId, code: error instanceof TossApiError ? error.code : "network" });
+    // 404 NOT_FOUND_BILLING은 이미 지워진 것(성공), 그 밖의 실패는 1초 뒤 1회 재시도 후 알림(3-2a T5-b/c).
+    const deleted = await deleteBillingKeyWithRetry(toss, billingKey, sleep);
+    if (deleted.ok) {
+      console.warn(`[checkout] 저장하지 못한 빌링키를 토스에서 삭제했습니다${deleted.notFound ? "(이미 없음)" : ""}(user ${maskForLog(userId)})`);
+    } else {
+      billingAlert("orphan_billing_key", { userId, code: deleted.code });
     }
   }
 
@@ -473,7 +480,8 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
       try {
         issued = await toss.issueBillingKey({ authKey, customerKey });
       } catch (error) {
-        if (error instanceof TossApiError && error.status >= 400 && error.status < 500 && !isTossCredentialError(error)) {
+        // 409·429(처리 중·과다 요청)는 카드 문제가 아니다 → 아래 PROVIDER_ERROR(502, 잠시 후 재시도)로 보낸다(3-2a T3-f).
+        if (error instanceof TossApiError && error.status >= 400 && error.status < 500 && !isTossCredentialError(error) && !isTossRetryLater(error)) {
           // G5 ②: authKey는 일회용이다. 같은 authKey로 다시 발급하다 거절되면 카드 등록창부터 다시 하도록 안내한다.
           const result: CheckoutResult = { outcome: "auth_failed", failure: { code: error.code, message: reissue ? REISSUE_FAILED_MESSAGE : error.message } };
           await repo.updateSession(session.id, { status: "auth_failed", result });

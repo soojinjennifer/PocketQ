@@ -2,7 +2,13 @@ import type { BillingCardSummary, CardChangeResult, CardChangeStartResponse, Che
 import type { BillingCheckoutRepository, BillingMethodRecord, CheckoutSessionRecord } from "../../infrastructure/persistence/billingCheckoutRepository";
 import type { BillingOpsRepository } from "../../infrastructure/persistence/billingOpsRepository";
 import type { TossClientFactory } from "../../infrastructure/payments/toss/resolveTossClient";
-import { TossApiError, isTossCredentialError, type TossClient } from "../../infrastructure/payments/toss/tossClient";
+import {
+  TossApiError,
+  deleteBillingKeyWithRetry,
+  isTossCredentialError,
+  isTossRetryLater,
+  type TossClient,
+} from "../../infrastructure/payments/toss/tossClient";
 import { AppError } from "../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../shared/types/auth-user";
 import type { CheckoutConfigResult, CheckoutRuntimeConfig } from "./checkoutAvailability";
@@ -43,6 +49,8 @@ export interface CardChangeServiceDeps {
   tossFactory: TossClientFactory;
   config: CheckoutConfigResult;
   clock: () => Date;
+  /** 빌링키 삭제 재시도 대기(테스트 주입용). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 function cardOf(method: BillingMethodRecord | null): BillingCardSummary {
@@ -60,7 +68,7 @@ function asCardChangeResult(result: CheckoutResult | null): CardChangeResult | n
 }
 
 export function createCardChangeService(deps: CardChangeServiceDeps): CardChangeService {
-  const { repo, ops, expiry, tossFactory, config, clock } = deps;
+  const { repo, ops, expiry, tossFactory, config, clock, sleep } = deps;
 
   function requireConfig(): CheckoutRuntimeConfig {
     if (!config.ok) throw new AppError("billing_unavailable", "지금은 카드를 변경할 수 없어요.", 403);
@@ -73,11 +81,9 @@ export function createCardChangeService(deps: CardChangeServiceDeps): CardChange
   }
 
   async function deleteOrphan(toss: TossClient, billingKey: string, userId: string): Promise<void> {
-    try {
-      await toss.deleteBillingKey(billingKey);
-    } catch (error) {
-      billingAlert("orphan_billing_key", { userId, code: error instanceof TossApiError ? error.code : "network" });
-    }
+    // 404 NOT_FOUND_BILLING은 성공, 그 밖의 실패는 1초 뒤 1회 재시도 후 알림(3-2a T5-b/c).
+    const deleted = await deleteBillingKeyWithRetry(toss, billingKey, sleep);
+    if (!deleted.ok) billingAlert("orphan_billing_key", { userId, code: deleted.code });
   }
 
   /** 저장한 새 카드로 구독 카드를 교체한다(RPC 한 번). 재실행해도 결과가 같다. */
@@ -111,7 +117,8 @@ export function createCardChangeService(deps: CardChangeServiceDeps): CardChange
     try {
       issued = await toss.issueBillingKey({ authKey, customerKey });
     } catch (error) {
-      if (error instanceof TossApiError && error.status >= 400 && error.status < 500 && !isTossCredentialError(error)) {
+      // 409·429는 카드 문제가 아니다 → PROVIDER_ERROR(502)(3-2a T3-f).
+      if (error instanceof TossApiError && error.status >= 400 && error.status < 500 && !isTossCredentialError(error) && !isTossRetryLater(error)) {
         return saveResult(session.id, "auth_failed", {
           outcome: "auth_failed",
           failure: { code: error.code, message: reissue ? REISSUE_FAILED_MESSAGE : error.message },

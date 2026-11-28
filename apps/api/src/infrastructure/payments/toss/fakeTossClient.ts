@@ -1,4 +1,5 @@
 import {
+  issueIdempotencyKey,
   TossApiError,
   TossNetworkError,
   type CancelPaymentInput,
@@ -16,19 +17,23 @@ import {
  *
  * 결제 시나리오(`queueCharge`로 차례대로, 비면 `defaultCharge`):
  * - success: 승인(DONE)
- * - decline: 카드 거절(기본 403 REJECT_CARD_COMPANY) — 청구 없음
+ * - decline: 카드 거절(기본 403 REJECT_CARD_PAYMENT — 한도초과·잔액부족) — 청구 없음
  * - timeout_after_charge: 토스는 승인했는데 응답이 유실됨 → 조회하면 DONE
  * - timeout_before_charge: 요청이 도달하지 않음 → 조회하면 404 NOT_FOUND_PAYMENT
  * - server_error: 5xx(승인 여부 모름) — 청구 없음으로 기록, 조회하면 NOT_FOUND
  * - credential_error: 401 UNAUTHORIZED_KEY — 청구 없음
+ * - maybe_processed(3-2a): "처리됐을 수 있음" 4xx(기본 400 DUPLICATED_ORDER_ID). `charged`(기본 true)면 토스는 승인돼 있다 → 조회하면 DONE
+ * - processing_409(3-2a): 409 IDEMPOTENT_REQUEST_PROCESSING. `charged`(기본 true)면 앞선 요청이 승인을 끝낸다 → 조회하면 DONE
  *
  * 결제 3단계 확장(계획 §7.1):
- * - authKey 일회용(G5, 기본 on): 같은 authKey로 두 번째 발급 → 400(실제 토스 코드는 확인 필요, 여기서는 INVALID_REQUEST).
- *   `rejectReusedAuthKey: false`로 끌 수 있다.
+ * - authKey 일회용(G5, 기본 on): 같은 authKey로 두 번째 발급 → 400 INVALID_BILL_KEY_REQUEST(토스 문서상 가장 가까운 코드, 3-2a T3-d).
+ *   `reusedAuthKeyError: "not_found"`면 404 NOT_FOUND_BILLING 변형. `rejectReusedAuthKey: false`로 끌 수 있다.
+ * - 발급 멱등 재생(3-2a T2-d, 기본 off): `replayIssueIdempotency: true`면 같은 Idempotency-Key("iss_"+sha256(authKey))
+ *   재요청에 첫 결과를 재생한다(토스 재생 동작은 확인 필요라 기본은 현행처럼 거절). `calls.issueIdempotencyKeys`로 키를 확인한다.
  * - `queueChargeFor(orderId, …)`: 특정 orderId의 결제 동작 지정(갱신 잡 테스트). 일반 큐보다 먼저 본다.
  * - `cancelPayment`: success / reject / timeout_after_cancel(토스는 취소했는데 응답 유실) / timeout_before_cancel. 남은 금액 초과는 400.
  *   같은 Idempotency-Key 재요청은 첫 결과를 재생한다(`actualCancels`로 확인).
- * - `deleteBillingKey`: success / fail(`queueDelete`).
+ * - `deleteBillingKey`(`queueDelete`): success / not_found(404 NOT_FOUND_BILLING) / server_error(= fail, 500) / timeout.
  */
 export type FakeChargeBehavior =
   | { type: "success" }
@@ -36,7 +41,9 @@ export type FakeChargeBehavior =
   | { type: "timeout_after_charge" }
   | { type: "timeout_before_charge" }
   | { type: "server_error" }
-  | { type: "credential_error" };
+  | { type: "credential_error" }
+  | { type: "maybe_processed"; code?: string; status?: number; charged?: boolean }
+  | { type: "processing_409"; charged?: boolean };
 
 export type FakeIssueBehavior =
   | { type: "success"; cardCompany?: string | null; cardNumber?: string | null }
@@ -50,7 +57,7 @@ export type FakeCancelBehavior =
   | { type: "timeout_after_cancel" }
   | { type: "timeout_before_cancel" };
 
-export type FakeDeleteBehavior = { type: "success" } | { type: "fail" };
+export type FakeDeleteBehavior = { type: "success" } | { type: "not_found" } | { type: "server_error" } | { type: "fail" } | { type: "timeout" };
 
 export const FAKE_BILLING_KEY_PREFIX = "fake_billing_key_SECRET_";
 
@@ -59,6 +66,10 @@ export interface FakeTossOptions {
   defaultIssue?: FakeIssueBehavior;
   /** 같은 authKey 재발급 거절(G5). 기본 true. */
   rejectReusedAuthKey?: boolean;
+  /** 재사용 authKey 거절 코드. 기본 invalid(400 INVALID_BILL_KEY_REQUEST), not_found(404 NOT_FOUND_BILLING). */
+  reusedAuthKeyError?: "invalid" | "not_found";
+  /** 같은 발급 Idempotency-Key 재요청에 첫 결과를 재생한다. 기본 false. */
+  replayIssueIdempotency?: boolean;
   /** 승인 시각(ISO). 기본은 호출 시점. */
   approvedAt?: () => string;
 }
@@ -77,11 +88,14 @@ export function createFakeTossClient(options: FakeTossOptions = {}) {
   const deleteQueue: FakeDeleteBehavior[] = [];
   const cancelReplay = new Map<string, () => TossPayment>();
   const usedAuthKeys = new Set<string>();
+  const issueReplay = new Map<string, TossBillingAuthorization>();
   let chargeGate: Promise<void> | null = null;
   let issueCount = 0;
   let cancelSeq = 0;
   const calls = {
     issue: [] as IssueBillingKeyInput[],
+    /** 발급 요청마다 http 어댑터가 붙일 Idempotency-Key(authKey 원문이 아님). */
+    issueIdempotencyKeys: [] as string[],
     charge: [] as ChargeBillingInput[],
     lookup: [] as string[],
     cancel: [] as { paymentKey: string; input: CancelPaymentInput }[],
@@ -112,8 +126,16 @@ export function createFakeTossClient(options: FakeTossOptions = {}) {
   const client: TossClient = {
     issueBillingKey(input) {
       calls.issue.push({ ...input });
+      const replayKey = issueIdempotencyKey(input.authKey);
+      calls.issueIdempotencyKeys.push(replayKey);
+      const replayed = options.replayIssueIdempotency ? issueReplay.get(replayKey) : undefined;
+      if (replayed) return Promise.resolve(structuredClone(replayed));
       if (rejectReusedAuthKey && usedAuthKeys.has(input.authKey)) {
-        return Promise.reject(new TossApiError(400, "INVALID_REQUEST", "이미 사용된 인증 키입니다."));
+        return Promise.reject(
+          options.reusedAuthKeyError === "not_found"
+            ? new TossApiError(404, "NOT_FOUND_BILLING", "존재하지 않는 빌링 결제 인증 정보 입니다.")
+            : new TossApiError(400, "INVALID_BILL_KEY_REQUEST", "빌링키 인증이 완료되지 않았거나 유효하지 않은 빌링 거래 건입니다."),
+        );
       }
       usedAuthKeys.add(input.authKey);
       const behavior = issueQueue.shift() ?? options.defaultIssue ?? { type: "success" };
@@ -127,6 +149,7 @@ export function createFakeTossClient(options: FakeTossOptions = {}) {
             cardNumber: behavior.cardNumber === undefined ? "43301234****123*" : behavior.cardNumber,
             card: { issuerCode: "61", acquirerCode: "31", number: "43301234****123*", cardType: "신용", ownerType: "개인" },
           };
+          if (options.replayIssueIdempotency) issueReplay.set(replayKey, structuredClone(result));
           return Promise.resolve(result);
         }
         case "fail":
@@ -155,7 +178,7 @@ export function createFakeTossClient(options: FakeTossOptions = {}) {
           return payment;
         }
         case "decline": {
-          const error = new TossApiError(behavior.status ?? 403, behavior.code ?? "REJECT_CARD_COMPANY", behavior.message ?? "결제 승인이 거절되었습니다.");
+          const error = new TossApiError(behavior.status ?? 403, behavior.code ?? "REJECT_CARD_PAYMENT", behavior.message ?? "한도초과 혹은 잔액부족으로 결제에 실패했습니다.");
           idempotent.set(input.idempotencyKey, () => {
             throw error;
           });
@@ -174,6 +197,17 @@ export function createFakeTossClient(options: FakeTossOptions = {}) {
           throw new TossApiError(500, "FAILED_INTERNAL_SYSTEM_PROCESSING", "내부 시스템 처리 작업이 실패했습니다.");
         case "credential_error":
           throw new TossApiError(401, "UNAUTHORIZED_KEY", "인증되지 않은 시크릿 키 혹은 클라이언트 키 입니다.");
+        case "maybe_processed":
+        case "processing_409": {
+          if (behavior.charged ?? true) {
+            actualCharges += 1;
+            const payment = donePayment(input);
+            chargedOrders.set(input.orderId, { payment });
+            idempotent.set(input.idempotencyKey, () => payment);
+          }
+          if (behavior.type === "processing_409") throw new TossApiError(409, "IDEMPOTENT_REQUEST_PROCESSING", "이전 멱등 요청이 처리중입니다.");
+          throw new TossApiError(behavior.status ?? 400, behavior.code ?? "DUPLICATED_ORDER_ID", "이미 승인 및 취소가 진행된 중복된 주문번호 입니다.");
+        }
       }
     },
 
@@ -208,7 +242,7 @@ export function createFakeTossClient(options: FakeTossOptions = {}) {
       }
       actualCancels += 1;
       cancelSeq += 1;
-      const cancels = [...(charged.payment.cancels ?? []), { transactionKey: `fake_tx_${cancelSeq}`, cancelAmount: amount, canceledAt: approvedAt() }];
+      const cancels = [...(charged.payment.cancels ?? []), { transactionKey: `fake_tx_${cancelSeq}`, cancelAmount: amount, canceledAt: approvedAt(), cancelStatus: "DONE" }];
       charged.payment = { ...charged.payment, status: already + amount >= total ? "CANCELED" : "PARTIAL_CANCELED", cancels };
       const snapshot = structuredClone(charged.payment);
       cancelReplay.set(input.idempotencyKey, () => structuredClone(snapshot));
@@ -219,8 +253,17 @@ export function createFakeTossClient(options: FakeTossOptions = {}) {
     deleteBillingKey(billingKey) {
       calls.deleteBillingKey.push(billingKey);
       const behavior = deleteQueue.shift() ?? { type: "success" };
-      if (behavior.type === "fail") return Promise.reject(new TossApiError(500, "FAILED_INTERNAL_SYSTEM_PROCESSING", "내부 시스템 처리 작업이 실패했습니다."));
-      return Promise.resolve();
+      switch (behavior.type) {
+        case "success":
+          return Promise.resolve();
+        case "not_found":
+          return Promise.reject(new TossApiError(404, "NOT_FOUND_BILLING", "존재하지 않는 빌링 결제 인증 정보 입니다."));
+        case "server_error":
+        case "fail":
+          return Promise.reject(new TossApiError(500, "FAILED_INTERNAL_SYSTEM_PROCESSING", "내부 시스템 처리 작업이 실패했습니다."));
+        case "timeout":
+          return Promise.reject(new TossNetworkError("timeout", "토스페이먼츠 응답 시간이 초과됐습니다."));
+      }
     },
   };
 

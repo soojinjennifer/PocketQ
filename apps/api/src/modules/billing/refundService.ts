@@ -8,7 +8,7 @@ import type {
 } from "../../infrastructure/persistence/billingOpsRepository";
 import type { TossClientFactory } from "../../infrastructure/payments/toss/resolveTossClient";
 import { sanitizeTossPayment } from "../../infrastructure/payments/toss/sanitizeTossPayment";
-import { TossApiError, type TossClient, type TossPayment } from "../../infrastructure/payments/toss/tossClient";
+import { TossApiError, sumDoneCancels, type TossClient, type TossPayment } from "../../infrastructure/payments/toss/tossClient";
 import { AppError } from "../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../shared/types/auth-user";
 import type { CheckoutConfigResult } from "./checkoutAvailability";
@@ -27,7 +27,8 @@ import { billingAlert } from "./opsAlert";
  * 미확정(requested·unknown) 환불의 출구(QA MEDIUM-1):
  * - 조회해서 토스에 이번 금액만큼 취소가 반영돼 있으면 → done
  * - 생성 뒤 REFUND_UNRESOLVED_RELEASE_MS(30분)가 지났는데도 토스에 취소가 없으면 → failed로 잠금을 풀고 `[billing-alert] refund_unresolved_released`
- *   (30분 = 토스 호출 타임아웃 30초의 60배, tick 10분 간격 3회. 그때까지 취소가 없으면 그 요청은 반영되지 않은 것으로 본다)
+ *   (30분 = tick 10분 간격 3회, 취소 호출 타임아웃 65초보다 충분히 길다. 그때까지 취소가 없으면 그 요청은 반영되지 않은 것으로 본다.
+ *    알림은 실제로 failed로 바꾼 호출만 1회 보내고, 중복 자동 취소는 duplicate_refund_failed 1건으로 합친다 — 3-2a §5)
  * - 그 전에는 unknown으로 둔다(재전송 없음). 같은 키 재호출과 tick(대사)이 이 판정을 다시 한다.
  * 토스 4xx는 곧바로 실패로 적지 않고 조회부터 한다(QA MEDIUM-3: ALREADY_CANCELED 계열이면 이미 취소된 것일 수 있다).
  */
@@ -69,17 +70,25 @@ interface RefundJob {
   idempotencyKey: string;
   reason: string;
   createdAt: Date;
+  /** 중복 승인 자동 취소(system:duplicate). 기한 해제 알림은 호출 측의 duplicate_refund_failed 1건으로 합친다(3-2a §5). */
+  duplicate: boolean;
 }
 
-type RefundResolution = { status: "done" | "unknown"; applied: ApplyRefundResult } | { status: "failed"; code: string };
+/**
+ * failed의 `transitioned`: 이 호출이 실제로 failed로 바꿨는지(applyRefund applied===true). 동시에 같은 환불을 정리한
+ * 다른 호출(관리자 같은 키 재호출 ↔ tick)은 false라 알림을 다시 보내지 않는다(3-2a §5).
+ */
+type RefundResolution = { status: "done" | "unknown"; applied: ApplyRefundResult } | { status: "failed"; code: string; transitioned: boolean };
 
+/** 성공한 취소(cancelStatus DONE, 없으면 DONE으로 간주)만 더한다(3-2a T6). */
 function canceledTotal(payment: TossPayment): number {
-  return (payment.cancels ?? []).reduce((sum, cancel) => sum + (cancel.cancelAmount ?? 0), 0);
+  return sumDoneCancels(payment.cancels);
 }
 
+/** 마지막 성공 취소(cancelStatus DONE, 없으면 DONE으로 간주)의 transactionKey(3-2a T6). */
 function lastTransactionKey(payment: TossPayment): string | null {
-  const cancels = payment.cancels ?? [];
-  return cancels.length > 0 ? (cancels[cancels.length - 1]?.transactionKey ?? null) : null;
+  const done = (payment.cancels ?? []).filter((cancel) => cancel.cancelStatus === null || cancel.cancelStatus === "DONE");
+  return done.at(-1)?.transactionKey ?? null;
 }
 
 export function createRefundService({ ops, tossFactory, config, clock = () => new Date() }: RefundServiceDeps): RefundService {
@@ -122,9 +131,16 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
     const looked = await lookupCovered(toss, order, job);
     if (looked?.covered) return markDone(job, looked.payment);
     if (looked && clock().getTime() - job.createdAt.getTime() >= REFUND_UNRESOLVED_RELEASE_MS) {
-      await ops.applyRefund({ refundId: job.refundId, status: "failed", transactionKey: null, errorCode: UNRESOLVED_RELEASED_CODE, rawResponse: null });
-      billingAlert("refund_unresolved_released", { orderId: order.orderId, code: UNRESOLVED_RELEASED_CODE, detail: "환불 응답 미확정 30분 — 토스에 취소 없음, 잠금 해제" });
-      return { status: "failed", code: UNRESOLVED_RELEASED_CODE };
+      const released = await ops.applyRefund({ refundId: job.refundId, status: "failed", transactionKey: null, errorCode: UNRESOLVED_RELEASED_CODE, rawResponse: null });
+      if (!released.applied) {
+        // 다른 호출이 먼저 정리했다 — 그 결과를 돌려주고 알림은 보내지 않는다(그 호출이 이미 보냈다).
+        if (released.status === "done") return { status: "done", applied: released };
+        return { status: "failed", code: UNRESOLVED_RELEASED_CODE, transitioned: false };
+      }
+      if (!job.duplicate) {
+        billingAlert("refund_unresolved_released", { orderId: order.orderId, code: UNRESOLVED_RELEASED_CODE, detail: "환불 응답 미확정 30분 — 토스에 취소 없음, 잠금 해제" });
+      }
+      return { status: "failed", code: UNRESOLVED_RELEASED_CODE, transitioned: true };
     }
     return markUnknown(job);
   }
@@ -140,8 +156,8 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
       }
       if (!paymentKey) {
         state.definitiveFailure = "NO_PAYMENT_KEY";
-        await ops.applyRefund({ refundId: job.refundId, status: "failed", transactionKey: null, errorCode: "NO_PAYMENT_KEY", rawResponse: null });
-        return { status: "failed", code: "NO_PAYMENT_KEY" };
+        const marked = await ops.applyRefund({ refundId: job.refundId, status: "failed", transactionKey: null, errorCode: "NO_PAYMENT_KEY", rawResponse: null });
+        return { status: "failed", code: "NO_PAYMENT_KEY", transitioned: marked.applied };
       }
       let payment: TossPayment;
       try {
@@ -154,8 +170,10 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
           if (looked?.covered) return markDone(job, looked.payment);
           if (!looked) return markUnknown(job);
           state.definitiveFailure = error.code;
-          await ops.applyRefund({ refundId: job.refundId, status: "failed", transactionKey: null, errorCode: error.code, rawResponse: { code: error.code, status: error.status } });
-          return { status: "failed", code: error.code };
+          const marked = await ops.applyRefund({ refundId: job.refundId, status: "failed", transactionKey: null, errorCode: error.code, rawResponse: { code: error.code, status: error.status } });
+          // 다른 호출이 먼저 done으로 정리했으면 그 결과를 따른다(기한 해제 경로와 같은 규칙).
+          if (!marked.applied && marked.status === "done") return { status: "done", applied: marked };
+          return { status: "failed", code: error.code, transitioned: marked.applied };
         }
         console.warn(`[refund] 취소 응답을 확인하지 못해 주문을 조회합니다(order ${order.orderId})`);
         await ops.applyRefund({ refundId: job.refundId, status: "unknown", transactionKey: null, errorCode: null, rawResponse: null });
@@ -213,6 +231,7 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
       idempotencyKey: input.idempotencyKey,
       reason: input.reason,
       createdAt: requested.createdAt ?? clock(),
+      duplicate: input.requestedBy === "system:duplicate",
     };
     let resolution: RefundResolution;
     if (requested.outcome === "created") {
@@ -287,7 +306,8 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
         return "failed";
       }
       if (result.status === "failed") {
-        await markDuplicateFailed(order, result.code);
+        // 이 호출이 failed로 바꾼 경우에만 알린다(동시 정리 중복 알림 방지).
+        if (result.transitioned) await markDuplicateFailed(order, result.code);
         return "failed";
       }
       if (result.status === "done") billingAlert("duplicate_paid", { orderId: order.orderId, detail: "자동 전액 취소 완료" });
@@ -305,8 +325,10 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
         idempotencyKey: refund.idempotencyKey,
         reason: refund.reason,
         createdAt: refund.createdAt,
+        duplicate: refund.requestedBy === "system:duplicate",
       });
-      if (resolution.status === "failed" && refund.requestedBy === "system:duplicate") await markDuplicateFailed(order, resolution.code);
+      // 중복 자동 취소의 기한 해제는 duplicate_refund_failed 1건만 보낸다(released 알림과 합침, 3-2a §5).
+      if (resolution.status === "failed" && resolution.transitioned && refund.requestedBy === "system:duplicate") await markDuplicateFailed(order, resolution.code);
       return resolution.status;
     },
   };

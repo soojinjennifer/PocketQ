@@ -2,6 +2,7 @@ import type { BillingCheckoutRepository, PaymentOrderRecord } from "../../infras
 import type { BillingOpsRepository, ManagedSubscription } from "../../infrastructure/persistence/billingOpsRepository";
 import type { TossClientFactory } from "../../infrastructure/payments/toss/resolveTossClient";
 import type { TossClient } from "../../infrastructure/payments/toss/tossClient";
+import { TOSS_LONG_TIMEOUT_MS, TOSS_LOOKUP_TIMEOUT_MS } from "../../infrastructure/payments/toss/tossTimeouts";
 import type { CheckoutConfigResult, CheckoutRuntimeConfig } from "./checkoutAvailability";
 import { maskForLog } from "./maskers";
 import { billingAlert } from "./opsAlert";
@@ -20,6 +21,8 @@ import { billingKeyAad, createSecretBox } from "./secretBox";
  * 시스템 원인이든 past_due로 두고 시스템 원인은 운영 알림만 보낸다.
  */
 export const RENEWAL_BATCH_LIMIT = 50;
+/** 갱신 1건의 토스 최악 소요: 승인 타임아웃 뒤 조회 1회(3-2a T1-a). tick 예산 판단에 쓴다. */
+export const RENEWAL_CHARGE_WORST_MS = TOSS_LONG_TIMEOUT_MS + TOSS_LOOKUP_TIMEOUT_MS;
 
 export interface RenewalRunResult {
   due: number;
@@ -33,10 +36,17 @@ export interface RenewalRunResult {
 
 export type RenewalOutcome = "charged" | "failed" | "unknown" | "skipped";
 
+/** tick 시간 예산(3-2a T1-a). 없으면 예산 없이 끝까지 돈다. */
+export interface RenewalRunBudget {
+  startedAt: Date;
+  budgetMs: number;
+}
+
 export interface RenewalService {
   /** 갱신 스위치 상태. enabled=false면 아무것도 하지 않는다. */
   switchState(): Promise<{ enabled: boolean; dryRun: boolean }>;
-  runDue(): Promise<RenewalRunResult>;
+  /** budget을 주면 `경과 + 청구 1건 최악(승인 65초 + 조회 30초 = 95초) > 예산`일 때 새 청구를 시작하지 않는다(남은 구독은 skipped, 다음 tick). */
+  runDue(budget?: RenewalRunBudget): Promise<RenewalRunResult>;
   /** 구독 1건 즉시 갱신(해지 취소 due_now). 스위치가 닫혔거나 dry-run이면 skipped. */
   renewSubscription(subscriptionId: string): Promise<RenewalOutcome>;
 }
@@ -135,7 +145,7 @@ export function createRenewalService(deps: RenewalServiceDeps): RenewalService {
     return outcomeOf(order, await settlement.charge(toss, order, billingKey, profile.customerKey));
   }
 
-  async function run(subscriptions: ManagedSubscription[], dryRun: boolean): Promise<RenewalRunResult> {
+  async function run(subscriptions: ManagedSubscription[], dryRun: boolean, budget?: RenewalRunBudget): Promise<RenewalRunResult> {
     const result: RenewalRunResult = { due: subscriptions.length, charged: 0, failed: 0, unknown: 0, skipped: 0, dryRun, enabled: true };
     if (!config.ok) return { ...result, enabled: false };
     if (dryRun) {
@@ -146,7 +156,14 @@ export function createRenewalService(deps: RenewalServiceDeps): RenewalService {
       return result;
     }
     const toss = tossFactory(config.config);
-    for (const sub of subscriptions) {
+    for (const [index, sub] of subscriptions.entries()) {
+      if (budget && clock().getTime() - budget.startedAt.getTime() + RENEWAL_CHARGE_WORST_MS > budget.budgetMs) {
+        // claim 전이라 주문이 없다 — 다음 tick이 다시 고른다(이중 청구 없음).
+        const deferred = subscriptions.length - index;
+        console.warn(`[billing-renewal] tick 시간 예산(${budget.budgetMs / 1000}초) 초과 — 갱신 ${deferred}건은 다음 tick으로 미룹니다`);
+        result.skipped += deferred;
+        break;
+      }
       let outcome: RenewalOutcome;
       try {
         outcome = await renewOne(config.config, toss, sub);
@@ -162,10 +179,10 @@ export function createRenewalService(deps: RenewalServiceDeps): RenewalService {
 
   return {
     switchState,
-    async runDue() {
+    async runDue(budget) {
       const state = await switchState();
       if (!state.enabled) return { due: 0, charged: 0, failed: 0, unknown: 0, skipped: 0, dryRun: state.dryRun, enabled: false };
-      return run(await ops.listDueRenewals(clock(), RENEWAL_BATCH_LIMIT), state.dryRun);
+      return run(await ops.listDueRenewals(clock(), RENEWAL_BATCH_LIMIT), state.dryRun, budget);
     },
     async renewSubscription(subscriptionId) {
       const state = await switchState();

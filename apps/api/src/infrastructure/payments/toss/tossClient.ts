@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 /**
  * 토스페이먼츠 자동결제(빌링) API 어댑터 인터페이스(L1_BILLING §6.1). 실제 구현은 `tossHttpClient.ts`, 테스트는 `fakeTossClient.ts`.
  *
@@ -41,6 +43,13 @@ export interface TossCancel {
   transactionKey: string | null;
   cancelAmount: number | null;
   canceledAt: string | null;
+  /** `DONE`이면 취소 성공. DONE 외 값은 문서에 없다([확인 불가]). 응답에 없으면 null — 합산에서는 DONE으로 본다. */
+  cancelStatus: string | null;
+}
+
+/** 성공한 취소(cancelStatus DONE, 없으면 DONE으로 간주)의 금액 합. */
+export function sumDoneCancels(cancels: readonly TossCancel[] | null | undefined): number {
+  return (cancels ?? []).reduce((sum, cancel) => (cancel.cancelStatus === null || cancel.cancelStatus === "DONE" ? sum + (cancel.cancelAmount ?? 0) : sum), 0);
 }
 
 export interface TossCardInfo {
@@ -95,7 +104,8 @@ export interface TossClient {
    */
   cancelPayment(paymentKey: string, input: CancelPaymentInput): Promise<TossPayment>;
   /**
-   * 빌링키 삭제(G5-③, 발급 뒤 저장 실패 시 고아 빌링키 정리). 확인 필요: 엔드포인트(`DELETE /v1/billing/{billingKey}`로 가정)와 응답 형식(계획 R1).
+   * 빌링키 삭제(G5-③, 발급 뒤 저장 실패 시 고아 빌링키 정리). `DELETE /v1/billing/{billingKey}` — 성공은 200 + 빈 본문.
+   * 404 NOT_FOUND_BILLING(이미 없음)도 성공으로 끝낸다. 재시도는 `deleteBillingKeyWithRetry`.
    */
   deleteBillingKey(billingKey: string): Promise<void>;
 }
@@ -122,19 +132,82 @@ export class TossNetworkError extends Error {
   }
 }
 
-/** 우리 키·설정 문제(401 UNAUTHORIZED_KEY, 403 API_KEY_ACCESS_DENIED). 결제는 일어나지 않았다. */
+/** 우리 키·설정 문제(401 UNAUTHORIZED_KEY, 403 API_KEY_ACCESS_DENIED·INCORRECT_BASIC_AUTH_FORMAT). 결제는 일어나지 않았다. */
 export function isTossCredentialError(error: TossApiError): boolean {
-  return error.status === 401 || error.code === "API_KEY_ACCESS_DENIED" || error.code === "UNAUTHORIZED_KEY";
+  return (
+    error.status === 401 ||
+    error.code === "API_KEY_ACCESS_DENIED" ||
+    error.code === "UNAUTHORIZED_KEY" ||
+    error.code === "INCORRECT_BASIC_AUTH_FORMAT"
+  );
 }
 
 /**
- * 빌링 결제 요청 오류가 "결제되지 않았음이 확정"인지. 4xx(키 오류·처리 중 409·429 제외)는 토스가 요청을 거절한 것이다.
+ * "이미 처리됐거나 처리 중일 수 있음" 계열 4xx(결제 3-2a T3-a). 확정 실패로 보지 않고 unknown으로 둔 뒤 결제 조회로 확정한다.
+ * DUPLICATED_ORDER_ID: 같은 orderId가 이미 승인됐을 수 있다. 나머지는 앞선 같은 요청이 처리 중이거나 반복 요청으로 막힌 경우다.
+ */
+export const TOSS_MAYBE_PROCESSED_CODES: ReadonlySet<string> = new Set([
+  "DUPLICATED_ORDER_ID",
+  "ALREADY_PROCESSING_REQUEST",
+  "DUPLICATED_REQUEST",
+  "FORBIDDEN_CONSECUTIVE_REQUEST",
+  "IDEMPOTENT_REQUEST_PROCESSING",
+]);
+
+/**
+ * 빌링 결제 요청 오류가 "결제되지 않았음이 확정"인지. 4xx(키 오류·처리 중 409·429·TOSS_MAYBE_PROCESSED_CODES 제외)는 토스가 요청을 거절한 것이다.
  * 5xx는 결제 기관 오류라 승인 여부를 모른다 → unknown으로 두고 조회한다.
  */
 export function isDefinitiveChargeFailure(error: TossApiError): boolean {
   if (error.status >= 500) return false;
   if (error.status === 409 || error.status === 429) return false;
+  if (TOSS_MAYBE_PROCESSED_CODES.has(error.code)) return false;
   return error.status >= 400;
+}
+
+/** 빌링키 발급 중 "잠시 후 다시" 계열(409 처리 중·429 과다 요청). 카드 재등록이 아니라 PROVIDER_ERROR(502)로 안내한다(T3-f). */
+export function isTossRetryLater(error: TossApiError): boolean {
+  return error.status === 409 || error.status === 429;
+}
+
+/** 빌링키 삭제의 "이미 없음"(404 NOT_FOUND_BILLING). 지우려던 상태가 이미 됐으므로 성공으로 본다(T5-b). */
+export function isTossBillingNotFound(error: unknown): boolean {
+  return error instanceof TossApiError && error.status === 404 && error.code === "NOT_FOUND_BILLING";
+}
+
+/**
+ * 빌링키 발급 Idempotency-Key(T2-d): `"iss_" + sha256hex(authKey)`. authKey 원문은 헤더·로그에 싣지 않는다.
+ * 같은 authKey 재요청의 재생 동작은 [확인 필요] — 재생되지 않아도 현행(일회용 authKey 거절 → 재등록 안내)과 같다.
+ */
+export function issueIdempotencyKey(authKey: string): string {
+  return `iss_${createHash("sha256").update(authKey, "utf8").digest("hex")}`;
+}
+
+export const BILLING_KEY_DELETE_RETRY_DELAY_MS = 1_000;
+
+export type DeleteBillingKeyOutcome = { ok: true; notFound: boolean } | { ok: false; code: string };
+
+/**
+ * 빌링키 삭제(best-effort, T5-b/c): 404 NOT_FOUND_BILLING은 성공, 그 밖의 실패는 1초 뒤 1회 재시도한다.
+ * 결과만 돌려주고 알림·로그는 호출 측이 남긴다(빌링키는 어디에도 싣지 않는다).
+ */
+export async function deleteBillingKeyWithRetry(
+  toss: TossClient,
+  billingKey: string,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<DeleteBillingKeyOutcome> {
+  let lastCode = "network";
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0) await sleep(BILLING_KEY_DELETE_RETRY_DELAY_MS);
+    try {
+      await toss.deleteBillingKey(billingKey);
+      return { ok: true, notFound: false };
+    } catch (error) {
+      if (isTossBillingNotFound(error)) return { ok: true, notFound: true };
+      lastCode = error instanceof TossApiError ? error.code : error instanceof TossNetworkError ? error.kind : "network";
+    }
+  }
+  return { ok: false, code: lastCode };
 }
 
 /** 결제 조회의 "결제 없음"(404 NOT_FOUND_PAYMENT). */

@@ -46,7 +46,8 @@ export interface AppleReconcileDeps {
 }
 
 export interface AppleReconcileService {
-  run(): Promise<AppleTickResult | null>;
+  /** budgetMs: tick이 남겨 준 시간(3-2a). Apple 예산(120초)보다 작으면 그만큼만 쓴다. */
+  run(options?: { budgetMs?: number }): Promise<AppleTickResult | null>;
 }
 
 function kstHour(date: Date): number {
@@ -155,10 +156,10 @@ export function createAppleReconcileService(deps: AppleReconcileDeps): AppleReco
   }
 
   return {
-    async run() {
+    async run(options = {}) {
       if (!deps.config.ok) return null;
       const config = deps.config.config;
-      const deadline = nowMs() + APPLE_STEP_BUDGET_MS;
+      const deadline = nowMs() + Math.min(APPLE_STEP_BUDGET_MS, options.budgetMs ?? APPLE_STEP_BUDGET_MS);
       const notificationCounts = await processPending(deadline);
 
       const now = clock();

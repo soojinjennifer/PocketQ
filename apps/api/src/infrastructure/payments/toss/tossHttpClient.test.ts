@@ -1,8 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { createFakeTossClient } from "./fakeTossClient";
 import { parseTossBillingAuthorization, parseTossPayment, sanitizeTossPayment } from "./sanitizeTossPayment";
-import { isDefinitiveChargeFailure, isTossCredentialError, isTossPaymentNotFound, TossApiError, TossNetworkError } from "./tossClient";
-import { createTossHttpClient } from "./tossHttpClient";
+import { createHash } from "node:crypto";
+import {
+  BILLING_KEY_DELETE_RETRY_DELAY_MS,
+  deleteBillingKeyWithRetry,
+  isDefinitiveChargeFailure,
+  isTossCredentialError,
+  isTossPaymentNotFound,
+  issueIdempotencyKey,
+  sumDoneCancels,
+  TOSS_MAYBE_PROCESSED_CODES,
+  TossApiError,
+  TossNetworkError,
+} from "./tossClient";
+import { createTossHttpClient, TOSS_LONG_TIMEOUT_MS, TOSS_LOOKUP_TIMEOUT_MS } from "./tossHttpClient";
 
 const SECRET = "test_sk_SECRETvalue123";
 
@@ -138,7 +150,7 @@ describe("결제 3단계 어댑터 확장(실제 호출 없음)", () => {
     );
     const client = createTossHttpClient({ secretKey: SECRET, fetchImpl, baseUrl: "https://toss.invalid" });
     const payment = await client.cancelPayment("pk/1", { cancelReason: "환불", cancelAmount: 10000, idempotencyKey: "refund-1" });
-    expect(payment.cancels).toEqual([{ transactionKey: "tx-1", cancelAmount: 10000, canceledAt: "2027-01-12T10:00:00+09:00" }]);
+    expect(payment.cancels).toEqual([{ transactionKey: "tx-1", cancelAmount: 10000, canceledAt: "2027-01-12T10:00:00+09:00", cancelStatus: null }]);
     const [url, init] = fetchImpl.mock.calls[0] ?? [];
     expect(url).toBe("https://toss.invalid/v1/payments/pk%2F1/cancel");
     expect((init?.headers as Record<string, string>)["Idempotency-Key"]).toBe("refund-1");
@@ -177,5 +189,178 @@ describe("결제 3단계 어댑터 확장(실제 호출 없음)", () => {
     fake.queueCancel({ type: "timeout_after_cancel" });
     await expect(fake.client.cancelPayment(key, { cancelReason: "r", idempotencyKey: "r3" })).rejects.toBeInstanceOf(TossNetworkError);
     expect((await fake.client.getPaymentByOrderId("pq_n_b")).status).toBe("CANCELED");
+  });
+});
+
+describe("결제 3-2a 핫픽스 — HTTP 어댑터(실제 호출 없음)", () => {
+  it("빌링키 삭제 성공(200 + 빈 본문)은 성공이다(invalid_response 아님, T5-a)", async () => {
+    for (const body of [null, "", "  "]) {
+      const client = createTossHttpClient({ secretKey: SECRET, fetchImpl: () => Promise.resolve(new Response(body, { status: 200 })) });
+      await expect(client.deleteBillingKey("BK_SECRET")).resolves.toBeUndefined();
+    }
+  });
+
+  it("빌링키 삭제 404 NOT_FOUND_BILLING은 성공(info 로그, 빌링키 없음), 그 밖의 오류는 던진다(T5-b)", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const notFound = createTossHttpClient({
+      secretKey: SECRET,
+      fetchImpl: () => Promise.resolve(jsonResponse(404, { code: "NOT_FOUND_BILLING", message: "존재하지 않는 빌링 결제 인증 정보 입니다." })),
+    });
+    await expect(notFound.deleteBillingKey("BK_SECRET")).resolves.toBeUndefined();
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(String(info.mock.calls[0]?.[0])).not.toContain("BK_SECRET");
+    const failing = createTossHttpClient({
+      secretKey: SECRET,
+      fetchImpl: () => Promise.resolve(jsonResponse(500, { code: "FAILED_INTERNAL_SYSTEM_PROCESSING", message: "x" })),
+    });
+    await expect(failing.deleteBillingKey("BK_SECRET")).rejects.toMatchObject({ status: 500 });
+    info.mockRestore();
+  });
+
+  it("JSON이 필요한 엔드포인트(승인·조회·취소·발급)의 2xx 빈 본문은 invalid_response(QA MEDIUM 회귀)", async () => {
+    for (const body of [null, "", " "]) {
+      const client = createTossHttpClient({ secretKey: SECRET, fetchImpl: () => Promise.resolve(new Response(body, { status: 200 })) });
+      await expect(
+        client.chargeBilling({ billingKey: "BK", customerKey: "ck", amount: 1, orderId: "o", orderName: "n", idempotencyKey: "o" }),
+      ).rejects.toMatchObject({ name: "TossNetworkError", kind: "invalid_response" });
+      await expect(client.getPaymentByOrderId("o")).rejects.toMatchObject({ kind: "invalid_response" });
+      await expect(client.cancelPayment("pk", { cancelReason: "r", idempotencyKey: "r1" })).rejects.toMatchObject({ kind: "invalid_response" });
+      await expect(client.issueBillingKey({ authKey: "A", customerKey: "ck" })).rejects.toMatchObject({ kind: "invalid_response" });
+    }
+  });
+
+  it("2xx 빈 본문이 아닌 해석 불가 본문은 invalid_response, 오류 응답의 빈 본문은 TossApiError", async () => {
+    const garbled = createTossHttpClient({ secretKey: SECRET, fetchImpl: () => Promise.resolve(new Response("<html>", { status: 200 })) });
+    await expect(garbled.getPaymentByOrderId("o")).rejects.toMatchObject({ kind: "invalid_response" });
+    const emptyError = createTossHttpClient({ secretKey: SECRET, fetchImpl: () => Promise.resolve(new Response("", { status: 502 })) });
+    await expect(emptyError.getPaymentByOrderId("o")).rejects.toMatchObject({ status: 502, code: "UNKNOWN_ERROR" });
+  });
+
+  it("작업별 타임아웃: 승인·취소·발급·삭제 65초, GET 조회 30초(T1)", async () => {
+    expect(TOSS_LONG_TIMEOUT_MS).toBe(65_000);
+    expect(TOSS_LOOKUP_TIMEOUT_MS).toBe(30_000);
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    const fetchImpl = (url: string | URL | Request) => {
+      const path = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+      if (path.endsWith("/authorizations/issue")) return Promise.resolve(jsonResponse(200, { billingKey: "BK", customerKey: "ck" }));
+      if (path.includes("/v1/billing/") && !path.endsWith("/issue")) return Promise.resolve(new Response(null, { status: 200 }));
+      return Promise.resolve(jsonResponse(200, { paymentKey: "pk", orderId: "o", status: "DONE" }));
+    };
+    const client = createTossHttpClient({ secretKey: SECRET, fetchImpl, baseUrl: "https://toss.invalid" });
+    await client.issueBillingKey({ authKey: "A", customerKey: "ck" });
+    await client.chargeBilling({ billingKey: "BK", customerKey: "ck", amount: 1, orderId: "o", orderName: "n", idempotencyKey: "o" }).catch(() => undefined);
+    await client.cancelPayment("pk", { cancelReason: "r", idempotencyKey: "r1" });
+    await client.deleteBillingKey("BK");
+    await client.getPaymentByOrderId("o");
+    expect(timeoutSpy.mock.calls.map((call) => call[0])).toEqual([65_000, 65_000, 65_000, 65_000, 30_000]);
+    timeoutSpy.mockRestore();
+  });
+
+  it("빌링키 발급 Idempotency-Key = iss_ + sha256hex(authKey), authKey 원문은 헤더에 없다(T2-d)", async () => {
+    const authKey = "AUTH_KEY_RAW_SECRET_123";
+    const fetchImpl = vi.fn((_url: string | URL | Request, _init?: RequestInit) => Promise.resolve(jsonResponse(200, { billingKey: "BK", customerKey: "ck" })));
+    const client = createTossHttpClient({ secretKey: SECRET, fetchImpl });
+    await client.issueBillingKey({ authKey, customerKey: "ck" });
+    const headers = (fetchImpl.mock.calls[0]?.[1]?.headers ?? {}) as Record<string, string>;
+    const expected = `iss_${createHash("sha256").update(authKey).digest("hex")}`;
+    expect(headers["Idempotency-Key"]).toBe(expected);
+    expect(issueIdempotencyKey(authKey)).toBe(expected);
+    expect(expected.length).toBeLessThanOrEqual(300);
+    expect(JSON.stringify(headers)).not.toContain(authKey);
+  });
+
+  it("오류 분류: '처리됐을 수 있음' 코드는 확정 실패가 아니다, INCORRECT_BASIC_AUTH_FORMAT은 키 오류(T3-a·e)", () => {
+    expect([...TOSS_MAYBE_PROCESSED_CODES].sort()).toEqual(
+      ["ALREADY_PROCESSING_REQUEST", "DUPLICATED_ORDER_ID", "DUPLICATED_REQUEST", "FORBIDDEN_CONSECUTIVE_REQUEST", "IDEMPOTENT_REQUEST_PROCESSING"].sort(),
+    );
+    expect(isDefinitiveChargeFailure(new TossApiError(400, "DUPLICATED_ORDER_ID", ""))).toBe(false);
+    expect(isDefinitiveChargeFailure(new TossApiError(400, "ALREADY_PROCESSING_REQUEST", ""))).toBe(false);
+    expect(isDefinitiveChargeFailure(new TossApiError(400, "DUPLICATED_REQUEST", ""))).toBe(false);
+    expect(isDefinitiveChargeFailure(new TossApiError(403, "FORBIDDEN_CONSECUTIVE_REQUEST", ""))).toBe(false);
+    expect(isDefinitiveChargeFailure(new TossApiError(403, "REJECT_CARD_PAYMENT", ""))).toBe(true);
+    expect(isTossCredentialError(new TossApiError(403, "INCORRECT_BASIC_AUTH_FORMAT", ""))).toBe(true);
+    expect(isTossCredentialError(new TossApiError(403, "REJECT_CARD_PAYMENT", ""))).toBe(false);
+  });
+
+  it("cancelStatus 파싱, DONE(또는 없음)만 합산한다(T6)", () => {
+    const payment = parseTossPayment({
+      cancels: [
+        { transactionKey: "t1", cancelAmount: 10000, cancelStatus: "DONE" },
+        { transactionKey: "t2", cancelAmount: 5000 },
+        { transactionKey: "t3", cancelAmount: 7000, cancelStatus: "IN_PROGRESS" },
+        { transactionKey: "t4", cancelAmount: 3000, cancelStatus: "FAILED" },
+      ],
+    });
+    expect(payment.cancels?.map((c) => c.cancelStatus)).toEqual(["DONE", null, "IN_PROGRESS", "FAILED"]);
+    expect(sumDoneCancels(payment.cancels)).toBe(15000);
+    expect(sumDoneCancels(null)).toBe(0);
+    expect(sanitizeTossPayment(payment).cancels?.[2]?.cancelStatus).toBe("IN_PROGRESS");
+  });
+
+  it("deleteBillingKeyWithRetry: 실패하면 1초 뒤 1회 재시도, 404는 성공, 두 번 실패면 마지막 코드(T5-c)", async () => {
+    const sleeps: number[] = [];
+    const sleep = (ms: number) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    };
+    const fake = createFakeTossClient();
+    fake.queueDelete({ type: "server_error" });
+    await expect(deleteBillingKeyWithRetry(fake.client, "BK", sleep)).resolves.toEqual({ ok: true, notFound: false });
+    expect(fake.calls.deleteBillingKey).toHaveLength(2);
+    expect(sleeps).toEqual([BILLING_KEY_DELETE_RETRY_DELAY_MS]);
+    expect(BILLING_KEY_DELETE_RETRY_DELAY_MS).toBe(1_000);
+
+    fake.queueDelete({ type: "not_found" });
+    await expect(deleteBillingKeyWithRetry(fake.client, "BK", sleep)).resolves.toEqual({ ok: true, notFound: true });
+    expect(fake.calls.deleteBillingKey).toHaveLength(3);
+
+    fake.queueDelete({ type: "server_error" }, { type: "timeout" });
+    await expect(deleteBillingKeyWithRetry(fake.client, "BK", sleep)).resolves.toEqual({ ok: false, code: "timeout" });
+    fake.queueDelete({ type: "timeout" }, { type: "server_error" });
+    await expect(deleteBillingKeyWithRetry(fake.client, "BK", sleep)).resolves.toEqual({ ok: false, code: "FAILED_INTERNAL_SYSTEM_PROCESSING" });
+    expect(fake.calls.deleteBillingKey).toHaveLength(7);
+  });
+});
+
+describe("결제 3-2a 핫픽스 — fakeTossClient 확장", () => {
+  const charge = (orderId: string) => ({ billingKey: "k", customerKey: "c", amount: 27000, orderId, orderName: "n", idempotencyKey: orderId });
+
+  it("decline 기본값은 403 REJECT_CARD_PAYMENT(T3-c)", async () => {
+    const fake = createFakeTossClient({ defaultCharge: { type: "decline" } });
+    await expect(fake.client.chargeBilling(charge("o1"))).rejects.toMatchObject({ status: 403, code: "REJECT_CARD_PAYMENT" });
+  });
+
+  it("재사용 authKey: 400 INVALID_BILL_KEY_REQUEST, 404 NOT_FOUND_BILLING 변형(T3-d)", async () => {
+    const fake = createFakeTossClient();
+    await fake.client.issueBillingKey({ authKey: "A", customerKey: "c" });
+    await expect(fake.client.issueBillingKey({ authKey: "A", customerKey: "c" })).rejects.toMatchObject({ status: 400, code: "INVALID_BILL_KEY_REQUEST" });
+    const notFound = createFakeTossClient({ reusedAuthKeyError: "not_found" });
+    await notFound.client.issueBillingKey({ authKey: "A", customerKey: "c" });
+    await expect(notFound.client.issueBillingKey({ authKey: "A", customerKey: "c" })).rejects.toMatchObject({ status: 404, code: "NOT_FOUND_BILLING" });
+  });
+
+  it("발급 멱등 재생(옵션): 같은 authKey 재요청은 첫 빌링키를 돌려주고 새로 발급하지 않는다", async () => {
+    const fake = createFakeTossClient({ replayIssueIdempotency: true });
+    const first = await fake.client.issueBillingKey({ authKey: "A", customerKey: "c" });
+    const second = await fake.client.issueBillingKey({ authKey: "A", customerKey: "c" });
+    expect(second).toEqual(first);
+    const other = await fake.client.issueBillingKey({ authKey: "B", customerKey: "c" });
+    expect(other.billingKey).not.toBe(first.billingKey);
+    expect(fake.calls.issueIdempotencyKeys[0]).toBe(issueIdempotencyKey("A"));
+    expect(fake.calls.issueIdempotencyKeys.join(",")).not.toMatch(/(^|,)A(,|$)/);
+  });
+
+  it("maybe_processed·processing_409: 오류를 주지만 토스는 승인돼 있어 조회하면 DONE, charged:false면 404", async () => {
+    const fake = createFakeTossClient();
+    fake.queueChargeFor("o1", { type: "maybe_processed" });
+    await expect(fake.client.chargeBilling(charge("o1"))).rejects.toMatchObject({ status: 400, code: "DUPLICATED_ORDER_ID" });
+    expect((await fake.client.getPaymentByOrderId("o1")).status).toBe("DONE");
+    fake.queueChargeFor("o2", { type: "processing_409" });
+    await expect(fake.client.chargeBilling(charge("o2"))).rejects.toMatchObject({ status: 409, code: "IDEMPOTENT_REQUEST_PROCESSING" });
+    expect((await fake.client.getPaymentByOrderId("o2")).status).toBe("DONE");
+    fake.queueChargeFor("o3", { type: "maybe_processed", code: "FORBIDDEN_CONSECUTIVE_REQUEST", status: 403, charged: false });
+    await expect(fake.client.chargeBilling(charge("o3"))).rejects.toMatchObject({ status: 403 });
+    await expect(fake.client.getPaymentByOrderId("o3")).rejects.toMatchObject({ status: 404 });
+    expect(fake.actualCharges).toBe(2);
   });
 });

@@ -248,7 +248,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 - `customerKey`가 로그인 사용자의 값과 다르면 `403 customer_key_mismatch`(토스 호출 없음, 마스킹 경고 로그).
 - 다른 결제사·이미 구독·보호자 동의를 다시 검사.
 - 동시 요청: 세션 CAS(started → confirming) 하나만 진행, 나머지는 최대 10초 결과를 기다렸다가 같은 결과(아니면 `processing`).
-- 빌링키 발급 실패(카드 문제, 토스 4xx) → `200 { outcome: "auth_failed", failure }`. 토스 키 오류·5xx·네트워크 → `502 billing_provider_error`.
+- 빌링키 발급 실패(카드 문제, 토스 4xx) → `200 { outcome: "auth_failed", failure }`. 토스 키 오류·5xx·네트워크·**409·429(결제 3-2a: 처리 중·과다 요청)** → `502 billing_provider_error`(잠시 후 다시 시도).
 - 빌링키는 AES-256-GCM으로 암호화해 저장하고 incomplete 구독·주문(orderId, 금액 = plans)을 만든 뒤 빌링 결제(`Idempotency-Key = orderId`).
 - `succeeded`: `{ outcome, subscription: { currentPeriodEnd, nextBillingDate }, card }` — 승인 시각 기준 실제 값(Q-O8: 미리보기 뒤 KST 날짜가 바뀌어도 결제는 진행).
 - `payment_failed`: `{ outcome, failure: { code, message }, card }` — 구독은 incomplete, Basic 없음, 재시도 가능.
@@ -404,7 +404,7 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 | 403 | `billing_unavailable` | env 결제 설정 무효 |
 | 403 | `customer_key_mismatch` | `customerKey`가 로그인 사용자 값과 다름(토스 호출 없음) |
 | 409 | `checkout_session_invalid` | 세션 없음·남의 것·카드 변경 세션이 아님·만료·대체 |
-| 502 | `billing_provider_error` | 토스 키 오류·5xx·네트워크(세션에는 `auth_failed`로 기록) |
+| 502 | `billing_provider_error` | 토스 키 오류·5xx·네트워크·409·429(결제 3-2a)(세션에는 `auth_failed`로 기록) |
 
 ### POST `/api/billing/retry` — past_due 확장
 

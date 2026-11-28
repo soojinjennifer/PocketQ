@@ -7,7 +7,7 @@ import type {
   PaymentHistoryResponse,
   UndoCancelResponse,
 } from "shared-types";
-import { isRecord, requestBillingJson } from "./billingRequest";
+import { BILLING_CHARGE_TIMEOUT_MS, isRecord, requestBillingJson } from "./billingRequest";
 
 /**
  * 결제 Phase 3-1 구독 관리 API(`apps/api/src/modules/billing/subscription.router.ts`). 기존 `billingCheckout`과 같은
@@ -87,6 +87,7 @@ export async function undoCancelSubscription(): Promise<UndoCancelResponse> {
     auth: true,
     fallbackMessage: "구독을 계속하지 못했어요.",
     isValid: isUndoResponse,
+    timeoutMs: BILLING_CHARGE_TIMEOUT_MS,
   });
   return data;
 }
@@ -126,6 +127,7 @@ export async function confirmCardChange(body: CardChangeConfirmRequest): Promise
     auth: true,
     fallbackMessage: "카드 변경 결과를 확인하지 못했어요.",
     isValid: isCardChangeResult,
+    timeoutMs: BILLING_CHARGE_TIMEOUT_MS,
   });
   return data;
 }

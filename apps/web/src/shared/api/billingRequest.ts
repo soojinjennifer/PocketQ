@@ -27,7 +27,18 @@ interface BillingJsonRequest<T> {
   fallbackMessage: string;
   /** 화면이 쓰는 필드만 확인하는 응답 형식 검사. */
   isValid: (value: unknown) => value is T;
+  /** 요청 타임아웃(ms). 없으면 기본 30초(`DEFAULT_FETCH_TIMEOUT_MS`). */
+  timeoutMs?: number;
 }
+
+/**
+ * 결제 요청 타임아웃(결제 3-2a T1-c). 서버는 토스 호출을 기다리므로 기본 30초로는 응답 전에 끊긴다.
+ * 서버 토스 타임아웃: 발급·승인 65초, 조회 30초.
+ * - 첫 결제 확인(checkout confirm): 발급 65 + 승인 65 + 조회 30 = 160초 → 180초
+ * - 재결제(retry)·카드 변경 확인·해지 취소(due_now 즉시 갱신): 승인 65 + 조회 30 = 95초(카드 변경은 발급 65 + 저장) → 120초
+ */
+export const BILLING_CHECKOUT_CONFIRM_TIMEOUT_MS = 180_000;
+export const BILLING_CHARGE_TIMEOUT_MS = 120_000;
 
 /**
  * 결제 Phase 2 API 공통 요청(`docs/API_SPEC.md` "결제·구독 Phase 2"). 기존 `billingStatus`·`deleteUnconsentedAccount`와 같은
@@ -40,6 +51,7 @@ export async function requestBillingJson<T>({
   auth,
   fallbackMessage,
   isValid,
+  timeoutMs,
 }: BillingJsonRequest<T>): Promise<{ status: number; data: T }> {
   const headers: Record<string, string> = {};
   if (auth) Object.assign(headers, await getAuthHeaders());
@@ -49,7 +61,7 @@ export async function requestBillingJson<T>({
     method,
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    signal: createTimeoutSignal(),
+    signal: createTimeoutSignal(timeoutMs),
   });
 
   const parsed: unknown = await response.json().catch(() => null);

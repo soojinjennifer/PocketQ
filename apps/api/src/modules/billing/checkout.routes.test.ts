@@ -280,7 +280,7 @@ describe("③ 결제 거절 → incomplete → retry", () => {
     expect(failed.status).toBe(200);
     expect(failed.body).toEqual({
       outcome: "payment_failed",
-      failure: { code: "REJECT_CARD_COMPANY", message: "결제 승인이 거절되었습니다." },
+      failure: { code: "REJECT_CARD_PAYMENT", message: "한도초과 혹은 잔액부족으로 결제에 실패했습니다." },
       card: { company: "현대", numberMasked: "****123*" },
     });
     expect(h.store.subscriptions()[0]?.status).toBe("incomplete");
@@ -292,7 +292,7 @@ describe("③ 결제 거절 → incomplete → retry", () => {
     expect(preview.body.retry).toEqual({
       available: true,
       card: { company: "현대", numberMasked: "****123*" },
-      lastFailureMessage: "결제 승인이 거절되었습니다.",
+      lastFailureMessage: "한도초과 혹은 잔액부족으로 결제에 실패했습니다.",
       consentRequired: false,
     });
 

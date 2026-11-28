@@ -13,7 +13,7 @@ import type {
   GuardianConsentRequestResponse,
   GuardianConsentStatus,
 } from "shared-types";
-import { isRecord, requestBillingJson } from "./billingRequest";
+import { BILLING_CHARGE_TIMEOUT_MS, BILLING_CHECKOUT_CONFIRM_TIMEOUT_MS, isRecord, requestBillingJson } from "./billingRequest";
 
 const AGE_DECLARATIONS: readonly AgeDeclaration[] = ["adult_19_plus", "minor_under_19"];
 const OUTCOMES: readonly CheckoutOutcome[] = [
@@ -151,6 +151,7 @@ export async function confirmCheckout(body: CheckoutConfirmRequest): Promise<Che
     auth: true,
     fallbackMessage: "결제 결과를 확인하지 못했어요.",
     isValid: isCheckoutResult,
+    timeoutMs: BILLING_CHECKOUT_CONFIRM_TIMEOUT_MS,
   });
   return data;
 }
@@ -164,6 +165,7 @@ export async function retryCheckout(body: CheckoutRetryRequest): Promise<Checkou
     auth: true,
     fallbackMessage: "결제를 다시 시도하지 못했어요.",
     isValid: isCheckoutResult,
+    timeoutMs: BILLING_CHARGE_TIMEOUT_MS,
   });
   return data;
 }
