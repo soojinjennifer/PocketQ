@@ -13,6 +13,9 @@ import { createDefaultBillingDeps, type BillingPhase2Deps } from "./modules/bill
 import { createCheckoutRouter } from "./modules/billing/checkout.router";
 import { createGuardianConsentRouter } from "./modules/billing/guardianConsent.router";
 import { createGuardianPublicRouter } from "./modules/billing/guardianPublic.router";
+import { createAdminBillingRouter } from "./modules/billing/adminBilling.router";
+import { createInternalBillingRouter } from "./modules/billing/internalBilling.router";
+import { createSubscriptionRouter } from "./modules/billing/subscription.router";
 import { createChatRouter } from "./modules/chat/chat.router";
 import { createDiagnosisRouter } from "./modules/diagnosis/diagnosis.router";
 import { healthRouter } from "./modules/health/health.router";
@@ -68,6 +71,10 @@ export function createApp(
   app.use("/api", createCheckoutRouter(billing));
   app.use("/api", createGuardianConsentRouter(billing));
   app.use("/api", createGuardianPublicRouter(billing));
+  app.use("/api", createSubscriptionRouter(billing));
+  // 결제 Phase 3: 정기 작업(CRON_SECRET)·관리자 환불. /api 밖 경로(L1 §8).
+  app.use(createInternalBillingRouter(billing));
+  app.use(createAdminBillingRouter(billing));
 
   app.use(errorHandler);
 

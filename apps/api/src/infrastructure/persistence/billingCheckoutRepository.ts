@@ -24,7 +24,9 @@ export type CheckoutSessionStatus =
   | "superseded"
   | "expired";
 
-export type PaymentOrderStatus = "pending" | "paid" | "failed" | "unknown" | "canceled" | "partial_canceled";
+/** duplicate(3단계): 토스는 승인했지만 같은 기간에 이미 승인된 주문이 있음 → 자동 전액 취소 대상. */
+export type PaymentOrderStatus = "pending" | "paid" | "failed" | "unknown" | "canceled" | "partial_canceled" | "duplicate";
+export type CheckoutSessionKind = "initial" | "retry_new_card" | "card_change";
 export type PaymentOrderKind = "initial" | "renewal" | "retry";
 
 export interface PlanRecord {
@@ -79,8 +81,11 @@ export interface PaymentOrderRecord {
 export interface CheckoutSessionRecord {
   id: string;
   userId: string;
-  consentId: string;
-  kind: "initial" | "retry_new_card";
+  /** 카드 변경 세션(3단계)은 결제 동의가 아니므로 null. */
+  consentId: string | null;
+  kind: CheckoutSessionKind;
+  /** 카드 변경 대상 구독(kind card_change). */
+  targetSubscriptionId: string | null;
   status: CheckoutSessionStatus;
   authKeyHash: string | null;
   billingMethodId: string | null;
@@ -220,6 +225,8 @@ export interface BillingCheckoutRepository {
   takeOverStaleSession(id: string, userId: string, authKeyHash: string, staleBefore: Date): Promise<CheckoutSessionRecord | null>;
   updateSession(id: string, patch: SessionPatch): Promise<void>;
   updateSessionsForOrder(orderUuid: string, patch: { status: CheckoutSessionStatus; result: CheckoutResult }): Promise<void>;
+  /** 카드 변경 세션(kind card_change, consent 없음, 3단계). 23505(열린 세션 1개)면 conflict. */
+  createCardChangeSession(input: { userId: string; targetSubscriptionId: string; expiresAt: Date }): Promise<{ session: CheckoutSessionRecord } | { conflict: true }>;
 }
 
 export const CHECKOUT_SETTINGS_TTL_MS = 60_000;
@@ -235,7 +242,8 @@ const SESSION_STATUSES: readonly CheckoutSessionStatus[] = [
   "superseded",
   "expired",
 ];
-const ORDER_STATUSES: readonly PaymentOrderStatus[] = ["pending", "paid", "failed", "unknown", "canceled", "partial_canceled"];
+export const ORDER_STATUSES: readonly PaymentOrderStatus[] = ["pending", "paid", "failed", "unknown", "canceled", "partial_canceled", "duplicate"];
+const SESSION_KINDS: readonly CheckoutSessionKind[] = ["initial", "retry_new_card", "card_change"];
 
 export function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23505";
@@ -282,9 +290,23 @@ function isCheckoutResult(value: unknown): value is CheckoutResult {
 
 const SUBSCRIPTION_COLUMNS = "id,user_id,plan_id,provider,status,billing_method_id,current_period_end";
 const ORDER_COLUMNS = "id,order_id,user_id,subscription_id,kind,period_start,period_end,amount,order_name,status,created_at";
+/** 2단계 세션 컬럼. 3단계 컬럼(target_subscription_id)은 카드 변경 전용 조회에서만 읽는다(3단계 SQL 미적용 DB에서도 2단계가 돈다). */
 const SESSION_COLUMNS =
   "id,user_id,consent_id,kind,status,auth_key_hash,billing_method_id,subscription_id,payment_order_id,result,expires_at,created_at,updated_at";
+export const CARD_CHANGE_SESSION_COLUMNS = `${SESSION_COLUMNS},target_subscription_id`;
 const METHOD_COLUMNS = "id,user_id,billing_key_encrypted,card_company,card_number_masked,card_type,status";
+
+export function mapSubscriptionRow(row: Record<string, unknown>): SubscriptionRecord {
+  return mapSubscription(row);
+}
+
+export function mapOrderRow(row: Record<string, unknown>): PaymentOrderRecord {
+  return mapOrder(row);
+}
+
+export function mapSessionRow(row: Record<string, unknown>): CheckoutSessionRecord {
+  return mapSession(row);
+}
 
 function mapSubscription(row: Record<string, unknown>): SubscriptionRecord {
   return {
@@ -319,8 +341,9 @@ function mapSession(row: Record<string, unknown>): CheckoutSessionRecord {
   return {
     id: requireStr(row["id"], "billing_checkout_sessions.id"),
     userId: requireStr(row["user_id"], "billing_checkout_sessions.user_id"),
-    consentId: requireStr(row["consent_id"], "billing_checkout_sessions.consent_id"),
-    kind: oneOf<"initial" | "retry_new_card">(row["kind"], ["initial", "retry_new_card"], "billing_checkout_sessions.kind"),
+    consentId: str(row["consent_id"]),
+    kind: oneOf(row["kind"], SESSION_KINDS, "billing_checkout_sessions.kind"),
+    targetSubscriptionId: str(row["target_subscription_id"]),
     status: oneOf(row["status"], SESSION_STATUSES, "billing_checkout_sessions.status"),
     authKeyHash: str(row["auth_key_hash"]),
     billingMethodId: str(row["billing_method_id"]),
@@ -800,6 +823,27 @@ export function createBillingCheckoutRepository(
         .update(sessionPatchRow(patch))
         .eq("payment_order_id", orderUuid);
       if (error) throw error;
+    },
+
+    async createCardChangeSession(input) {
+      const { data, error } = await getClient()
+        .from("billing_checkout_sessions")
+        .insert({
+          user_id: input.userId,
+          consent_id: null,
+          kind: "card_change",
+          status: "started",
+          target_subscription_id: input.targetSubscriptionId,
+          expires_at: input.expiresAt.toISOString(),
+        })
+        .select(CARD_CHANGE_SESSION_COLUMNS);
+      if (error) {
+        if (isUniqueViolation(error)) return { conflict: true };
+        throw error;
+      }
+      const row = Array.isArray(data) && data.length > 0 ? asRow(data[0]) : null;
+      if (!row) throw new Error("[billingCheckoutRepository] 카드 변경 세션을 만들지 못했습니다.");
+      return { session: mapSession(row) };
     },
   };
 }

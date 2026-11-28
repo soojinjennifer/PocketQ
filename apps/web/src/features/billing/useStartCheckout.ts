@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import type { CheckoutStartResponse } from "shared-types";
 import { startCheckout } from "../../shared/api/billingCheckout";
 import { billingErrorMessage, isStepChangingError } from "./billingErrors";
-import { loadTossPayments } from "./tossSdk";
+import { openTossBillingAuth } from "./openTossBillingAuth";
 
 export type StartCheckoutStatus = "idle" | "starting" | "sdkFailed";
 
@@ -24,13 +24,8 @@ export function useStartCheckout(onStepChanged: () => void): {
 
   const openSdk = useCallback(async (session: CheckoutStartResponse) => {
     try {
-      const toss = await loadTossPayments(session.clientKey);
       // 결제창으로 이동하면 이 페이지를 떠난다. 사용자가 창을 닫으면(USER_CANCEL 등) reject → 다시 누를 수 있게 idle.
-      await toss.payment({ customerKey: session.customerKey }).requestBillingAuth({
-        method: "CARD",
-        successUrl: session.successUrl,
-        failUrl: session.failUrl,
-      });
+      await openTossBillingAuth(session);
       setStatus("idle");
     } catch {
       setStatus("sdkFailed");

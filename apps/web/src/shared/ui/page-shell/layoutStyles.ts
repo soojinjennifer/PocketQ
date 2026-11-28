@@ -27,3 +27,18 @@ export const HEADLINE = "text-label-primary text-[17px] leading-[22px] font-[590
  * 문단 안 텍스트 링크의 44px 히트 영역(Stage QA LOW). 위아래 음수 여백으로 줄 높이(20px)는 그대로 둔다 — 44 − 2×12 = 20.
  */
 export const INLINE_LINK_TOUCH = "inline-flex min-h-11 items-center -my-3";
+
+/** 넓은 콘텐츠 폭(Figma 1040px — 보호자 동의 두 칸, 구독 결제 BILL-8A 콘텐츠). */
+export const WIDE_CONTENT = "w-full max-w-[1040px]";
+
+/**
+ * 같은 폭 두 칸(Figma 8A `Cards` 512 + 16 + 512, 보호자 동의 `490:258`). `lg`(1024) 미만은 1열 — DOM 순서가 읽기 순서다.
+ * 카드 높이는 각자(`items-start`).
+ */
+export const TWO_COLUMN_EQUAL = `grid ${WIDE_CONTENT} grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start`;
+
+/** Title 3(20/25 590) primary — 화면 안 섹션 제목(구독 결제 "구독 관리" `<h2>`). */
+export const TITLE3 = "text-label-primary text-[20px] leading-[25px] font-[590]";
+
+/** Footnote(13/18 Regular) secondary — 카드 아래 안내 문구(BILL-8D·BILL-11). */
+export const FOOTNOTE = "text-label-secondary text-[13px] leading-[18px]";

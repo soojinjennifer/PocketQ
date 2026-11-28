@@ -1,7 +1,10 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import emailIcon from "../../../assets/icons/email.svg";
 
-type ModalIcon = "check" | "email" | "error";
+type ModalIcon = "check" | "email" | "error" | "warning";
+
+/** 2버튼 레이아웃에서 취소 버튼 글자 톤. */
+type ModalCancelTone = "muted" | "action";
 
 interface ModalProps {
   /** `content`가 제공되면 아이콘 원은 렌더링되지 않으므로 이 경우 생략할 수 있다. */
@@ -30,7 +33,25 @@ interface ModalProps {
    * 취소 버튼이 없으므로 `"action"`과 같게 동작한다.
    */
   initialFocus?: "action" | "cancel";
+  /**
+   * 2버튼 레이아웃의 취소 버튼 글자색. 기본값 `"muted"`는 기존 톤(`text-modal-subtitle`)을 그대로 유지한다(기존 사용처 DOM 불변).
+   * `"action"`은 Figma `Popup Type=결제`(`510:949`·`513:913`)처럼 두 버튼을 모두 `text-brand-deep`으로 그린다(결제 Phase 3 DN-2).
+   * 단일 버튼 레이아웃에서는 무시된다.
+   */
+  cancelTone?: ModalCancelTone;
 }
+
+const ICON_BACKGROUND: Record<ModalIcon, string> = {
+  check: "bg-brand",
+  email: "bg-brand",
+  error: "bg-accent-orange",
+  warning: "bg-brand",
+};
+
+const CANCEL_TONE_STYLE: Record<ModalCancelTone, string> = {
+  muted: "text-modal-subtitle",
+  action: "text-brand-deep",
+};
 
 /**
  * Figma `Popup` 컴포넌트(node `97:363`/`97:377`/`98:203`) 실측 스타일.
@@ -42,12 +63,15 @@ interface ModalProps {
  * 기존과 동일한 단일 버튼 레이아웃을 유지한다.
  *
  * 접근성: `icon="error"`는 스크린리더에 즉시 통지되어야 하는 오류 상황이므로
- * `role="alertdialog"` + `aria-live="assertive"`를 사용하고, 그 외(check/email)는
- * 일반 `role="dialog"`를 사용한다. 대화상자의 접근 가능한 이름은 제목(`h2`)을
+ * `role="alertdialog"` + `aria-live="assertive"`를 사용한다. `icon="warning"`(Figma `504:2664`, brand 원 + 흰 "!")은
+ * 사용자 확인이 필요한 대화상자(구독 해지 확인·카드 변경 실패)라 `role="alertdialog"`만 쓰고 `aria-live`는 붙이지 않는다.
+ * 그 외(check/email)는 일반 `role="dialog"`를 사용한다.
+ * 배경 초점 차단은 Modal이 아니라 화면 틀이 맡는다 — 열린 동안 `AppPageShell inert`로 헤더·본문을 막는다. 대화상자의 접근 가능한 이름은 제목(`h2`)을
  * `aria-labelledby`로 연결하고, `content` 슬롯이 없고 `description`이 비어 있지 않을 때만 설명 문단을
  * `aria-describedby`로 연결한다(id는 `useId`로 인스턴스마다 다르다). 마운트 시 하단 주 액션(확인) 버튼으로 포커스를 이동시켜
  * 키보드/스크린리더 사용자가 즉시 다음 동작을 취할 수 있게 한다(`initialFocus="cancel"`이면 취소 버튼).
- * 제목·설명에는 `break-keep`을 걸어 한글이 어절 중간에서 줄바꿈되지 않게 한다.
+ * 제목·설명에는 `break-keep`을 걸어 한글이 어절 중간에서 줄바꿈되지 않게 한다. 설명은 `whitespace-pre-line`이라 `\n`이 있으면
+ * 그 자리에서 줄을 바꾼다(Figma 결제 팝업 8C·8F 고정 2줄). 기존 사용처 문구에는 `\n`이 없어 화면 변화가 없다.
  */
 export function Modal({
   icon,
@@ -60,10 +84,12 @@ export function Modal({
   cancelLabel,
   onCancel,
   initialFocus = "action",
+  cancelTone = "muted",
 }: ModalProps) {
   const actionButtonRef = useRef<HTMLButtonElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const isError = icon === "error";
+  const isAlert = isError || icon === "warning";
   const hasCancel = cancelLabel !== undefined && onCancel !== undefined;
   const titleId = useId();
   const descriptionId = useId();
@@ -83,7 +109,7 @@ export function Modal({
     // 화면 전체 오버레이는 `inset-0` 대신 `h-dvh` — iOS Safari 큰 뷰포트 문제(frontend.md §3-6, 결제 Phase 2 디자인 검토).
     <div className="fixed inset-x-0 top-0 z-50 flex h-dvh items-center justify-center bg-black/40">
       <div
-        role={isError ? "alertdialog" : "dialog"}
+        role={isAlert ? "alertdialog" : "dialog"}
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={hasDescription ? descriptionId : undefined}
@@ -97,11 +123,11 @@ export function Modal({
         <div className="flex flex-col items-center gap-3 px-6 pt-8 pb-6">
           {content ? null : (
             <div
-              className={`flex size-14 items-center justify-center rounded-full shadow-[0px_3px_0px_rgba(35,43,56,0.21),0px_8px_8px_rgba(35,43,56,0.14),0px_20px_17px_rgba(35,43,56,0.08)] ${icon === "error" ? "bg-accent-orange" : "bg-brand"}`}
+              className={`flex size-14 items-center justify-center rounded-full shadow-[0px_3px_0px_rgba(35,43,56,0.21),0px_8px_8px_rgba(35,43,56,0.14),0px_20px_17px_rgba(35,43,56,0.08)] ${icon === undefined ? "bg-brand" : ICON_BACKGROUND[icon]}`}
             >
               {icon === "check" ? (
                 <span className="text-2xl font-bold text-white">✓</span>
-              ) : icon === "error" ? (
+              ) : icon === "error" || icon === "warning" ? (
                 <span className="text-2xl font-bold text-white">!</span>
               ) : (
                 <img src={emailIcon} className="size-[19px]" alt="" />
@@ -110,7 +136,7 @@ export function Modal({
           )}
           <h2 id={titleId} className="text-label-primary text-center text-[19px] font-bold break-keep">{title}</h2>
           {content ?? (
-            <p id={hasDescription ? descriptionId : undefined} className="text-modal-subtitle text-center text-sm break-keep">
+            <p id={hasDescription ? descriptionId : undefined} className="text-modal-subtitle text-center text-sm break-keep whitespace-pre-line">
               {description}
             </p>
           )}
@@ -131,7 +157,7 @@ export function Modal({
               ref={cancelButtonRef}
               type="button"
               onClick={onCancel}
-              className="text-modal-subtitle outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 flex-1 py-[15px] text-center text-[17px] font-semibold"
+              className={`${CANCEL_TONE_STYLE[cancelTone]} outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 flex-1 py-[15px] text-center text-[17px] font-semibold`}
             >
               {cancelLabel}
             </button>

@@ -66,6 +66,9 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 | `BILLING_WEB_ORIGIN` | `https://pocketq.groundmoyo.com` | successUrl·failUrl·보호자 링크의 origin(끝 슬래시 없음) |
 | `GUARDIAN_NOTIFIER` | **설정하지 않음** | 운영 메일 발송 업체(Q19) 확정 전까지 비운다 → 만 19세 미만 보호자 동의 요청은 503. `dev-outbox`는 운영에서 무시된다 |
 | `TRUST_PROXY_HOPS` | **결제를 열기 전 필수** — Render 홉 수 확인 후 정수(아래 "결제 열기" 2단계) | 비우면 기존 동작(trust proxy 미설정): `req.ip`가 Render 프록시 IP가 되어 ① 정기결제·보호자 동의 증빙 IP가 프록시 IP로 기록되고 ② 보호자 공개 링크 IP 제한(20회/10분)을 모든 이용자가 함께 써 한 사람의 시도로 다른 보호자가 429를 받는다. 결제 env가 유효한데 비어 있으면 서버가 기동 시 경고 1회(`[billing] … TRUST_PROXY_HOPS가 없습니다`) |
+| `CRON_SECRET` | **결제 3단계 적용 시 설정**(아래 "결제·구독 Phase 3-1 적용") | `/internal/billing/*` 호출 시크릿(Bearer). 비우면 내부 작업 엔드포인트는 503. Cron Job에도 같은 값 |
+| `BILLING_ADMIN_TOKEN` / `BILLING_ADMIN_USER_IDS` | **설정하지 않음(= 관리자 환불 닫힘)** | 관리자 수동 환불용 `X-Admin-Token` 값 / 관리자 사용자 id 허용 목록(쉼표 구분). 둘 다 있어야 열린다 |
+| `BILLING_RENEWALS_ENABLED` | **설정하지 않음(= 정기결제 닫힘)** | 정확히 `true`일 때만 켠다. 켜도 DB `renewals_enabled = true`·`renewal_dry_run = false`가 필요하다(아래 "정기결제 켜기") |
 
 ### `pocketq-web` (Static Site)
 
@@ -263,6 +266,139 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
 
 - 응답 유실(타임아웃·토스 5xx)은 결제를 실패로 단정하지 않고 주문을 `unknown`으로 둔 뒤 토스 주문 조회로 확인한다. 같은 사용자가 다음에 미리보기·결제·재결제를 부르면 다시 조회하며, 생성 5분이 지나도 토스에 결제가 없으면 실패로 정리한다. 서버가 응답 직후 죽어 남은 주문의 주기적 대사는 3단계 범위다.
 - 로그에 `운영 확인 필요`가 찍히면(토스는 승인인데 주문이 실패로 기록됨 등) Supabase에서 해당 `order_id`의 `payment_orders`·`payment_attempts`와 토스 개발자센터 결제 내역을 대조한다.
+
+## 결제·구독 Phase 3-1 적용 (L1_BILLING §9 Phase 3 — 해지·카드 변경·결제내역·정기결제)
+
+**오너만 적용한다.** 개발자는 파일만 만든다. 3단계 코드는 **정기결제·관리자 환불이 기본 닫힘**이다 — 이 절의 순서대로 적용해도 `BILLING_RENEWALS_ENABLED`·`CRON_SECRET`·`BILLING_ADMIN_TOKEN`을 넣기 전에는 청구도 환불도 일어나지 않는다. 계획: `.omc/plans/billing_phase3.md`(오너 결정 §11).
+
+> **순서 고정: SQL 먼저, API 나중.** 3단계 API는 새 컬럼·RPC를 호출한다. SQL 없이 API만 배포하면 해지·카드 변경·결제내역이 실패하고, 결제가 열려 있으면 첫 결제 정산도 영향을 받는다. P0 → 스키마 → verify → API 배포 순으로 한다.
+
+### 적용 순서
+
+1. **P0 사전 점검**(스키마 적용 **전**): `supabase/checks/billing_phase3_verify.sql`의 P0 블록 실행. 같은 `(subscription_id, period_start)`에 failed가 아닌 주문이 2건 이상인 묶음 — **기대: 0행**. 1행 이상이면 멈추고 원인을 확인한다(스키마 파일도 같은 검사를 안에서 하고, 걸리면 `23505`로 전체 롤백한다).
+2. **스키마**: `supabase/migrations/20261208000000_billing_phase3_schema.sql`을 SQL Editor에 붙여넣어 실행(한 트랜잭션, 재실행 안전). 1·2단계 파일은 고치지 않는다.
+   - `payment_orders` 컬럼 7개(`payment_key`·`receipt_url`·`approved_amount`·`canceled_amount`·`last_checked_at`·`recheck_until`·`attention`), 상태에 `duplicate` 추가
+   - **G2**: 1단계 제약 `payment_orders_subscription_period_key unique (subscription_id, period_start)`를 지우고 부분 고유 인덱스 `payment_orders_one_effective_per_period`(`where status not in ('failed','duplicate')`)로 교체 — past_due 재결제가 같은 기간을 다시 사는 것을 허용하되, 효력 있는 주문은 기간당 1건을 유지한다
+   - `subscriptions` 컬럼 3개(`cancel_source`·`last_renewal_failed_at`·`refunded_at`)와 갱신 대상 인덱스, `billing_methods.deleted_at`, `billing_checkout_sessions.target_subscription_id`(카드 변경 세션 `kind = 'card_change'`, `consent_id` null 허용)
+   - `billing_settings.renewals_enabled`(기본 `false`)·`renewal_dry_run`(기본 `true`) — **적용해도 정기결제는 시작되지 않는다**
+   - 새 테이블 `billing_job_leases`·`payment_refunds`(RLS on, 권한은 service_role만), RPC 13개(service_role만 실행, security definer)
+3. **검증**: 같은 파일의 V1~V10을 블록별로 실행하고 기대값과 비교한다(V5~V9는 `<회원 uuid>`를 **진행 중 구독이 없는 실제 회원 1명**의 id로 바꿔 실행, 모두 rollback. 오류가 나면 `rollback;`을 한 번 더 실행).
+   - V1 새 컬럼 **14행** / V2 `renewals_enabled = false`, `renewal_dry_run = true` / V3 새 테이블 2개 `rls_on = true`·`auth_any = false`·`anon_any = false`·`policies = 0`, RPC 13행 모두 `auth_exec = false`·`anon_exec = false`·`service_exec = true`·`security_definer = true`, 제약 `payment_orders_subscription_period_key` 0행·인덱스 `payment_orders_one_effective_per_period` 1행
+   - V4 authenticated로 RPC·새 테이블 → 각각 `42501` / V5 failed 주문과 같은 기간의 새 주문은 들어가고, 같은 기간에 paid가 있을 때 두 번째 효력 주문(`verify-p3-0003`)은 `23505`
+   - V6 갱신 claim: `not_due`(결제일 01:00) → `claimed`(03:00) → `existing`(같은 주문) → 해지 뒤 `canceled`
+   - V7 lease: `true` → `false` → `false`(잡은 사람이 아님) → `true` → `true` / V8 만료 스윕: 진행 중 주문이 있으면 0행 → 주문 정리 뒤 1행 → 재실행 0행
+   - V9 해지 취소: 기간이 지나면 `period_ended`, 미성년·승인 동의 없음이면 `guardian_missing` / V10 `profiles_select_own` 1행
+4. **환경변수**(`pocketq-api`, 이름만 — 값은 대시보드에만 넣는다, 저장소·채팅·로그 금지). `render.yaml`에 `sync: false`로 선언하지 않았다면 대시보드에서 직접 추가한다.
+
+   | 변수 | 값 | 비고 |
+   |---|---|---|
+   | `CRON_SECRET` | 무작위 base64url 32바이트 | `/internal/billing/*` 호출 시크릿. 비우면 내부 엔드포인트는 503(닫힘). 생성: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. Cron Job에도 같은 값을 넣는다 |
+   | `BILLING_ADMIN_TOKEN` | 무작위 값 | 관리자 환불의 `X-Admin-Token`. 비우면 관리자 API 닫힘(401) |
+   | `BILLING_ADMIN_USER_IDS` | 오너 계정의 Supabase user id(쉼표 구분) | 비우면 관리자 API 닫힘. 토큰·허용 목록·관리자 JWT가 **모두** 있어야 환불된다 |
+   | `BILLING_RENEWALS_ENABLED` | **설정하지 않음(= 닫힘)** | 정확히 `true`일 때만 켠다. 켜는 시점은 아래 "정기결제 켜기" |
+   | `TRUST_PROXY_HOPS` | **필수 확인** — Render 홉 수(보통 `1`, 2단계 "결제 열기" 2단계와 같은 값) | `/internal/billing/*`·`/admin/billing/refund`는 인증 **실패**만 IP별로 센다(분당 30회·20회 초과 → 429). 올바른 시크릿·토큰 호출은 실패 횟수와 상관없이 막히지 않는다. 다만 미설정이면 `req.ip`가 Render 프록시 IP라 실패 카운터를 모든 호출자가 공유하고 로그·증빙 IP도 프록시 IP가 된다. **3단계 배포 전에 값이 들어 있는지 확인**한다 |
+
+   정기결제가 실제로 청구하려면 기존 결제 env(`BILLING_CHECKOUT_ENABLED=true`·토스 키·`BILLING_ENCRYPTION_KEY`·`BILLING_WEB_ORIGIN`)도 유효해야 한다. 관리자 환불·카드 변경도 마찬가지다.
+5. **API 배포**(`pocketq-api`): 이 시점에는 `BILLING_RENEWALS_ENABLED`를 넣지 않는다. 확인:
+   - 로그인한 계정의 토큰으로 `GET /api/billing/subscription` → `200`, 구독이 없는 계정은 `provider: null`
+   - `CRON_SECRET` 설정 후 `POST /internal/billing/tick` → `200`, `ran: true`, `renewals.enabled: false`(아래 "tick 호출 확인")
+6. **웹 배포**(`pocketq-web`): 3-1 웹(구독 관리·해지·카드 변경·결제내역)이 완료된 뒤.
+
+### tick 호출 확인
+
+```bash
+curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" https://pocketq-api.groundmoyo.com/internal/billing/tick
+```
+
+기대 응답(구독이 없을 때): `{"ran":true,"leaseHeld":false,"reconcile":{"checked":0,"fixed":0},"expired":0,"renewals":{"due":0,"charged":0,"failed":0,"unknown":0,"skipped":0,"dryRun":true,"enabled":false}}`. 시크릿이 틀리면 `401`(같은 IP에서 분당 30회를 넘게 틀리면 `429`), `CRON_SECRET` 미설정이면 `503`. 시크릿을 먼저 확인하므로 올바른 시크릿의 호출은 429를 받지 않는다. 같은 호출을 동시에 두 번 보내면 하나는 `{"ran":false,"leaseHeld":true,…}`를 받는다(정상). **셸에서 `.env`를 source하지 않는다**(`$CRON_SECRET`은 현재 셸에 직접 넣거나 대시보드 값을 붙여 넣는다).
+
+### Render 유료 인스턴스 + Cron Job (오너, 12/30 전 — Q14 기한 12/11)
+
+1. **`pocketq-api`를 유료 인스턴스로 바꾼다**(대시보드 → Settings → Instance Type). Free는 15분 동안 요청이 없으면 잠들어, 정기 작업 호출·카드 등록창 복귀 직후 confirm·토스 응답 대기가 콜드스타트(수십 초)에 걸린다. 가격·인스턴스 종류는 Render 요금 페이지에서 확인한다(**확인 필요**).
+2. **Cron Job 생성**(대시보드 → New → Cron Job, 또는 `render.yaml` 끝의 주석 예시를 풀어 Blueprint로):
+   - 이름 `pocketq-billing-tick`, 리전 `singapore`, 스케줄 `*/10 * * * *`(**UTC 기준**, 10분마다라 시차 영향 없음)
+   - 명령: `curl -fsS --max-time 120 -X POST -H "Authorization: Bearer $CRON_SECRET" "$BILLING_TICK_URL"`
+   - 환경변수 `CRON_SECRET`(= `pocketq-api`와 같은 값)·`BILLING_TICK_URL`(= `https://pocketq-api.groundmoyo.com/internal/billing/tick`)
+   - 생성 뒤 Trigger Run으로 한 번 실행해 로그가 `"ran":true`인지 본다. Cron Job의 최소 과금·재시도 정책은 Render 문서에서 확인한다(**확인 필요**).
+3. tick은 lease(TTL 10분)와 멱등 RPC로 중복·겹침 호출이 무해하다. 보조 스케줄러(Supabase pg_cron + pg_net 1시간마다)는 선택이며, 플랜별 제공 여부를 확인한 뒤 같은 엔드포인트를 부르게 한다(**확인 필요**, 설정은 오너가 SQL Editor에서).
+4. **알림**: 1차 채널은 Render 로그다. `pocketq-api` Logs 알림 규칙을 `[billing-alert]` 접두사로 건다. 종류: `renewal_missed`·`renewal_system_failure`·`renewal_no_card`·`renewal_guardian_missing`·`duplicate_paid`·`duplicate_refund_failed`·`duplicate_refund_pending`·`refund_unresolved_released`·`paid_unapplied`·`period_mismatch`·`orphan_billing_key`·`job_failed`·`amount_mismatch`. 한 줄 JSON이고 키·토큰·전체 이메일은 들어 있지 않다. 관리자 환불은 `[billing-admin]` 로그가 남는다.
+
+### 정기결제 켜기 (오너, 1/27~28 dry-run → 1/29 실제 청구)
+
+갱신 청구는 아래 **네 가지가 모두** 참일 때만 일어난다. 하나라도 아니면 `tick` 응답이 `renewals.enabled: false`, `due: 0`이다.
+
+1. env `BILLING_RENEWALS_ENABLED=true`
+2. env 결제 설정 유효(`BILLING_CHECKOUT_ENABLED=true`·토스 키·`BILLING_ENCRYPTION_KEY`·`BILLING_WEB_ORIGIN`)
+3. DB `billing_settings.renewals_enabled = true`
+4. DB `billing_settings.renewal_dry_run = false` (true면 dry-run: 대상만 세고 청구하지 않는다)
+
+청구 시도 시각은 결제일 03:00 KST 이후다(`next_billing_at + 3시간`). 12/30 첫 결제자의 첫 갱신은 **1/30 03:00**이다. 12/29(최종 점검일)에 결제한 사람이 있으면 그 사람은 **1/29 03:00**이므로, 켜는 시점은 **가장 이른 대상의 03:00보다 앞**이어야 한다.
+
+| 시점 | 작업 | 확인 |
+|---|---|---|
+| 12/29 | tick 연결(대사·만료만). 스위치는 모두 닫힘 | tick 응답 `renewals.enabled: false`, `reconcile`·`expired`가 숫자 |
+| 1/27 | env `BILLING_RENEWALS_ENABLED=true` 추가 → 재배포. SQL Editor에서 `update billing_settings set renewals_enabled = true;`(**`renewal_dry_run`은 true 그대로**) | tick 응답 `renewals.enabled: true`, `dryRun: true`, `charged: 0`. Logs에 `[billing-renewal] dry-run 대상 구독 …` |
+| 1/27~28 | dry-run 결과 검토. `due`는 **이미 청구 시각(결제일 03:00)이 지난 구독만** 센다 — 이날은 0일 수 있다. 예정 목록은 SQL로 직접 본다: `select id, next_billing_at, current_period_end, billing_anchor_day from subscriptions where provider = 'toss' and status = 'active' order by next_billing_at;` | 가장 이른 `next_billing_at`·금액(`plans.amount` 27,000원)이 기대와 일치, 해지 예약·past_due 구독은 목록에 없음 |
+| 1/29(가장 이른 대상의 03:00 전) | `update billing_settings set renewal_dry_run = false;` → 60초 안에 반영 | 다음 tick 응답 `dryRun: false` |
+| 첫 대상 03:00 이후 | **실시간 모니터링**(오너). tick 응답·Logs 확인 | `charged`가 대상 수와 같고 `failed`·`unknown` 0, 해당 사용자 `GET /api/billing/subscription`의 `nextBillingDate`가 한 달 뒤. 실패하면 `past_due`(결제일 24:00까지 이용)로 바뀌고 자동 재시도는 없다 |
+
+주의: 갱신 실패 시 시스템 원인(NOT_FOUND 등)은 자동 재시도 없이 `past_due` + `[billing-alert] renewal_system_failure`다. 자동 재시도 여부는 결정 대기(DQ-8, 기한 1/8).
+
+### 긴급 중지·롤백
+
+- **갱신 즉시 중지**: SQL Editor에서 `update billing_settings set renewals_enabled = false;` — 서버 캐시 60초 안에 반영. 또는 env `BILLING_RENEWALS_ENABLED`를 지우고 재배포. 이미 claim된 주문은 대사가 조회로 마무리하며 재청구하지 않는다.
+- **주의(env 결제 설정)**: `BILLING_CHECKOUT_ENABLED`를 지우면 구독 신청뿐 아니라 **갱신·카드 변경·관리자 환불·토스 조회가 모두 멈춘다**(토스 클라이언트를 만들지 않는다). 해지·결제내역 조회·만료 스윕은 계속 동작한다. 결제 신청만 막고 싶으면 `update billing_settings set checkout_opens_at = null;`을 쓴다(갱신은 영향 없음).
+- **내부 작업 전체 중지**: `CRON_SECRET`을 지우고 재배포하면 `/internal/billing/*`가 503이 되어 대사·만료·갱신이 모두 멈춘다.
+- **관리자 환불 닫기**: `BILLING_ADMIN_TOKEN` 또는 `BILLING_ADMIN_USER_IDS`를 지운다.
+- **API 롤백**(2단계 코드로 되돌리기): SQL은 추가 위주라 2단계 코드가 새 컬럼을 무시하므로 안전하다. 단, 2단계 코드는 `duplicate` 상태를 모른다 — 먼저 `select count(*) from payment_orders where status = 'duplicate';`가 **0**인지 확인한다. 0이 아니면 해당 주문의 환불·정리를 끝낸 뒤 롤백한다.
+- **G2 원복 SQL**(1단계 unique 제약 복원 — 2단계 코드로 되돌리고 같은 기간 이중 주문 방어를 DB에 다시 맡길 때만. 보통은 필요 없다):
+
+  ```sql
+  -- 사전 점검: 같은 (subscription_id, period_start) 행이 2건 이상이면 제약을 만들 수 없다 — 기대: 0행
+  select subscription_id, period_start, count(*) as orders, array_agg(status) as statuses
+  from payment_orders
+  group by subscription_id, period_start
+  having count(*) > 1;
+
+  -- 0행일 때만 실행(past_due 재결제로 failed + paid가 같은 기간에 있으면 0행이 나오지 않는다 — 그 행은 오너 판단 없이 지우지 않는다)
+  begin;
+  drop index if exists payment_orders_one_effective_per_period;
+  alter table payment_orders
+    add constraint payment_orders_subscription_period_key unique (subscription_id, period_start);
+  commit;
+  ```
+
+### 운영 규칙
+
+- **`plans.amount`(월 27,000원)를 수정하지 않는다 — 가격 변경 절차가 생기기 전까지 금지(위험 R6).** 갱신 금액은 청구 시점의 `plans.amount`라, 값을 바꾸면 고지·재동의 없이 다음 갱신부터 새 금액이 청구된다. 가격을 바꿔야 하면 먼저 갱신을 멈추고(`renewals_enabled = false`) 고지·재동의 절차(L1 Q8)를 정한 뒤 진행한다.
+- 관리자 환불은 UI 없이 `POST /admin/billing/refund`(`docs/API_SPEC.md` § 결제·구독 Phase 3-1)로만 한다. 환불 금액 계산·청약철회 기간 같은 정책 의존부는 3-3(Q2 결정 뒤)이다.
+- **환불이 `unknown`(또는 `requested`)에 멈췄을 때** — 아래 "런북: 미확정 환불"
+- 로그에 `[billing-alert] paid_unapplied`가 찍히면(토스는 승인인데 주문 반영 실패) 해당 `order_id`를 `payment_orders`·`payment_attempts`와 토스 개발자센터 결제 내역으로 대조한다. `duplicate_paid`는 같은 기간 중복 승인이며 대사가 자동 전액 취소한다(`duplicate_refund_failed`면 수동 확인).
+
+### 런북: 미확정 환불(`payment_refunds.status`가 `requested`·`unknown`)
+
+미확정 환불은 그 주문의 잠금이다(`payment_refunds_one_open_per_order`) — 열려 있는 동안 같은 주문의 새 환불은 `409 refund_in_progress`다. 서버는 **취소를 다시 보내지 않는다**(토스 취소 API의 Idempotency-Key 지원이 확인되기 전에는 재전송이 안전하다고 증명할 수 없다). 대신 다음 순서로 저절로 정리된다.
+
+1. 같은 `idempotencyKey`로 다시 부르거나 tick(10분마다)의 대사가 토스 주문을 **조회만** 한다. 토스에 이번 금액만큼 취소가 있으면 `done`으로 반영(주문 `canceled`/`partial_canceled`, 권한 조정 포함).
+2. 환불 요청 뒤 **30분**(`REFUND_UNRESOLVED_RELEASE_MS`)이 지나도 토스에 취소가 없으면 `failed`(`error_code = 'UNRESOLVED_RELEASED'`)로 바꿔 잠금을 풀고 `[billing-alert] refund_unresolved_released`를 남긴다. 30분은 토스 호출 타임아웃(30초)의 60배이고 tick 3회 분량이다.
+3. 토스가 4xx로 거절해도 곧바로 실패로 적지 않고 먼저 조회한다(이미 취소된 결제면 `done`). 조회까지 실패하면 `unknown`으로 두고 1·2가 정리한다.
+
+오너가 할 일:
+
+- `refund_unresolved_released` 알림을 받으면 토스 개발자센터에서 그 `orderId`의 취소 내역을 확인한다. **취소가 없으면** 새 `idempotencyKey`로 `POST /admin/billing/refund`를 다시 보낸다(같은 키는 `409`). **취소가 있으면**(30분 뒤 늦게 반영된 드문 경우) 새로 보내지 말고 DB를 맞춘다 — 개발자와 함께 `billing_apply_refund`가 아닌 수동 SQL로 `payment_orders.canceled_amount`·`status`를 토스 값에 맞춘다.
+- 지금 열려 있는 환불 보기: `select id, payment_order_id, amount, status, requested_by, created_at from payment_refunds where status in ('requested','unknown') order by created_at;`
+- 중복 결제 자동 취소가 실패하면(`duplicate_refund_failed`) 그 주문은 `attention = 'duplicate_refund_failed'`로 바뀌어 **다시 자동 시도·재알림하지 않는다**. 토스에서 확인한 뒤 관리자 환불을 `entitlementAction: "none"`(구독 불변 — 같은 기간의 다른 결제가 이용 기간을 이미 주고 있다)으로 보내 처리한다. `duplicate_refund_pending`은 같은 주문에 다른 환불이 진행 중이라는 뜻이며 위 1·2가 끝나면 다음 tick에 자동 취소가 다시 시도된다.
+
+### 토스 확인 필요 (코드가 가정한 값 — 실제 문서·테스트 키로 확인 후 이 목록을 갱신)
+
+| # | 확인할 것 | 코드가 가정한 값 / 영향 |
+|---|---|---|
+| 1 | **빌링키 삭제 엔드포인트** | `DELETE /v1/billing/{billingKey}`(`tossHttpClient.ts`). 카드 변경·결제 중 저장 실패로 생긴 고아 빌링키를 지우는 데 쓴다. 틀리면 삭제가 실패하고 `[billing-alert] orphan_billing_key`만 남는다 |
+| 2 | **authKey 재사용 시 오류 코드** | 서버는 같은 authKey 재발급이 4xx로 거절되면 `auth_failed`와 "카드를 다시 등록해 주세요"로 처리한다(코드 값에 의존하지 않음). 실제 코드·상태를 확인해 fake 토스(`fakeTossClient.ts`)와 맞춘다 |
+| 3 | **결제 취소 `Idempotency-Key` 지원** | `POST /v1/payments/{paymentKey}/cancel`에 `Idempotency-Key`(= `payment_refunds.idempotency_key`)를 보낸다. 지원·재생 동작과 유효 기간이 다르면 응답 유실 시 재취소 방지 근거가 약해진다(서버는 유실 시 주문 조회로 확정하므로 이중 취소는 막지만 확인한다) |
+| 4 | 영수증 URL(`receipt.url`) 공개 범위·유효 기간 | 결제내역 `receiptUrl`로 그대로 노출한다 |
+| 5 | 테스트 키로 빌링 갱신·거절 시나리오 재현(`TossPayments-Test-Code`) | 갱신 실패·past_due 실결제 시험의 가능 범위. 서버 코드는 이 헤더를 넣지 않는다 |
+| 6 | 빌링 승인 호출 간 rate limit | 한 번에 최대 50건 순차 처리(`RENEWAL_BATCH_LIMIT`) |
 
 ## AI 키·모델 교체 (Runyour)
 

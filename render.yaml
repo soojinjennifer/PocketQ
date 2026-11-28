@@ -151,3 +151,29 @@ services:
     # 환경변수를 그대로 `--port $PORT`로 전달한다. `app/config.py`의 PORT 기본값(8000)은
     # 실제로는 uvicorn 기동에 쓰이지 않는다(이번 세션 조사로 확인 — CLI 옵션이 항상 우선).
     startCommand: uv run uvicorn app.main:app --host 0.0.0.0 --port $PORT
+
+  # ── 결제 Phase 3 정기 작업 예시(주석 — 적용하지 않음) ──────────────────────
+  # 오너 결정 DQ-2: Render Cron Job이 10분마다 `POST /internal/billing/tick`을 부른다(+ Supabase pg_cron 1시간 보조).
+  # Cron Job은 유료이며 오너가 대시보드(또는 이 블록의 주석을 풀어)로 직접 만든다. schedule은 UTC 기준이다.
+  # tick은 lease·멱등 RPC로 중복 호출이 무해하다. 갱신 청구는 pocketq-api의 BILLING_RENEWALS_ENABLED=true와
+  # DB billing_settings.renewals_enabled=true·renewal_dry_run=false가 모두 있어야 일어난다(기본 닫힘).
+  # pocketq-api에도 CRON_SECRET·BILLING_RENEWALS_ENABLED·BILLING_ADMIN_TOKEN·BILLING_ADMIN_USER_IDS를 sync: false로 추가해야 한다
+  # (값은 대시보드에서만 넣는다). pocketq-api의 plan 변경(G9, 유료 인스턴스)도 오너가 대시보드에서 한다.
+  #
+  # - type: cron
+  #   name: pocketq-billing-tick
+  #   runtime: node
+  #   region: singapore
+  #   schedule: "*/10 * * * *"
+  #   rootDir: .
+  #   buildCommand: "true"
+  #   startCommand: >-
+  #     curl -fsS --max-time 120 -X POST
+  #     -H "Authorization: Bearer $CRON_SECRET"
+  #     "$BILLING_TICK_URL"
+  #   envVars:
+  #     - key: CRON_SECRET
+  #       sync: false
+  #     - key: BILLING_TICK_URL
+  #       # 예: https://pocketq-api.groundmoyo.com/internal/billing/tick
+  #       sync: false

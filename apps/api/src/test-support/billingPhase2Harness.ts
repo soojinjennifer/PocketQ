@@ -74,7 +74,14 @@ export interface Harness {
   now(): Date;
 }
 
+export const TEST_CRON_SECRET = "test-cron-secret-VALUE-0001";
+export const TEST_ADMIN_TOKEN = "test-admin-token-VALUE-0001";
+
 export interface HarnessOptions {
+  /** env BILLING_RENEWALS_ENABLED. 하네스 기본 true(메모리 DB 스위치도 기본 열림·dry-run 아님 — 갱신 테스트용). */
+  renewalsEnabled?: boolean;
+  access?: { cronSecret: string; adminToken: string; adminUserIds: readonly string[] };
+  adminUserIds?: readonly string[];
   now?: Date;
   config?: CheckoutConfigResult;
   checkoutSettings?: CheckoutSettings | null;
@@ -99,6 +106,9 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   const deps = createBillingPhase2Deps({
     config: options.config ?? openConfig(),
     repo: store.repo,
+    ops: store.opsRepo,
+    renewalsEnabled: options.renewalsEnabled ?? true,
+    access: options.access ?? { cronSecret: TEST_CRON_SECRET, adminToken: TEST_ADMIN_TOKEN, adminUserIds: options.adminUserIds ?? [] },
     guardianRepo: store.guardianRepo,
     notifier,
     tossFactory,

@@ -122,3 +122,60 @@ describe("fakeTossClient", () => {
     expect(fake.calls.charge).toHaveLength(2);
   });
 });
+
+describe("결제 3단계 어댑터 확장(실제 호출 없음)", () => {
+  it("결제 취소: POST /v1/payments/{paymentKey}/cancel, Idempotency-Key, cancels 파싱", async () => {
+    const fetchImpl = vi.fn((_url: string | URL | Request, _init?: RequestInit) =>
+      Promise.resolve(
+        jsonResponse(200, {
+          paymentKey: "pk/1",
+          orderId: "pq_i_1",
+          status: "PARTIAL_CANCELED",
+          totalAmount: 27000,
+          cancels: [{ transactionKey: "tx-1", cancelAmount: 10000, canceledAt: "2027-01-12T10:00:00+09:00", refundableAmount: 17000 }],
+        }),
+      ),
+    );
+    const client = createTossHttpClient({ secretKey: SECRET, fetchImpl, baseUrl: "https://toss.invalid" });
+    const payment = await client.cancelPayment("pk/1", { cancelReason: "환불", cancelAmount: 10000, idempotencyKey: "refund-1" });
+    expect(payment.cancels).toEqual([{ transactionKey: "tx-1", cancelAmount: 10000, canceledAt: "2027-01-12T10:00:00+09:00" }]);
+    const [url, init] = fetchImpl.mock.calls[0] ?? [];
+    expect(url).toBe("https://toss.invalid/v1/payments/pk%2F1/cancel");
+    expect((init?.headers as Record<string, string>)["Idempotency-Key"]).toBe("refund-1");
+    expect(JSON.parse(init?.body as string)).toEqual({ cancelReason: "환불", cancelAmount: 10000 });
+  });
+
+  it("빌링키 삭제: DELETE /v1/billing/{billingKey}", async () => {
+    const fetchImpl = vi.fn((_url: string | URL | Request, _init?: RequestInit) => Promise.resolve(jsonResponse(200, {})));
+    const client = createTossHttpClient({ secretKey: SECRET, fetchImpl, baseUrl: "https://toss.invalid" });
+    await client.deleteBillingKey("BK_SECRET");
+    const [url, init] = fetchImpl.mock.calls[0] ?? [];
+    expect(url).toBe("https://toss.invalid/v1/billing/BK_SECRET");
+    expect(init?.method).toBe("DELETE");
+  });
+
+  it("fake: 같은 authKey 두 번째 발급은 400(G5), 끄면 허용", async () => {
+    const fake = createFakeTossClient();
+    await fake.client.issueBillingKey({ authKey: "A", customerKey: "c" });
+    await expect(fake.client.issueBillingKey({ authKey: "A", customerKey: "c" })).rejects.toMatchObject({ status: 400 });
+    const lenient = createFakeTossClient({ rejectReusedAuthKey: false });
+    await lenient.client.issueBillingKey({ authKey: "A", customerKey: "c" });
+    await expect(lenient.client.issueBillingKey({ authKey: "A", customerKey: "c" })).resolves.toMatchObject({ customerKey: "c" });
+  });
+
+  it("fake: 취소 멱등 재생·초과 거절·orderId별 결제 동작", async () => {
+    const fake = createFakeTossClient();
+    fake.queueChargeFor("pq_n_a", { type: "decline" });
+    await expect(fake.client.chargeBilling({ billingKey: "k", customerKey: "c", amount: 100, orderId: "pq_n_a", orderName: "n", idempotencyKey: "pq_n_a" })).rejects.toBeInstanceOf(TossApiError);
+    const paid = await fake.client.chargeBilling({ billingKey: "k", customerKey: "c", amount: 100, orderId: "pq_n_b", orderName: "n", idempotencyKey: "pq_n_b" });
+    const key = paid.paymentKey ?? "";
+    await fake.client.cancelPayment(key, { cancelReason: "r", cancelAmount: 60, idempotencyKey: "r1" });
+    await fake.client.cancelPayment(key, { cancelReason: "r", cancelAmount: 60, idempotencyKey: "r1" });
+    expect(fake.actualCancels).toBe(1);
+    await expect(fake.client.cancelPayment(key, { cancelReason: "r", cancelAmount: 60, idempotencyKey: "r2" })).rejects.toMatchObject({ status: 400 });
+    expect((await fake.client.getPaymentByOrderId("pq_n_b")).status).toBe("PARTIAL_CANCELED");
+    fake.queueCancel({ type: "timeout_after_cancel" });
+    await expect(fake.client.cancelPayment(key, { cancelReason: "r", idempotencyKey: "r3" })).rejects.toBeInstanceOf(TossNetworkError);
+    expect((await fake.client.getPaymentByOrderId("pq_n_b")).status).toBe("CANCELED");
+  });
+});

@@ -11,8 +11,9 @@ export type RetryPaymentState =
 /**
  * 첫 결제 실패(incomplete) 구독의 재결제(`POST /api/billing/retry`, L1 §4.3). 동의는 24시간 안이면 `{}`(Q-O7),
  * 미리보기 `retry.consentRequired`이거나 서버가 400 `consentRequired`를 주면(이 훅의 `consentRequired`) 동의 두 개를 받아 다시 보낸다. processing이면 같은 요청을 3초 간격 최대 10회.
+ * 결제 Phase 3: past_due 재결제(구독 관리 화면)도 같은 훅을 쓴다 — `onSettled`를 주면 결과가 정해질 때 함께 부른다(선택, 기존 사용처 불변).
  */
-export function useRetryPayment(onStepChanged: () => void) {
+export function useRetryPayment(onStepChanged: () => void, onSettled?: (result: CheckoutResult) => void) {
   const [state, setState] = useState<RetryPaymentState>({ kind: "idle" });
   const [consentRequired, setConsentRequired] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +49,7 @@ export function useRetryPayment(onStepChanged: () => void) {
           return;
         }
         setState({ kind: "settled", result: outcome.result });
+        onSettled?.(outcome.result);
       } catch (retryError) {
         if (!mountedRef.current) return;
         setState({ kind: "idle" });
@@ -59,7 +61,7 @@ export function useRetryPayment(onStepChanged: () => void) {
         inFlightRef.current = false;
       }
     },
-    [onStepChanged],
+    [onStepChanged, onSettled],
   );
 
   const dismissResult = useCallback(() => setState({ kind: "idle" }), []);

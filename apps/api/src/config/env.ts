@@ -17,6 +17,14 @@ function readOptionalNonNegativeInt(value: string | undefined): number | undefin
   return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
+function readIdList(value: string | undefined): readonly string[] {
+  if (value === undefined) return [];
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+}
+
 function readAiGateway(value: string | undefined): "runyour" | undefined {
   return value === "runyour" ? value : undefined;
 }
@@ -92,6 +100,17 @@ export const env = {
   guardianNotifier: process.env["GUARDIAN_NOTIFIER"] ?? "",
   /** 정수일 때만 `app.set("trust proxy", n)`(F8). 비우면 설정하지 않는다(기존 동작). */
   trustProxyHops: readOptionalNonNegativeInt(process.env["TRUST_PROXY_HOPS"]),
+  /**
+   * 결제 Phase 3 정기결제(갱신) 서버 스위치. 정확히 "true"일 때만 켠다(기본 닫힘). 켜도 DB `billing_settings.renewals_enabled=true`
+   * **그리고** `renewal_dry_run=false`여야 실제로 청구한다(dry-run이면 대상·금액만 기록). 대사·만료 스윕은 이 스위치와 무관하다.
+   */
+  billingRenewalsEnabled: process.env["BILLING_RENEWALS_ENABLED"] === "true",
+  /** `/internal/billing/*`(정기 작업 tick) 호출 시크릿. 비우면 내부 엔드포인트는 503(닫힘). 값은 로그에 남기지 않는다. */
+  cronSecret: process.env["CRON_SECRET"] ?? "",
+  /** 관리자 수동 환불(`/admin/billing/refund`) 토큰. 비우면 관리자 API는 닫힘(401). 값은 로그에 남기지 않는다. */
+  billingAdminToken: process.env["BILLING_ADMIN_TOKEN"] ?? "",
+  /** 관리자 사용자 id 허용 목록(쉼표 구분 UUID). 비우면 관리자 API는 닫힘. */
+  billingAdminUserIds: readIdList(process.env["BILLING_ADMIN_USER_IDS"]),
   rateLimitMax: readNumber(process.env["RATE_LIMIT_MAX"], 30),
   rateLimitWindowMs: readNumber(process.env["RATE_LIMIT_WINDOW_MS"], 60_000),
 } as const;

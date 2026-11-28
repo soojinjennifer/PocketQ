@@ -5,7 +5,7 @@ import { GuardianTermsCard } from "../../features/guardian-consent/GuardianTerms
 import { useGuardianConsent } from "../../features/guardian-consent/useGuardianConsent";
 import { Button } from "../../shared/ui/button/Button";
 import { LoadingMark } from "../../shared/ui/loading-mark/LoadingMark";
-import { PILL_TOUCH } from "../../shared/ui/page-shell/layoutStyles";
+import { PILL_TOUCH, TWO_COLUMN_EQUAL } from "../../shared/ui/page-shell/layoutStyles";
 import { PublicPageShell } from "../../shared/ui/page-shell/PublicPageShell";
 
 /**
@@ -33,7 +33,7 @@ export function GuardianConsentPage() {
         <GuardianResultView result={state.result} studentNickname={state.studentNickname} />
       ) : null}
       {state.kind === "pending" ? (
-        <div className="grid w-full max-w-[1040px] grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+        <div className={TWO_COLUMN_EQUAL}>
           <GuardianTermsCard view={state.view} />
           <GuardianDecisionForm
             minorContractNotice={state.view.minorContractNotice}

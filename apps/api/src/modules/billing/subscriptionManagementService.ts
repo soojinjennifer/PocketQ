@@ -1,0 +1,216 @@
+import type {
+  BillingSubscriptionResponse,
+  CancelSubscriptionResponse,
+  GuardianConsentStatus,
+  UndoCancelResponse,
+} from "shared-types";
+import type { BillingCheckoutRepository } from "../../infrastructure/persistence/billingCheckoutRepository";
+import type { BillingOpsRepository, ManagedSubscription } from "../../infrastructure/persistence/billingOpsRepository";
+import type { GuardianConsentRepository } from "../../infrastructure/persistence/guardianConsentRepository";
+import { AppError } from "../../shared/errors/AppError";
+import type { AuthenticatedUser } from "../../shared/types/auth-user";
+import type { CheckoutAvailability, CheckoutConfigResult } from "./checkoutAvailability";
+import type { ExpiryService } from "./expiryService";
+import { formatKstMonthDay } from "./kstTime";
+import { maskName } from "./maskers";
+import type { PaymentHistoryService } from "./paymentHistoryService";
+import type { RenewalService } from "./renewalService";
+import { kstDateOf, lastDayOf } from "./renewalRules";
+
+/**
+ * 구독 관리(8A/8B/8C, 계획 §2.4·DQ-9)·해지(DQ-5: past_due도 허용)·해지 취소(G11 보호자 동의 재확인, due_now 즉시 갱신).
+ * 결제(checkout) 스위치와 무관하게 동작한다 — 긴급 닫힘 중에도 해지·내역 조회는 사용자 권리다(위험 R8).
+ * 날짜는 모두 서버가 KST로 계산한다(DN-3). currentPeriodLastDay·usableUntilDate는 마지막 이용일(포함)이다.
+ */
+
+/** 8A 최근 결제 표시 건수(Figma 8A History Card 1행, design 사전 검토 F3-d·DN-5). */
+export const RECENT_PAYMENTS_COUNT = 1;
+const PLAN_ID = "basic_monthly";
+
+export interface SubscriptionManagementDeps {
+  repo: BillingCheckoutRepository;
+  ops: BillingOpsRepository;
+  guardianRepo: GuardianConsentRepository;
+  history: PaymentHistoryService;
+  expiry: ExpiryService;
+  renewal: RenewalService;
+  availability: CheckoutAvailability;
+  /** 카드 변경에 필요한 env(토스 키·암호화 키) 판정. DB 결제 열림과 무관(계획 §2.4). */
+  config: CheckoutConfigResult;
+  clock: () => Date;
+}
+
+export interface SubscriptionManagementService {
+  get(user: AuthenticatedUser): Promise<BillingSubscriptionResponse>;
+  cancel(user: AuthenticatedUser): Promise<CancelSubscriptionResponse>;
+  undoCancel(user: AuthenticatedUser): Promise<UndoCancelResponse>;
+}
+
+function monthDayOfLastDay(periodEnd: Date): string {
+  return formatKstMonthDay(new Date(periodEnd.getTime() - 1));
+}
+
+function cancelMessage(periodEnd: Date): string {
+  return `${monthDayOfLastDay(periodEnd)}까지 이용할 수 있고, 이후 결제는 진행되지 않아요.`;
+}
+
+export function createSubscriptionManagementService(deps: SubscriptionManagementDeps): SubscriptionManagementService {
+  const { repo, ops, guardianRepo, history, expiry, renewal, availability, config, clock } = deps;
+
+  async function lazyExpire(userId: string): Promise<void> {
+    try {
+      await expiry.expireForUser(userId);
+    } catch (error) {
+      console.error("[billing-manage] 지연 만료 처리 실패 — 요청은 계속합니다", error instanceof Error ? error.message : "unknown");
+    }
+  }
+
+  async function checkoutOpen(): Promise<boolean> {
+    try {
+      return (await availability.check()).open;
+    } catch {
+      return false;
+    }
+  }
+
+  async function guardianSummary(userId: string): Promise<BillingSubscriptionResponse["guardian"]> {
+    const profile = await repo.getProfile(userId);
+    if (profile?.ageDeclaration !== "minor_under_19") return null;
+    const latest = await guardianRepo.getLatest(userId);
+    if (!latest) return { status: "none", decidedAt: null, nameMasked: null };
+    const status: GuardianConsentStatus = latest.status;
+    return { status, decidedAt: latest.decidedAt ? latest.decidedAt.toISOString() : null, nameMasked: maskName(latest.guardianName) };
+  }
+
+  function emptyView(recentPayments: BillingSubscriptionResponse["recentPayments"], guardian: BillingSubscriptionResponse["guardian"]): BillingSubscriptionResponse {
+    return {
+      provider: null,
+      status: null,
+      planName: null,
+      amount: null,
+      currentPeriodEnd: null,
+      currentPeriodLastDay: null,
+      nextBillingDate: null,
+      usableUntilDate: null,
+      cancelScheduled: false,
+      canUndoCancel: false,
+      card: null,
+      cardStatus: null,
+      pastDue: null,
+      guardian,
+      actions: { cancel: false, undoCancel: false, changeCard: false, retry: false, manageInAppStore: false },
+      notice: null,
+      recentPayments,
+    };
+  }
+
+  async function view(user: AuthenticatedUser, sub: ManagedSubscription): Promise<BillingSubscriptionResponse> {
+    const now = clock();
+    const [plan, method, recentPayments, guardian] = await Promise.all([
+      repo.getPlan(sub.planId || PLAN_ID),
+      sub.billingMethodId ? repo.getBillingMethod(sub.billingMethodId) : Promise.resolve(null),
+      history.recent(user.id, RECENT_PAYMENTS_COUNT),
+      guardianSummary(user.id),
+    ]);
+    const end = sub.currentPeriodEnd;
+    const inPeriod = end !== null && now.getTime() < end.getTime();
+    const isToss = sub.provider === "toss";
+    const lastDay = end ? lastDayOf(end) : null;
+    const cancelScheduled = sub.status === "cancel_scheduled";
+    const pastDue = sub.status === "past_due";
+    const canUndoCancel = isToss && cancelScheduled && inPeriod;
+    const tossOpen = isToss && inPeriod && (sub.status === "active" || cancelScheduled || pastDue);
+
+    let notice: string | null = null;
+    if (!isToss) notice = "App Store에서 결제한 구독이에요. 결제 수단 변경·해지는 App Store에서 할 수 있어요.";
+    else if (cancelScheduled && end && inPeriod) notice = cancelMessage(end);
+    else if (pastDue && end && inPeriod) notice = `결제가 완료되지 않았어요. 카드를 확인하거나 변경해 주세요. ${monthDayOfLastDay(end)}까지 이용할 수 있어요.`;
+
+    return {
+      provider: sub.provider,
+      status: sub.status,
+      planName: plan?.name ?? null,
+      amount: plan?.amount ?? null,
+      currentPeriodEnd: end ? end.toISOString() : null,
+      currentPeriodLastDay: lastDay,
+      nextBillingDate: isToss && sub.status === "active" && inPeriod ? (sub.nextBillingAt ? kstDateOf(sub.nextBillingAt) : lastDay) : null,
+      usableUntilDate: (cancelScheduled || pastDue) && inPeriod ? lastDay : null,
+      cancelScheduled,
+      canUndoCancel,
+      card: isToss && method ? { company: method.cardCompany, numberMasked: method.cardNumberMasked } : null,
+      cardStatus: isToss && method ? method.status : null,
+      pastDue: pastDue
+        ? { failedAt: sub.lastRenewalFailedAt ? sub.lastRenewalFailedAt.toISOString() : null, message: await ops.getLastFailedAttemptMessage(sub.id) }
+        : null,
+      guardian,
+      actions: {
+        cancel: isToss && inPeriod && (sub.status === "active" || pastDue),
+        undoCancel: canUndoCancel,
+        changeCard: tossOpen && config.ok,
+        retry: isToss && pastDue && inPeriod && method?.status === "active" && (await checkoutOpen()),
+        manageInAppStore: sub.provider === "apple",
+      },
+      notice,
+      recentPayments,
+    };
+  }
+
+  return {
+    async get(user) {
+      await lazyExpire(user.id);
+      const sub = await ops.getLatestSubscription(user.id);
+      if (!sub) {
+        const [recentPayments, guardian] = await Promise.all([history.recent(user.id, RECENT_PAYMENTS_COUNT), guardianSummary(user.id)]);
+        return emptyView(recentPayments, guardian);
+      }
+      return view(user, sub);
+    },
+
+    async cancel(user) {
+      await lazyExpire(user.id);
+      const result = await ops.cancelSubscription(user.id, clock());
+      switch (result.outcome) {
+        case "scheduled":
+        case "already": {
+          const end = result.currentPeriodEnd;
+          if (!end) throw new AppError("not_cancellable", "지금은 해지할 수 없어요.", 409);
+          return { status: "cancel_scheduled", usableUntilDate: lastDayOf(end), message: cancelMessage(end) };
+        }
+        case "not_found":
+          throw new AppError("subscription_not_found", "이용 중인 구독이 없어요.", 404);
+        case "managed_by_app_store":
+          throw new AppError("managed_by_app_store", "App Store에서 결제한 구독은 App Store에서 해지할 수 있어요.", 409);
+        case "not_cancellable":
+          throw new AppError("not_cancellable", "지금은 해지할 수 없어요.", 409);
+      }
+    },
+
+    async undoCancel(user) {
+      const result = await ops.undoCancel(user.id, clock());
+      switch (result.outcome) {
+        case "restored":
+          break;
+        case "not_found":
+          throw new AppError("subscription_not_found", "이용 중인 구독이 없어요.", 404);
+        case "managed_by_app_store":
+          throw new AppError("managed_by_app_store", "App Store에서 결제한 구독은 App Store에서 관리할 수 있어요.", 409);
+        case "cancel_not_scheduled":
+          throw new AppError("cancel_not_scheduled", "해지 예약된 구독이 아니에요.", 409);
+        case "period_ended":
+          throw new AppError("period_ended", "이용 기간이 끝났어요. 구독을 새로 신청해 주세요.", 409);
+        case "guardian_missing":
+          throw new AppError("guardian_consent_required", "보호자 동의가 필요해요.", 403);
+      }
+      let renewalAttempted = false;
+      if (result.dueNow && result.subscriptionId) {
+        // 결제 시각(결제일 03:00)이 이미 지났다 → tick 공백으로 갱신이 누락되지 않게 지금 1건 시도한다(같은 claim RPC, 멱등).
+        const outcome = await renewal.renewSubscription(result.subscriptionId);
+        renewalAttempted = outcome !== "skipped";
+      }
+      const sub = result.subscriptionId ? await ops.getSubscription(result.subscriptionId) : null;
+      const status = sub?.status === "past_due" ? "past_due" : "active";
+      const nextAt = sub?.nextBillingAt ?? result.nextBillingAt;
+      return { status, nextBillingDate: status === "active" && nextAt ? kstDateOf(nextAt) : null, renewalAttempted };
+    },
+  };
+}

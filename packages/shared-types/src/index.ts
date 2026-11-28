@@ -84,6 +84,26 @@ export type ErrorCode =
   | "guardian_token_expired"
   /** 보호자 동의 요청을 보낼 발송 수단이 준비되지 않았다(503, Q-O5). */
   | "guardian_notifier_unavailable"
+  /** 관리할 토스 구독이 없다(404, 결제 Phase 3). */
+  | "subscription_not_found"
+  /** 지금 상태에서는 해지할 수 없다(incomplete·expired·refunded·기간 종료, 409). */
+  | "not_cancellable"
+  /** 해지 예약 상태가 아니라 해지를 취소할 수 없다(409). */
+  | "cancel_not_scheduled"
+  /** 이용 기간이 이미 끝났다(409). */
+  | "period_ended"
+  /** App Store에서 결제한 구독이라 App Store에서 관리해야 한다(409, L1 §8). */
+  | "managed_by_app_store"
+  /** 환불 금액이 남은 결제 금액보다 크다(409). */
+  | "refund_exceeds_amount"
+  /** 같은 주문의 환불이 이미 진행 중이다(409). */
+  | "refund_in_progress"
+  /** 관리자 인증 실패(401) 또는 허용되지 않은 사용자(403). */
+  | "admin_unauthorized"
+  /** 주문을 찾지 못했다(404, 관리자 환불). */
+  | "order_not_found"
+  /** 내부 작업 엔드포인트가 설정되지 않았다(CRON_SECRET 미설정, 503). */
+  | "internal_unavailable"
   | "internal_error";
 
 /** 이미지에서 줄 단위로 인식된 학생 풀이(WORK-2, 진단 전 인식 결과). */
@@ -683,4 +703,152 @@ export interface GuardianRevokeResponse {
   provider: BillingProvider | null;
   /** 토스 구독이 해지 예약으로 바뀌었으면 이용 가능 종료 시각. */
   usableUntil?: string;
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// 결제·구독 Phase 3-1 — 구독 관리·해지·해지 취소·카드 변경·결제내역·내부 작업·관리자 환불 (계획 .omc/plans/billing_phase3.md §2.4)
+// 날짜는 서버가 KST로 계산해 "YYYY-MM-DD"로 준다. 웹은 날짜를 계산하지 않고 형식만 바꾼다(DN-3).
+// `...LastDay`/`usableUntilDate`는 **마지막 이용일(포함)**, `periodEnd`/`currentPeriodEnd`는 반열린 구간 끝(다음 기간 시작 시각, ISO)이다.
+// ───────────────────────────────────────────────────────────────────────────
+
+/** 결제내역 행 상태. canceled = 결제 취소(중복 결제 자동 취소 등), refunded = 환불. */
+export type PaymentItemStatus = "paid" | "failed" | "canceled" | "partial_canceled" | "refunded";
+
+export type PaymentItemKind = "initial" | "renewal" | "retry" | "apple";
+
+export interface PaymentItem {
+  id: string;
+  provider: BillingProvider;
+  kind: PaymentItemKind;
+  /** 승인 시각(ISO). 실패 행은 시도(주문 생성) 시각. */
+  paidAt: string;
+  /** 결제일(KST "YYYY-MM-DD", paidAt의 날짜). */
+  paidDate: string;
+  /** 이용 기간 시작(ISO). */
+  periodStart: string;
+  /** 이용 기간 끝(ISO, 반열린 구간 끝 = 다음 기간 시작). */
+  periodEnd: string;
+  /** 이용 기간 시작 날짜(KST "YYYY-MM-DD"). */
+  periodStartDate: string;
+  /** 이용 기간 마지막 날(KST "YYYY-MM-DD", 포함) = periodEnd − 1일의 날짜(DN-3). */
+  periodLastDay: string;
+  /** 원. Apple처럼 금액을 모르면 null. */
+  amount: number | null;
+  status: PaymentItemStatus;
+  /** 화면 표시용 상태 문구(서버 문구). */
+  statusLabel: string;
+  receiptUrl: string | null;
+  /** 영수증 링크 대신 보여 줄 안내(Apple 등). */
+  receiptNote: string | null;
+}
+
+/** `GET /api/billing/payments?cursor&limit` */
+export interface PaymentHistoryResponse {
+  items: PaymentItem[];
+  nextCursor: string | null;
+}
+
+export interface SubscriptionActions {
+  cancel: boolean;
+  undoCancel: boolean;
+  changeCard: boolean;
+  /** past_due 재결제(`POST /api/billing/retry`). */
+  retry: boolean;
+  manageInAppStore: boolean;
+}
+
+/** `GET /api/billing/subscription` — 구독 관리 화면(8A/8B/8D) 데이터. 구독 이력이 없으면 provider·status가 null. */
+export interface BillingSubscriptionResponse {
+  provider: BillingProvider | null;
+  status: SubscriptionStatus | null;
+  planName: string | null;
+  amount: number | null;
+  /** 반열린 구간 끝(ISO). */
+  currentPeriodEnd: string | null;
+  /** 현재 이용 기간 마지막 날(KST "YYYY-MM-DD", 포함). active에서도 준다(8C "M월 D일까지" 문구용, DN-3). */
+  currentPeriodLastDay: string | null;
+  /** 다음 결제일(KST). 해지 예약·past_due·만료면 null. */
+  nextBillingDate: string | null;
+  /** 해지 예약·past_due·Apple 해지 예약일 때 이용 가능한 마지막 날(KST, 포함). 그 밖은 null. */
+  usableUntilDate: string | null;
+  cancelScheduled: boolean;
+  canUndoCancel: boolean;
+  card: BillingCardSummary | null;
+  cardStatus: "active" | "replaced" | "deleted" | null;
+  pastDue: { failedAt: string | null; message: string | null } | null;
+  guardian: { status: GuardianConsentStatus; decidedAt: string | null; nameMasked: string | null } | null;
+  actions: SubscriptionActions;
+  /** 서버 안내 문구(해지 예약·past_due 등). */
+  notice: string | null;
+  /** 최근 결제(최신순). 개수는 서버 상수(Figma 8A 실측 1건, DN-5). */
+  recentPayments: PaymentItem[];
+}
+
+/** `POST /api/billing/cancel` — 이미 해지 예약이면 같은 본문(멱등). */
+export interface CancelSubscriptionResponse {
+  status: "cancel_scheduled";
+  /** 이용 가능한 마지막 날(KST, 포함). */
+  usableUntilDate: string;
+  message: string;
+}
+
+/** `POST /api/billing/cancel/undo` */
+export interface UndoCancelResponse {
+  status: "active" | "past_due";
+  /** 다음 결제일(KST). past_due로 돌아가면 null. */
+  nextBillingDate: string | null;
+  /** 결제 시각이 이미 지나 바로 갱신 결제를 시도했는지. */
+  renewalAttempted: boolean;
+}
+
+/** `POST /api/billing/card/change/start` */
+export interface CardChangeStartResponse {
+  changeId: string;
+  customerKey: string;
+  clientKey: string;
+  successUrl: string;
+  failUrl: string;
+}
+
+/** `POST /api/billing/card/change/confirm` — successUrl 쿼리의 authKey·customerKey와 start의 changeId. */
+export interface CardChangeConfirmRequest {
+  changeId: string;
+  authKey: string;
+  customerKey: string;
+}
+
+export interface CardChangeResult {
+  outcome: "succeeded" | "auth_failed" | "processing";
+  card?: BillingCardSummary;
+  failure?: { code: string; message: string };
+}
+
+/** `POST /internal/billing/tick` (CRON_SECRET) */
+export interface BillingTickResponse {
+  ran: boolean;
+  /** 다른 실행이 lease를 잡고 있어 이번 실행을 건너뛰었다. */
+  leaseHeld: boolean;
+  reconcile: { checked: number; fixed: number } | null;
+  expired: number | null;
+  renewals: { due: number; charged: number; failed: number; unknown: number; skipped: number; dryRun: boolean; enabled: boolean } | null;
+}
+
+/** `POST /admin/billing/refund` — 관리자 전용(UI 없음). */
+export interface AdminRefundRequest {
+  /** 토스 orderId(payment_orders.order_id). */
+  orderId: string;
+  /** 원. 없으면 남은 전액. */
+  amount?: number;
+  reason: string;
+  /** none: 구독을 바꾸지 않는다(중복 결제 수동 환불 등). */
+  entitlementAction: "revoke_now" | "keep_until_period_end" | "none";
+  idempotencyKey: string;
+}
+
+export interface AdminRefundResponse {
+  refundId: string;
+  status: "done" | "unknown";
+  canceledAmount: number;
+  orderStatus: string;
+  subscriptionStatus: SubscriptionStatus | null;
 }

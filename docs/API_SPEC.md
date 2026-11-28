@@ -6,7 +6,7 @@
 - 도형 데이터 계약: `docs/FIGURE_SPEC.md`(§2 응답 위치, §16 AI 생성)
 - 기능 플래그: 서버 환경변수 `FIGURES_ENABLED`(정확히 `"true"`일 때만 on, 기본 off). Stage 5 영속 플래그 `FIGURES_PERSIST_ENABLED`·`RESUME_PERSIST_ENABLED`(같은 규칙). 4종 조합은 `docs/DEPLOYMENT.md`
 - Stage 5에서 chat·상세 조회의 도형 관련 계약을 이 문서 끝에 더했다(§ Stage 5 추가).
-- **결제·구독(BILL)**: Phase 1(`GET /api/billing/status`, AI 라우트 7개의 402 게이트)과 Phase 2(구독 신청·첫 결제·연령 신고·보호자 동의)는 이 문서 끝 § 결제·구독 Phase 1·Phase 2에 적었다. 나머지(해지·카드 변경·결제내역·웹훅·`/internal/billing/*`·Apple)는 구현될 때까지 L1 결제 PRD(`docs/prd/L1_BILLING.md` §8)가 기준이다.
+- **결제·구독(BILL)**: Phase 1(`GET /api/billing/status`, AI 라우트 7개의 402 게이트)과 Phase 2(구독 신청·첫 결제·연령 신고·보호자 동의), Phase 3-1(구독 관리·해지·해지 취소·결제내역·카드 변경·past_due 재결제·`/internal/billing/*`·관리자 환불)은 이 문서 끝 § 결제·구독 Phase 1·Phase 2·Phase 3-1에 적었다. 나머지(토스 웹훅·Apple)는 구현될 때까지 L1 결제 PRD(`docs/prd/L1_BILLING.md` §8)가 기준이다.
 
 ---
 
@@ -268,3 +268,217 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 | `POST /api/guardian-consents/:token/decision` | 동의 토큰 | 본문 `{ decision: approve|decline, guardianNameConfirm }`. pending 아니면 `409 conflict`(`details.state`). 이름 불일치(공백 정규화) `400 validation_error`(`details.remainingAttempts`), 5회째 링크 만료 `410`. 성공 `200 { state: approved|declined, revokeAvailable }` — 승인 시 철회 링크는 동의 완료 메일로만 보낸다 |
 | `POST /api/guardian-consents/:token/revoke` | **철회 토큰** | `200 { state: "revoked", provider: toss|apple|null, usableUntil? }`. 토스 active·past_due → 해지 예약(cancel_scheduled, 이미 결제한 기간까지 이용), incomplete → expired, Apple → 기록만. 이미 철회 409, 없음 404 |
 
+
+---
+
+## 결제·구독 Phase 3-1 (L1 `docs/prd/L1_BILLING.md` §5·§8, 계획 `.omc/plans/billing_phase3.md` §2.4·§3)
+
+구독 관리·해지·결제내역·카드 변경·past_due 재결제·정기 작업·관리자 환불. 타입은 모두 `packages/shared-types`(`BillingSubscriptionResponse`, `CancelSubscriptionResponse`, `UndoCancelResponse`, `PaymentHistoryResponse`, `PaymentItem`, `CardChangeStartResponse`, `CardChangeResult`, `BillingTickResponse`, `AdminRefundResponse`). 토스 웹훅과 Apple은 3-2·3A 범위라 아직 없다.
+
+### 공통
+
+- **사용자 API 체인**: `authenticate → rateLimiter → (validate) → handler`. `requireBillingOpen`·`requireEntitlement`는 **붙이지 않는다** — 결제를 긴급히 닫거나 체험이 끝나도 해지·해지 취소·결제내역 조회는 되어야 한다(사용자 권리, 계획 위험 R8). 다만 카드 변경은 토스 키가 필요해 env 결제 설정(위 "결제 열림" 1~4번)이 유효할 때만 열린다(DB `checkout_opens_at`과는 무관). past_due 재결제(`retry`)는 기존대로 `requireBillingOpen`을 거친다.
+- 날짜는 모두 서버가 KST로 계산한 `"YYYY-MM-DD"`다. `…LastDay`·`usableUntilDate`는 **마지막 이용일(포함)**, `currentPeriodEnd`·`periodEnd`는 반열린 구간 끝(다음 기간 시작 시각, ISO)이다. 웹은 날짜를 계산하지 않는다.
+- 해지·구독 조회·카드 변경 시작은 본문을 쓰지 않는다(보내도 무시).
+- 새 오류 코드: `subscription_not_found`(404), `not_cancellable`(409), `cancel_not_scheduled`(409), `period_ended`(409), `managed_by_app_store`(409), `refund_exceeds_amount`(409), `refund_in_progress`(409), `order_not_found`(404), `admin_unauthorized`(401·403), `internal_unavailable`(503). 기존 `guardian_consent_required`·`checkout_session_invalid`·`customer_key_mismatch`·`billing_provider_error`·`billing_unavailable`·`conflict`·`validation_error`·`rate_limited`는 재사용한다.
+
+### GET `/api/billing/subscription`
+
+구독 관리 화면(8A/8B/8D) 데이터. 호출 시 해당 사용자의 기간이 끝난 구독을 먼저 만료 처리한다(지연 만료). 가장 최근 구독 1건을 보여 주며, 구독 이력이 없으면 `provider`·`status`·금액·날짜·카드가 모두 `null`, `cancelScheduled: false`, `actions`가 전부 false다. 응답 `200`:
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `provider` | `"toss" \| "apple" \| null` | |
+| `status` | `SubscriptionStatus \| null` | `incomplete`·`active`·`cancel_scheduled`·`past_due`·`expired`·`refunded` 등 |
+| `planName`·`amount` | string·number \| null | `plans` 값(원) |
+| `currentPeriodEnd` | ISO string \| null | 반열린 구간 끝 |
+| `currentPeriodLastDay` | `"YYYY-MM-DD"` \| null | 현재 기간 마지막 이용일(active에서도 준다 — 8C "M월 D일까지" 문구용) |
+| `nextBillingDate` | `"YYYY-MM-DD"` \| null | 토스 `active`이고 기간 안일 때만. 해지 예약·past_due·만료·Apple은 null |
+| `usableUntilDate` | `"YYYY-MM-DD"` \| null | 해지 예약·past_due이고 기간 안일 때 마지막 이용일. 그 밖은 null |
+| `cancelScheduled` | boolean | `status === "cancel_scheduled"` |
+| `canUndoCancel` | boolean | 토스 해지 예약이고 기간 안 |
+| `card` | `{ company, numberMasked } \| null` | 토스 구독의 결제 수단. 번호는 마스킹된 값 |
+| `cardStatus` | `"active" \| "replaced" \| "deleted" \| null` | |
+| `pastDue` | `{ failedAt, message } \| null` | `past_due`일 때만. `message`는 마지막 실패 시도의 사유 |
+| `guardian` | `{ status, decidedAt, nameMasked } \| null` | 미성년 신고자만. 동의 이력이 없으면 `{ status: "none", decidedAt: null, nameMasked: null }` |
+| `actions` | `{ cancel, undoCancel, changeCard, retry, manageInAppStore }` | 아래 표 |
+| `notice` | string \| null | 서버 문구(해지 예약 "M월 D일까지 이용할 수 있고, 이후 결제는 진행되지 않아요.", past_due, Apple 안내) |
+| `recentPayments` | `PaymentItem[]` | 최근 결제 최신순. 개수는 서버 상수 1건(Figma 8A 실측) |
+
+`actions`(모두 서버가 판정한다):
+
+| 키 | true 조건 |
+|---|---|
+| `cancel` | 토스 + 기간 안 + `active` 또는 `past_due` |
+| `undoCancel` | `canUndoCancel`과 같다 |
+| `changeCard` | 토스 + 기간 안 + (`active`·`cancel_scheduled`·`past_due`) + env 결제 설정 유효 |
+| `retry` | 토스 `past_due` + 기간 안 + 카드 `active` + 결제 열림(DB·env) |
+| `manageInAppStore` | `provider === "apple"` |
+
+오류: 401만(조회 실패는 `500 internal_error`).
+
+### POST `/api/billing/cancel`
+
+해지 예약. 지연 만료 뒤 처리한다. 토스 `active`·`past_due`이고 기간 안인 구독을 `cancel_scheduled`로 바꾼다(`next_billing_at = null`, 이미 낸 기간 끝까지 이용). **이미 해지 예약이면 같은 본문을 돌려준다(멱등).** past_due에서도 가능하다(DQ-5).
+
+`200 { status: "cancel_scheduled", usableUntilDate, message }` — `message`는 "M월 D일까지 이용할 수 있고, 이후 결제는 진행되지 않아요."
+
+| 상태 | code | 조건 |
+|---|---|---|
+| 404 | `subscription_not_found` | 진행 중 구독 없음 |
+| 409 | `managed_by_app_store` | Apple 구독 |
+| 409 | `not_cancellable` | `incomplete`·`expired`·`refunded`·기간 종료 |
+
+결제일 00:00~03:00(청구 시도 전)에 해지해도 그날 청구는 일어나지 않는다. 갱신 청구는 `next_billing_at + 3시간` 이후에만 시도하고, 청구 직전 claim이 해지 예약을 다시 확인한다.
+
+### POST `/api/billing/cancel/undo`
+
+해지 취소. 기간 안의 `cancel_scheduled`만 `active`로 되돌리고 `next_billing_at`을 다시 정한다. 결제 시각(결제일 03:00)이 이미 지났으면(`due_now`) 서버가 그 구독 1건의 갱신을 바로 시도한다(같은 claim RPC라 멱등). 정기결제 스위치가 닫혔거나 dry-run이면 시도하지 않는다.
+
+`200 { status: "active" | "past_due", nextBillingDate: "YYYY-MM-DD" | null, renewalAttempted: boolean }` — 즉시 갱신이 실패하면 `status`가 `past_due`, `nextBillingDate`는 null.
+
+| 상태 | code | 조건 |
+|---|---|---|
+| 404 | `subscription_not_found` | 진행 중 구독 없음 |
+| 409 | `managed_by_app_store` | Apple 구독 |
+| 409 | `cancel_not_scheduled` | 해지 예약 상태가 아님 |
+| 409 | `period_ended` | 이용 기간이 끝남 → 구독 새로 신청 |
+| 403 | `guardian_consent_required` | 미성년인데 같은 조건의 승인 동의가 없음(철회 포함, BILL-11) |
+
+### GET `/api/billing/payments`
+
+결제내역(L1 §4.4). 쿼리 `cursor`(문자열, 최대 200자, 이전 응답의 `nextCursor`)·`limit`(정수 1~50, 기본 20). 잘못된 값은 `400 validation_error`.
+
+`200 { items: PaymentItem[], nextCursor: string | null }` — 생성 시각 내림차순(동률은 id), 커서 페이지네이션. **진행 중(`pending`·`unknown`) 주문은 빼고** 실패 주문은 보인다(DQ-10). 현재는 토스 주문만 담는다(`provider`는 항상 `"toss"` — Apple은 3A).
+
+`PaymentItem`:
+
+| 필드 | 설명 |
+|---|---|
+| `id`·`provider`·`kind` | `kind`는 `initial` \| `renewal` \| `retry`(`apple`은 3A) |
+| `paidAt`·`paidDate` | 승인 시각(ISO)·KST 날짜. 실패 행은 주문 생성 시각 |
+| `periodStart`·`periodEnd`·`periodStartDate`·`periodLastDay` | 이용 기간. `periodEnd`는 반열린 끝(ISO), `periodLastDay`는 마지막 이용일(포함) |
+| `amount` | 원(승인 금액, 없으면 주문 금액) |
+| `status`·`statusLabel` | 아래 표 |
+| `receiptUrl` | 토스 영수증 링크. 실패 행은 null. 주문에 저장된 값이 없으면 null |
+| `receiptNote` | 현재 항상 null(Apple 안내용 자리) |
+
+| 주문 상태 | `status` | `statusLabel` |
+|---|---|---|
+| `paid` | `paid` | 결제 완료 |
+| `failed` | `failed` | 결제 실패 |
+| `partial_canceled` | `partial_canceled` | 부분 환불 |
+| `canceled` | `refunded` | 환불 |
+| `duplicate`(취소 누적 > 0) | `canceled` | 결제 취소 |
+| `duplicate`(아직 취소 전) | `paid` | 중복 결제(취소 예정) |
+
+### POST `/api/billing/card/change/start`
+
+카드 변경 시작(8E/8F). 본문 없음. 지연 만료 뒤, 진행 중 토스 구독(`incomplete` 제외)의 이용 기간 안에서만 연다. 이전 `started` 세션은 대체하고 새 세션(60분)을 만든다. 구독 신청과 카드 변경 세션은 동시에 열리지 않는다.
+
+`200 { changeId, customerKey, clientKey, successUrl, failUrl }` — `successUrl = ${BILLING_WEB_ORIGIN}/billing/card/success?changeId=…`, `failUrl = …/billing/card/fail?changeId=…`.
+
+| 상태 | code | 조건 |
+|---|---|---|
+| 403 | `billing_unavailable` | env 결제 설정(토스 키·암호화 키·`BILLING_WEB_ORIGIN`·`BILLING_CHECKOUT_ENABLED`)이 유효하지 않음 |
+| 404 | `subscription_not_found` | 진행 중 구독 없음 또는 `incomplete` |
+| 409 | `managed_by_app_store` | Apple 구독 |
+| 409 | `period_ended` | 이용 기간이 끝남 |
+| 409 | `conflict` | 진행 중 주문 또는 다른 열린 세션이 있음 |
+
+### POST `/api/billing/card/change/confirm`
+
+본문 `{ changeId, authKey, customerKey }`(`changeId`는 start 응답, 나머지는 successUrl 쿼리 그대로). 검증은 `changeId` 1~64자, `authKey` 1~512자, `customerKey` 1~128자.
+
+`200 CardChangeResult { outcome: "succeeded" | "auth_failed" | "processing", card?, failure?: { code, message } }`
+
+- **같은 authKey 재방문**(새로고침·중복 복귀)은 토스를 다시 부르지 않고 저장한 결과를 돌려준다. authKey는 일회용이라 토스가 같은 값의 재발급을 거절하면 `auth_failed`와 "카드를 다시 등록해 주세요" 문구를 준다.
+- 동시 요청은 세션 CAS 하나만 진행하고 나머지는 `processing`을 받는다. `confirming`이 2분 넘게 멈춘 세션은 다음 요청이 인수한다.
+- 새 카드를 저장한 뒤 한 트랜잭션(`billing_replace_card`)으로 구독 카드를 교체하고 이전 카드를 `replaced`로 둔다. 그 다음 갱신부터 새 카드로 청구한다.
+- 빌링키를 발급했는데 저장에 실패하면 서버가 토스에서 그 빌링키를 한 번 삭제한다(실패하면 `[billing-alert] orphan_billing_key`).
+- 카드는 바꿀 수 있는 구독이 없으면 `auth_failed`(`failure.code = "SUBSCRIPTION_CLOSED"`).
+
+| 상태 | code | 조건 |
+|---|---|---|
+| 400 | `validation_error` | 본문 형식 오류 |
+| 403 | `billing_unavailable` | env 결제 설정 무효 |
+| 403 | `customer_key_mismatch` | `customerKey`가 로그인 사용자 값과 다름(토스 호출 없음) |
+| 409 | `checkout_session_invalid` | 세션 없음·남의 것·카드 변경 세션이 아님·만료·대체 |
+| 502 | `billing_provider_error` | 토스 키 오류·5xx·네트워크(세션에는 `auth_failed`로 기록) |
+
+### POST `/api/billing/retry` — past_due 확장
+
+Phase 2의 incomplete 재결제에 더해 **토스 `past_due` 구독도 재결제**한다(L1 §5.1). 요청 본문·동의 규칙(`{ agreeRecurring: true, agreeTermsRefund: true }` 또는 24시간 안 같은 조건 동의가 있을 때 `{}`)과 응답(`200 CheckoutResult`)은 Phase 2와 같다.
+
+- 주문은 `kind = retry`, 기간 `[current_period_end, 다음 period_end)`, orderId는 무작위(`pq_r_…`). 저장된 카드로 청구한다 — 카드를 바꾸려면 카드 변경이 먼저다.
+- 성공하면 기준일을 유지한 채 원래 기간에 이어서 `active`로 돌아간다. 실패하면 `payment_failed`이고 `past_due`가 유지된다.
+- 같은 기간의 실패한 갱신 주문과 `period_start`가 같아도 주문을 만들 수 있다(G2: 실패·중복 주문은 고유 인덱스에서 빠진다).
+- 추가 오류: `409 period_ended`(기간 종료 → 새로 신청), `409 conflict`(등록된 카드 없음, 구독 상태가 바뀜), `403 guardian_consent_required`.
+- Apple 구독의 `retry`·진행 중 주문이 있는 경우는 Phase 2 규칙대로다.
+
+### 정기 작업 — `POST /internal/billing/tick`·`run-renewals`·`reconcile`
+
+스케줄러(Render Cron Job 10분마다, 보조로 Supabase pg_cron)가 부른다. `/api` 아래가 아니다.
+
+- 인증: `Authorization: Bearer ${CRON_SECRET}`. 사용자 인증·`requireEntitlement`는 없다. 시크릿을 **먼저** 확인하고, rate limit은 인증 **실패**에만 건다(같은 IP에서 분당 30회 넘게 틀리면 `429 rate_limited`). 올바른 시크릿의 호출은 실패 횟수와 상관없이 막히지 않는다.
+- `CRON_SECRET`이 비어 있으면 `503 internal_unavailable`(닫힘), 값이 다르거나 헤더가 없으면 `401 unauthorized`(본문에 이유를 넣지 않는다). 비교는 sha256 다이제스트의 `timingSafeEqual`이다. 본문은 쓰지 않는다.
+- 세 경로 모두 같은 lease(`billing_tick`, TTL 600초)를 쓰므로 동시에 두 번 불러도 한쪽만 진행한다(이중 청구 방지).
+
+| 경로 | 실행 범위 |
+|---|---|
+| `/internal/billing/tick` | 대사 → 만료 스윕 → 갱신 |
+| `/internal/billing/run-renewals` | 갱신만 |
+| `/internal/billing/reconcile` | 대사만 |
+
+`200 BillingTickResponse`:
+
+| 필드 | 설명 |
+|---|---|
+| `ran` | 이번 호출이 작업을 실행했는지 |
+| `leaseHeld` | 다른 실행이 lease를 잡고 있어 건너뛰었으면 true(이때 `ran: false`, 나머지 필드는 null, HTTP는 200) |
+| `reconcile` | `{ checked, fixed } \| null` — 오래된 진행 중 주문 정리·failed→DONE 복구·세션 고착 정리·미확정 환불 정리(조회로 확정, 30분 넘으면 해제)·중복 승인 자동 취소. 실행하지 않았거나 단계가 실패하면 null |
+| `expired` | 만료 처리한 구독 수 \| null(`tick`만 실행) |
+| `renewals` | `{ due, charged, failed, unknown, skipped, dryRun, enabled } \| null` |
+
+- 갱신은 env `BILLING_RENEWALS_ENABLED=true`, env 결제 설정 유효(`BILLING_CHECKOUT_ENABLED=true`·토스 키 등), DB `billing_settings.renewals_enabled = true`가 **모두** 있어야 `enabled: true`다. 하나라도 아니면 `enabled: false`, `due: 0`으로 아무것도 하지 않는다.
+- `dryRun: true`(DB `renewal_dry_run = true`)이면 대상만 세어 로그에 남기고 청구하지 않는다(`skipped = due`).
+- 갱신 대상: 토스 `active`, `next_billing_at + 3시간 <= now < current_period_end`. 한 번에 최대 50건. 갱신 실패는 `past_due`이며 자동 재시도는 없다.
+- 한 단계가 실패해도 다음 단계는 진행하고 lease는 항상 해제한다. 실패는 `[billing-alert]` 로그와 해당 필드 null로 나타난다.
+
+### POST `/admin/billing/refund` — 관리자 수동 환불
+
+UI 없음(curl/스크립트 전용). `/api` 아래가 아니다. 인증 세 가지를 **모두** 요구한다:
+
+1. 헤더 `X-Admin-Token: ${BILLING_ADMIN_TOKEN}`
+2. 헤더 `Authorization: Bearer <관리자 Supabase JWT>`
+3. JWT의 사용자 id가 `BILLING_ADMIN_USER_IDS`(쉼표 구분)에 있을 것
+
+체인: 관리자 토큰(실패만 IP별 분당 20회 초과 시 429) → `authenticate` → 사용자 rate limit(분당 20) → 허용 목록 → 본문 검증 → 핸들러. 토큰·허용 목록 중 하나라도 비어 있으면 닫힘(401). 올바른 토큰의 호출은 다른 사람의 실패 때문에 429를 받지 않는다.
+
+요청 본문:
+
+| 필드 | 제약 |
+|---|---|
+| `orderId` | 토스 `orderId`(`payment_orders.order_id`), `^[A-Za-z0-9_-]{6,64}$` |
+| `amount` | 선택. 양의 정수(원). 없으면 남은 전액 |
+| `reason` | 1~200자(공백 제거 후) |
+| `entitlementAction` | `"revoke_now"`(구독을 `refunded`로, 즉시 이용 중단) \| `"keep_until_period_end"`(해지 예약 — 기간 끝까지 이용, 다음 결제 없음) \| `"none"`(구독 불변 — 중복 결제 수동 환불용) |
+| `idempotencyKey` | `^[A-Za-z0-9_-]{8,128}$`. 토스 취소 `Idempotency-Key`로 쓰인다 |
+
+`200 { refundId, status: "done" | "unknown", canceledAmount, orderStatus, subscriptionStatus }` — `unknown`은 토스 응답을 확정하지 못한 상태로, 같은 `idempotencyKey`로 다시 호출하거나 tick이 돌면 **재취소 없이** 주문 조회로 확정한다. 요청 뒤 30분이 지나도 토스에 취소가 없으면 환불을 `failed`로 풀고 `[billing-alert] refund_unresolved_released`를 남긴다(이후 같은 키는 409, 새 키로 다시 요청 — `docs/DEPLOYMENT.md` "런북: 미확정 환불"). 토스 4xx도 먼저 조회해 이미 취소돼 있으면 `done`이다. 전액 환불이면 `orderStatus`가 `canceled`, 일부면 `partial_canceled`다.
+
+| 상태 | code | 조건 |
+|---|---|---|
+| 400 | `validation_error` | 본문 형식 오류 |
+| 401 | `admin_unauthorized` | `X-Admin-Token` 없음·불일치, 또는 토큰·허용 목록 미설정 |
+| 401 | `unauthorized` | 관리자 JWT 없음·무효 |
+| 403 | `admin_unauthorized` | 사용자 id가 허용 목록에 없음 |
+| 403 | `billing_unavailable` | env 결제 설정 무효(토스 키 없음) |
+| 404 | `order_not_found` | 주문 없음 |
+| 409 | `refund_exceeds_amount` | 요청 금액이 남은 결제 금액보다 큼 |
+| 409 | `refund_in_progress` | 같은 주문의 환불이 진행 중 |
+| 409 | `conflict` | 환불할 수 없는 주문, 같은 멱등 키가 다른 주문에 쓰임, 같은 키의 이전 환불이 실패(새 키로 재요청) |
+| 429 | `rate_limited` | 같은 IP의 토큰 인증 실패가 분당 20회 초과, 또는 관리자 사용자 분당 20회 초과 |
+| 502 | `billing_provider_error` | 토스가 취소를 거절(`details.code`에 토스 오류 코드) |
+
+모든 호출은 `[billing-admin]` 로그(관리자 id는 마스킹, orderId, 금액, 권한 조정, 결과)로 남는다. 환불 금액 계산·청약철회 기간 같은 정책 의존부는 3-3(Q2) 범위라 이 API는 관리자가 금액을 정한다.

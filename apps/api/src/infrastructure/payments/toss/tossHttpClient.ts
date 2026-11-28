@@ -2,6 +2,7 @@ import { parseTossBillingAuthorization, parseTossPayment } from "./sanitizeTossP
 import {
   TossApiError,
   TossNetworkError,
+  type CancelPaymentInput,
   type ChargeBillingInput,
   type IssueBillingKeyInput,
   type TossClient,
@@ -38,7 +39,7 @@ export function createTossHttpClient({
 }: TossHttpClientOptions): TossClient {
   const authorization = `Basic ${Buffer.from(`${secretKey}:`, "utf8").toString("base64")}`;
 
-  async function request(method: "GET" | "POST", path: string, body?: unknown, idempotencyKey?: string): Promise<unknown> {
+  async function request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, idempotencyKey?: string): Promise<unknown> {
     const headers: Record<string, string> = { Authorization: authorization };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
@@ -90,6 +91,18 @@ export function createTossHttpClient({
     },
     async getPaymentByOrderId(orderId: string): Promise<TossPayment> {
       return parseTossPayment(await request("GET", `/v1/payments/orders/${encodeURIComponent(orderId)}`));
+    },
+    async cancelPayment(paymentKey: string, { cancelReason, cancelAmount, idempotencyKey }: CancelPaymentInput): Promise<TossPayment> {
+      const body = await request(
+        "POST",
+        `/v1/payments/${encodeURIComponent(paymentKey)}/cancel`,
+        { cancelReason, ...(cancelAmount !== undefined ? { cancelAmount } : {}) },
+        idempotencyKey,
+      );
+      return parseTossPayment(body);
+    },
+    async deleteBillingKey(billingKey: string): Promise<void> {
+      await request("DELETE", `/v1/billing/${encodeURIComponent(billingKey)}`);
     },
   };
 }

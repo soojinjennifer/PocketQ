@@ -12,7 +12,10 @@ import { NotFoundPage } from "../pages/not-found/NotFoundPage";
 import { RegisterPage } from "../pages/register/RegisterPage";
 import { SolveLandscapePage } from "../pages/solve/landscape/SolveLandscapePage";
 import { SolvePencilcanvasPage } from "../pages/solve/pencilcanvas/SolvePencilcanvasPage";
+import { CardChangeReturnPage } from "../pages/billing/CardChangeReturnPage";
 import { CheckoutReturnPage } from "../pages/billing/CheckoutReturnPage";
+import { ManageSubscriptionPage } from "../pages/billing/ManageSubscriptionPage";
+import { PaymentHistoryPage } from "../pages/billing/PaymentHistoryPage";
 import { SubscribePage } from "../pages/billing/SubscribePage";
 import { GuardianConsentPage } from "../pages/guardian-consent/GuardianConsentPage";
 import { GuardianRevokePage } from "../pages/guardian-consent/GuardianRevokePage";
@@ -91,6 +94,39 @@ const appRoutes: RouteObject[] = [
     element: (
       <ProtectedRoute>
         <CheckoutReturnPage mode="fail" />
+      </ProtectedRoute>
+    ),
+  },
+  // 결제 Phase 3-1 — 구독 관리(8A~8F)·결제 내역(BILL-11)·카드 변경 복귀. 복귀 화면은 `/billing/` 접두사라 비로그인이면 로그인 후 같은 URL(F7).
+  {
+    path: "/billing/manage",
+    element: (
+      <ProtectedRoute>
+        <ManageSubscriptionPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/billing/payments",
+    element: (
+      <ProtectedRoute>
+        <PaymentHistoryPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/billing/card/success",
+    element: (
+      <ProtectedRoute>
+        <CardChangeReturnPage mode="success" />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/billing/card/fail",
+    element: (
+      <ProtectedRoute>
+        <CardChangeReturnPage mode="fail" />
       </ProtectedRoute>
     ),
   },

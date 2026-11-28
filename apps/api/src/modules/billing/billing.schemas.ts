@@ -46,3 +46,24 @@ export const guardianDecisionSchema = z.object({
   decision: z.enum(["approve", "decline"]),
   guardianNameConfirm: z.string().min(1).max(60),
 });
+
+// ── 결제 Phase 3 ──────────────────────────────────────────────────────────
+
+export const cardChangeConfirmSchema = z.object({
+  changeId: z.string().min(1).max(64),
+  authKey: z.string().min(1).max(512),
+  customerKey: z.string().min(1).max(128),
+});
+
+export const paymentsQuerySchema = z.object({
+  cursor: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+
+export const adminRefundSchema = z.object({
+  orderId: z.string().regex(/^[A-Za-z0-9_-]{6,64}$/),
+  amount: z.number().int().positive().optional(),
+  reason: z.string().trim().min(1).max(200),
+  entitlementAction: z.enum(["revoke_now", "keep_until_period_end", "none"]),
+  idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
+});

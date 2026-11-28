@@ -52,6 +52,36 @@ vi.mock("../shared/api/billingCheckout", () => ({
   retryCheckout: vi.fn(),
 }));
 
+// 결제 Phase 3-1: 설정 화면이 구독 관리 정보를 함께 조회한다 — 2단계 테스트는 "구독 이력 없음"으로 고정(실제 네트워크 호출 없음).
+vi.mock("../shared/api/billingManage", () => ({
+  fetchBillingSubscription: vi.fn(() =>
+    Promise.resolve({
+      provider: null,
+      status: null,
+      planName: null,
+      amount: null,
+      currentPeriodEnd: null,
+      currentPeriodLastDay: null,
+      nextBillingDate: null,
+      usableUntilDate: null,
+      cancelScheduled: false,
+      canUndoCancel: false,
+      card: null,
+      cardStatus: null,
+      pastDue: null,
+      guardian: null,
+      actions: { cancel: false, undoCancel: false, changeCard: false, retry: false, manageInAppStore: false },
+      notice: null,
+      recentPayments: [],
+    }),
+  ),
+  cancelSubscription: vi.fn(),
+  undoCancelSubscription: vi.fn(),
+  fetchPaymentHistory: vi.fn(),
+  startCardChange: vi.fn(),
+  confirmCardChange: vi.fn(),
+}));
+
 vi.mock("../shared/api/guardianConsent", () => ({
   fetchGuardianConsentView: vi.fn(),
   decideGuardianConsent: vi.fn(),

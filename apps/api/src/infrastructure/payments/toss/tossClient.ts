@@ -32,6 +32,15 @@ export interface TossPayment {
   card: TossCardInfo | null;
   receiptUrl: string | null;
   failure: { code: string; message: string } | null;
+  /** 취소(환불) 내역. 결제 3단계 환불·대사에서 읽는다. 없으면 생략 또는 null. */
+  cancels?: TossCancel[] | null;
+}
+
+/** Payment.cancels[] 중 우리가 읽는 필드. */
+export interface TossCancel {
+  transactionKey: string | null;
+  cancelAmount: number | null;
+  canceledAt: string | null;
 }
 
 export interface TossCardInfo {
@@ -68,10 +77,27 @@ export interface ChargeBillingInput {
   idempotencyKey: string;
 }
 
+export interface CancelPaymentInput {
+  cancelReason: string;
+  /** 없으면 전액 취소. */
+  cancelAmount?: number;
+  /** = payment_refunds.idempotency_key. 같은 키 재요청은 토스가 첫 결과를 돌려준다. */
+  idempotencyKey: string;
+}
+
 export interface TossClient {
   issueBillingKey(input: IssueBillingKeyInput): Promise<TossBillingAuthorization>;
   chargeBilling(input: ChargeBillingInput): Promise<TossPayment>;
   getPaymentByOrderId(orderId: string): Promise<TossPayment>;
+  /**
+   * 결제 취소(환불) `POST /v1/payments/{paymentKey}/cancel {cancelReason, cancelAmount?}`(L1 §6.1).
+   * 확인 필요: 취소 API의 Idempotency-Key 지원 범위(계획 R1). 응답은 Payment 객체(cancels[] 포함).
+   */
+  cancelPayment(paymentKey: string, input: CancelPaymentInput): Promise<TossPayment>;
+  /**
+   * 빌링키 삭제(G5-③, 발급 뒤 저장 실패 시 고아 빌링키 정리). 확인 필요: 엔드포인트(`DELETE /v1/billing/{billingKey}`로 가정)와 응답 형식(계획 R1).
+   */
+  deleteBillingKey(billingKey: string): Promise<void>;
 }
 
 /** 토스가 HTTP 오류 응답(`{code, message}`)을 준 경우. 요청은 토스에 도달했다. */

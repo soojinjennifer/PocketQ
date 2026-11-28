@@ -15,23 +15,19 @@ import type {
   SubscriptionRecord,
 } from "../../infrastructure/persistence/billingCheckoutRepository";
 import type { GuardianConsentRepository } from "../../infrastructure/persistence/guardianConsentRepository";
+import type { BillingOpsRepository } from "../../infrastructure/persistence/billingOpsRepository";
 import type { TossClientFactory } from "../../infrastructure/payments/toss/resolveTossClient";
-import { sanitizeTossPayment } from "../../infrastructure/payments/toss/sanitizeTossPayment";
-import {
-  TossApiError,
-  isDefinitiveChargeFailure,
-  isTossCredentialError,
-  isTossPaymentNotFound,
-  type TossClient,
-  type TossPayment,
-} from "../../infrastructure/payments/toss/tossClient";
+import { TossApiError, isTossCredentialError, type TossClient } from "../../infrastructure/payments/toss/tossClient";
 import { AppError } from "../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../shared/types/auth-user";
 import type { OpenCheckoutGate, RequestMeta } from "./billingContext";
-import { billingDateForPeriodEnd, computeFirstPeriod, formatKstDate } from "./billingPeriod";
+import { billingDateForPeriodEnd as billingDateForPeriodEndLocal, computeFirstPeriod, formatKstDate } from "./billingPeriod";
 import type { EntitlementService } from "./getEntitlement";
 import { formatKstMonthDay } from "./kstTime";
 import { maskCardNumber, maskForLog } from "./maskers";
+import { billingAlert } from "./opsAlert";
+import { createPaymentSettlement, INFLIGHT_NOT_FOUND_GRACE_MS, NOT_FOUND_FAILURE_MESSAGE, type SettleOutcome } from "./paymentSettlement";
+import { nextPeriodEnd } from "./renewalRules";
 import { billingKeyAad, createSecretBox } from "./secretBox";
 import { generateOrderId, sha256Hex } from "./tokens";
 
@@ -52,7 +48,7 @@ import { generateOrderId, sha256Hex } from "./tokens";
 
 export const PLAN_ID = "basic_monthly";
 export const SESSION_TTL_MS = 60 * 60 * 1000;
-export const INFLIGHT_NOT_FOUND_GRACE_MS = 5 * 60 * 1000;
+export { INFLIGHT_NOT_FOUND_GRACE_MS };
 export const CONFIRM_WAIT_MS = 10_000;
 export const CONFIRM_POLL_MS = 1_000;
 /**
@@ -64,10 +60,13 @@ export const STALE_CONFIRMING_MS = 2 * 60 * 1000;
 export const RETRY_CONSENT_REUSE_MS = 24 * 60 * 60 * 1000;
 
 const TERMINAL_SESSION_STATUSES = new Set(["succeeded", "payment_failed", "auth_failed"]);
-const FAILED_PAYMENT_STATUSES = new Set(["ABORTED", "EXPIRED"]);
 
 export interface CheckoutServiceDeps {
   repo: BillingCheckoutRepository;
+  /** 3단계 운영 저장소(갱신 규칙 반영·past_due 재결제·지연 만료). */
+  ops: BillingOpsRepository;
+  /** preview·start·retry 전에 호출(지연 만료, G6). 실패해도 요청은 계속한다. */
+  beforeUserAction?: (userId: string) => Promise<void>;
   guardianRepo: GuardianConsentRepository;
   entitlement: EntitlementService;
   tossFactory: TossClientFactory;
@@ -106,10 +105,21 @@ function orderNameFor(plan: PlanRecord): string {
 
 const SESSION_INVALID_MESSAGE = "결제 정보를 찾지 못했어요. 구독 신청을 처음부터 다시 진행해 주세요.";
 const INFLIGHT_MESSAGE = "이전 결제를 확인하고 있어요. 잠시 후 다시 시도해 주세요.";
-const NOT_FOUND_FAILURE_MESSAGE = "결제가 완료되지 않았어요. 다시 시도해 주세요.";
+/** 같은 authKey 재발급이 거절됐을 때(G5-②): authKey는 일회용이라 카드 등록창을 다시 열어야 한다. */
+const REISSUE_FAILED_MESSAGE = "카드 등록이 완료되지 않았어요. 카드를 다시 등록해 주세요.";
 
 export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutService {
-  const { repo, guardianRepo, entitlement, tossFactory, clock } = deps;
+  const { repo, guardianRepo, entitlement, tossFactory, clock, ops } = deps;
+  const settlement = createPaymentSettlement({ repo, ops, clock });
+
+  async function lazyExpire(userId: string): Promise<void> {
+    if (!deps.beforeUserAction) return;
+    try {
+      await deps.beforeUserAction(userId);
+    } catch (error) {
+      console.error("[checkout] 지연 만료 처리 실패 — 요청은 계속합니다", error instanceof Error ? error.message : "unknown");
+    }
+  }
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const confirmWaitMs = deps.confirmWaitMs ?? CONFIRM_WAIT_MS;
   const confirmPollMs = deps.confirmPollMs ?? CONFIRM_POLL_MS;
@@ -125,74 +135,48 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
     return cardSummary(await repo.getBillingMethod(subscription.billingMethodId));
   }
 
-  // ── 결제 결과 반영 ────────────────────────────────────────────────────────
+  // ── 결제 결과 반영(공통 paymentSettlement → 화면 결과·세션) ──────────────
 
-  async function settleSuccess(order: PaymentOrderRecord, payment: TossPayment, attemptId: string | null, card: BillingCardSummary): Promise<CheckoutResult> {
-    const parsedApproved = payment.approvedAt ? new Date(payment.approvedAt) : null;
-    const approvedAt = parsedApproved && !Number.isNaN(parsedApproved.getTime()) ? parsedApproved : clock();
-    const period = computeFirstPeriod(approvedAt);
-    if (period.periodEnd.getTime() !== order.periodEnd.getTime()) {
-      // Q-O8: 미리보기·주문 생성 뒤 KST 날짜가 바뀌었다. 결제는 진행하고 실제 승인 시각 기준 값을 쓴다.
-      console.warn(`[checkout] 승인 시각 기준 이용 기간이 주문 생성 때와 달라 실제 값으로 반영합니다(order ${order.orderId}).`);
+  /** 정산 결과를 화면 결과로 바꾸고 주문에 연결된 세션을 맞춘다(2단계 settleSuccess/settleFailure의 세션 처리). */
+  async function toCheckoutResult(order: PaymentOrderRecord, outcome: SettleOutcome, card: BillingCardSummary): Promise<CheckoutResult> {
+    switch (outcome.type) {
+      case "paid": {
+        let result: CheckoutResult | null = null;
+        if (outcome.firstPeriod && !outcome.duplicate) {
+          result = {
+            outcome: "succeeded",
+            subscription: {
+              currentPeriodEnd: outcome.firstPeriod.periodEnd.toISOString(),
+              nextBillingDate: formatKstDate(outcome.firstPeriod.nextBillingDate),
+            },
+            card,
+          };
+        } else {
+          result = await settlement.resultForPaidOrder(order);
+        }
+        if (!result) return markProcessing(order, card);
+        await repo.updateSessionsForOrder(order.id, { status: "succeeded", result });
+        return result;
+      }
+      case "paid_unapplied": {
+        console.error(`[checkout] 토스는 승인(DONE)인데 주문 상태가 ${outcome.orderStatus ?? "없음"}입니다(order ${order.orderId}) — 운영 확인 필요`);
+        billingAlert("paid_unapplied", { orderId: order.orderId, code: outcome.orderStatus });
+        return markProcessing(order, card);
+      }
+      case "already_paid": {
+        const session = await settlement.resultForPaidOrder(order);
+        if (session) return session;
+        return markProcessing(order, card);
+      }
+      case "failed": {
+        const result: CheckoutResult = { outcome: "payment_failed", failure: outcome.failure, card };
+        await repo.updateSessionsForOrder(order.id, { status: "payment_failed", result });
+        if (outcome.credential) throw new AppError("billing_provider_error", "결제 서비스에 일시적인 문제가 있어요. 잠시 후 다시 시도해 주세요.", 502);
+        return result;
+      }
+      case "unresolved":
+        return markProcessing(order, card);
     }
-    if (payment.totalAmount !== null && payment.totalAmount !== order.amount) {
-      console.error(`[checkout] 승인 금액이 주문 금액과 다릅니다(order ${order.orderId}) — 운영 확인 필요`);
-    }
-    const applied = await repo.applyInitialPayment({
-      orderUuid: order.id,
-      paymentKey: payment.paymentKey,
-      approvedAt,
-      periodEnd: period.periodEnd,
-      anchorDay: period.anchorDay,
-      attemptId,
-      rawResponse: sanitizeTossPayment(payment),
-    });
-    if (!applied.applied && applied.orderStatus !== "paid") {
-      console.error(`[checkout] 토스는 승인(DONE)인데 주문 상태가 ${applied.orderStatus ?? "없음"}입니다(order ${order.orderId}) — 운영 확인 필요`);
-      const processing: CheckoutResult = { outcome: "processing", card };
-      await repo.updateSessionsForOrder(order.id, { status: "processing", result: processing });
-      return processing;
-    }
-    if (applied.applied && !applied.subscriptionActivated) {
-      console.error(`[checkout] 결제는 반영됐지만 구독이 incomplete가 아니어서 활성화하지 못했습니다(order ${order.orderId}) — 운영 확인 필요`);
-    }
-    const result: CheckoutResult = {
-      outcome: "succeeded",
-      subscription: { currentPeriodEnd: period.periodEnd.toISOString(), nextBillingDate: formatKstDate(period.nextBillingDate) },
-      card,
-    };
-    await repo.updateSessionsForOrder(order.id, { status: "succeeded", result });
-    return result;
-  }
-
-  async function settleFailure(
-    order: PaymentOrderRecord,
-    attemptId: string | null,
-    failure: { code: string; message: string },
-    rawResponse: unknown,
-    card: BillingCardSummary,
-  ): Promise<CheckoutResult> {
-    const marked = await repo.markPaymentFailed({ orderUuid: order.id, attemptId, errorCode: failure.code, errorMessage: failure.message, rawResponse });
-    if (!marked.applied && marked.orderStatus === "paid") {
-      // 다른 요청이 먼저 성공을 반영했다(웹훅·대사·동시 확인). 실패로 덮지 않는다.
-      const session = await findResultForOrder(order);
-      if (session) return session;
-    }
-    const result: CheckoutResult = { outcome: "payment_failed", failure, card };
-    await repo.updateSessionsForOrder(order.id, { status: "payment_failed", result });
-    return result;
-  }
-
-  async function findResultForOrder(order: PaymentOrderRecord): Promise<CheckoutResult | null> {
-    const subscription = await repo.getInProgressSubscription(order.userId);
-    if (!subscription || subscription.status === "incomplete" || !subscription.currentPeriodEnd) return null;
-    const period = subscription.currentPeriodEnd;
-    const nextBillingDate = formatKstDate(billingDateForPeriodEnd(period));
-    return {
-      outcome: "succeeded",
-      subscription: { currentPeriodEnd: period.toISOString(), nextBillingDate },
-      card: await cardFor(subscription),
-    };
   }
 
   async function markProcessing(order: PaymentOrderRecord, card: BillingCardSummary): Promise<CheckoutResult> {
@@ -203,24 +187,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
 
   /** 응답을 못 받은(또는 아직 정리 안 된) 주문을 토스에 조회해 정리한다. 조회 전 재청구는 하지 않는다. */
   async function resolveByLookup(toss: TossClient, order: PaymentOrderRecord, attemptId: string | null, card: BillingCardSummary): Promise<CheckoutResult> {
-    let payment: TossPayment;
-    try {
-      payment = await toss.getPaymentByOrderId(order.orderId);
-    } catch (error) {
-      if (isTossPaymentNotFound(error)) {
-        if (clock().getTime() - order.createdAt.getTime() >= INFLIGHT_NOT_FOUND_GRACE_MS) {
-          return settleFailure(order, attemptId, { code: "NOT_FOUND_PAYMENT", message: NOT_FOUND_FAILURE_MESSAGE }, null, card);
-        }
-        return markProcessing(order, card);
-      }
-      console.error(`[checkout] 주문 조회 실패 — 처리 중으로 둡니다(order ${order.orderId})`, error instanceof Error ? error.message : "unknown");
-      return markProcessing(order, card);
-    }
-    if (payment.status === "DONE") return settleSuccess(order, payment, attemptId, card);
-    if (payment.status && FAILED_PAYMENT_STATUSES.has(payment.status)) {
-      return settleFailure(order, attemptId, payment.failure ?? { code: payment.status, message: NOT_FOUND_FAILURE_MESSAGE }, sanitizeTossPayment(payment), card);
-    }
-    return markProcessing(order, card);
+    return toCheckoutResult(order, await settlement.lookup(toss, order, attemptId), card);
   }
 
   /** 빌링 결제 1회. Idempotency-Key = orderId. */
@@ -231,37 +198,11 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
     customerKey: string,
     card: BillingCardSummary,
   ): Promise<CheckoutResult> {
-    const attemptId = await repo.insertAttempt(order.id, order.orderId);
-    let payment: TossPayment;
-    try {
-      payment = await toss.chargeBilling({
-        billingKey,
-        customerKey,
-        amount: order.amount,
-        orderId: order.orderId,
-        orderName: order.orderName ?? "수풀잉 구독",
-        idempotencyKey: order.orderId,
-      });
-    } catch (error) {
-      if (error instanceof TossApiError && isTossCredentialError(error)) {
-        console.error(`[checkout] 토스 인증 오류(${error.code}) — 결제 키 설정을 확인하세요(order ${order.orderId})`);
-        await settleFailure(order, attemptId, { code: error.code, message: "결제 서비스에 일시적인 문제가 있어요." }, null, card);
-        throw new AppError("billing_provider_error", "결제 서비스에 일시적인 문제가 있어요. 잠시 후 다시 시도해 주세요.", 502);
-      }
-      if (error instanceof TossApiError && isDefinitiveChargeFailure(error)) {
-        return settleFailure(order, attemptId, { code: error.code, message: error.message }, { code: error.code, status: error.status }, card);
-      }
-      // 타임아웃·네트워크·5xx·처리 중(409): 결제됐는지 모른다 → unknown으로 두고 조회 1회.
-      console.warn(`[checkout] 결제 응답을 확인하지 못해 주문을 조회합니다(order ${order.orderId})`);
-      await repo.markOrderUnknown(order.id, attemptId);
-      return resolveByLookup(toss, order, attemptId, card);
-    }
-    if (payment.status === "DONE") return settleSuccess(order, payment, attemptId, card);
-    if (payment.status && FAILED_PAYMENT_STATUSES.has(payment.status)) {
-      return settleFailure(order, attemptId, payment.failure ?? { code: payment.status, message: NOT_FOUND_FAILURE_MESSAGE }, sanitizeTossPayment(payment), card);
-    }
-    await repo.markOrderUnknown(order.id, attemptId);
-    return resolveByLookup(toss, order, attemptId, card);
+    return toCheckoutResult(order, await settlement.charge(toss, order, billingKey, customerKey), card);
+  }
+
+  async function findResultForOrder(order: Pick<PaymentOrderRecord, "userId">): Promise<CheckoutResult | null> {
+    return settlement.resultForPaidOrder(order);
   }
 
   /**
@@ -363,8 +304,36 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
     return { customerKey: profile.customerKey, plan };
   }
 
+  /**
+   * 세션에 연결된 주문이 이미 끝났으면(paid·duplicate·failed) 그 결과로 세션을 고친다(G4 ②: 세션 processing 고착).
+   * 고쳤으면 결과를, 주문이 진행 중이거나 없으면 null을 돌려준다.
+   */
+  async function repairSessionFromOrder(session: CheckoutSessionRecord): Promise<CheckoutResult | null> {
+    if (!session.paymentOrderId) return null;
+    const order = await repo.getOrder(session.paymentOrderId);
+    if (!order) return null;
+    const card = cardSummary(session.billingMethodId ? await repo.getBillingMethod(session.billingMethodId) : null);
+    if (order.status === "paid" || order.status === "duplicate") {
+      const result = await findResultForOrder(order);
+      if (!result) return null;
+      await repo.updateSession(session.id, { status: "succeeded", result });
+      return result;
+    }
+    if (order.status === "failed") {
+      const result: CheckoutResult = { outcome: "payment_failed", failure: { code: "PAYMENT_FAILED", message: NOT_FOUND_FAILURE_MESSAGE }, card };
+      await repo.updateSession(session.id, { status: "payment_failed", result });
+      return result;
+    }
+    return null;
+  }
+
   /** processing·confirming 세션을 다시 확인할 때: 진행 중 주문을 조회로 정리하고 세션 결과를 돌려준다. */
   async function settleSessionOrder(toss: TossClient, userId: string, sessionId: string): Promise<CheckoutResult> {
+    const current = await repo.getSession(sessionId);
+    if (current) {
+      const repaired = await repairSessionFromOrder(current);
+      if (repaired) return repaired;
+    }
     const settled = await settleInflight(toss, userId);
     const reloaded = await repo.getSession(sessionId);
     if (reloaded?.result && reloaded.status !== "confirming") return reloaded.result;
@@ -407,17 +376,26 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
     session: CheckoutSessionRecord,
     authKey: string,
     ctx: ConfirmContext,
+    reissue: boolean,
   ): Promise<CheckoutResult> {
     const state: { orderUuid: string | null } = { orderUuid: session.paymentOrderId };
     try {
-      return await processClaimed(toss, gate, userId, session, authKey, ctx, state);
+      return await processClaimed(toss, gate, userId, session, authKey, ctx, state, reissue);
     } catch (error) {
       // AppError(이미 구독·토스 키 오류 등)는 세션 상태를 이미 정리한 뒤 던진 것이다 — 덮어쓰지 않는다.
       if (error instanceof AppError) throw error;
       try {
         if (state.orderUuid) {
-          await repo.markOrderUnknown(state.orderUuid, null);
-          await repo.updateSession(session.id, { status: "processing", result: { outcome: "processing" } });
+          // G4 ①: RPC가 성공해 주문이 이미 끝났는데(paid·failed) 그 뒤 세션 갱신만 실패했으면 processing으로 덮지 않고 결과로 고친다.
+          // 세션-주문 연결(paymentOrderId)도 함께 쓴다 — 연결 갱신이 실패했던 경우(QA LOW ②)에도 다음 확인이 주문을 찾는다.
+          const order = await repo.getOrder(state.orderUuid);
+          const repaired = order ? await repairSessionFromOrder({ ...session, paymentOrderId: state.orderUuid }) : null;
+          if (repaired) {
+            await repo.updateSession(session.id, { paymentOrderId: state.orderUuid });
+          } else {
+            await repo.markOrderUnknown(state.orderUuid, null);
+            await repo.updateSession(session.id, { status: "processing", result: { outcome: "processing" }, paymentOrderId: state.orderUuid });
+          }
         } else {
           await repo.updateSession(session.id, { status: "started" });
         }
@@ -431,6 +409,15 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
     }
   }
 
+  async function deleteOrphanBillingKey(toss: TossClient, billingKey: string, userId: string): Promise<void> {
+    try {
+      await toss.deleteBillingKey(billingKey);
+      console.warn(`[checkout] 저장하지 못한 빌링키를 토스에서 삭제했습니다(user ${maskForLog(userId)})`);
+    } catch (error) {
+      billingAlert("orphan_billing_key", { userId, code: error instanceof TossApiError ? error.code : "network" });
+    }
+  }
+
   async function processClaimed(
     toss: TossClient,
     gate: OpenCheckoutGate,
@@ -439,6 +426,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
     authKey: string,
     { customerKey, plan }: ConfirmContext,
     state: { orderUuid: string | null },
+    reissue: boolean,
   ): Promise<CheckoutResult> {
     const box = createSecretBox(gate.config.encryptionKey);
 
@@ -486,7 +474,8 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
         issued = await toss.issueBillingKey({ authKey, customerKey });
       } catch (error) {
         if (error instanceof TossApiError && error.status >= 400 && error.status < 500 && !isTossCredentialError(error)) {
-          const result: CheckoutResult = { outcome: "auth_failed", failure: { code: error.code, message: error.message } };
+          // G5 ②: authKey는 일회용이다. 같은 authKey로 다시 발급하다 거절되면 카드 등록창부터 다시 하도록 안내한다.
+          const result: CheckoutResult = { outcome: "auth_failed", failure: { code: error.code, message: reissue ? REISSUE_FAILED_MESSAGE : error.message } };
           await repo.updateSession(session.id, { status: "auth_failed", result });
           return result;
         }
@@ -499,13 +488,19 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
         throw new AppError("billing_provider_error", "결제 서비스에 일시적인 문제가 있어요. 잠시 후 다시 시도해 주세요.", 502);
       }
       billingKey = issued.billingKey;
-      method = await repo.insertBillingMethod({
-        userId,
-        billingKeyEncrypted: box.seal(issued.billingKey, billingKeyAad(userId)),
-        cardCompany: issued.cardCompany,
-        cardNumberMasked: maskCardNumber(issued.cardNumber ?? issued.card?.number ?? null),
-        cardType: issued.card?.cardType ?? null,
-      });
+      try {
+        method = await repo.insertBillingMethod({
+          userId,
+          billingKeyEncrypted: box.seal(issued.billingKey, billingKeyAad(userId)),
+          cardCompany: issued.cardCompany,
+          cardNumberMasked: maskCardNumber(issued.cardNumber ?? issued.card?.number ?? null),
+          cardType: issued.card?.cardType ?? null,
+        });
+      } catch (error) {
+        // G5 ③: 발급한 빌링키를 저장하지 못했다 — 같은 authKey로는 다시 발급할 수 없으므로 고아 빌링키를 한 번 지운다.
+        await deleteOrphanBillingKey(toss, issued.billingKey, userId);
+        throw error;
+      }
       await repo.updateSession(session.id, { billingMethodId: method.id });
     }
 
@@ -559,8 +554,90 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
     return { outcome: "processing" };
   }
 
+  /**
+   * past_due 재결제(계획 §2.4 retry 확장, L1 §5.1 "기간이 끝나기 전에 성공하면 원래 기간에 이어서, 기준일 유지").
+   * 주문: kind retry, 기간 [current_period_end, 다음 period_end), orderId 무작위(pq_r_ — 실패한 갱신 주문과 겹치지 않게).
+   * 같은 기간의 실패한 갱신 주문은 G2 부분 고유 인덱스가 막지 않는다. 저장된 카드로 청구한다(카드를 바꾸려면 카드 변경 먼저).
+   */
+  async function retryPastDue(user: AuthenticatedUser, gate: OpenCheckoutGate, meta: RequestMeta, agreed: boolean, plan: PlanRecord): Promise<CheckoutResult> {
+    const toss = tossFactory(gate.config);
+    const settled = await settleInflight(toss, user.id);
+    if (settled && settled.outcome !== "payment_failed") return settled;
+
+    const subscription = await ops.getLatestSubscription(user.id);
+    if (subscription?.provider !== "toss" || subscription.status !== "past_due" || !subscription.currentPeriodEnd || !subscription.billingAnchorDay) {
+      throw new AppError("conflict", "다시 결제할 구독이 없어요.", 409);
+    }
+    const now = clock();
+    if (now.getTime() >= subscription.currentPeriodEnd.getTime()) {
+      throw new AppError("period_ended", "이용 기간이 끝났어요. 구독을 새로 신청해 주세요.", 409);
+    }
+    const profile = await repo.getProfile(user.id);
+    if (!profile?.ageDeclaration || !profile.ageDeclaredAt || !profile.customerKey) {
+      throw new AppError("conflict", "다시 결제할 수 없어요. 카드를 다시 등록해 주세요.", 409);
+    }
+    let guardianConsentId: string | null = null;
+    if (profile.ageDeclaration === "minor_under_19") {
+      const approved = await guardianRepo.findApproved(user.id, { planId: plan.id, amount: plan.amount, interval: plan.interval });
+      if (!approved) throw new AppError("guardian_consent_required", "보호자 동의가 필요해요.", 403);
+      guardianConsentId = approved.id;
+    }
+    const method = subscription.billingMethodId ? await repo.getBillingMethod(subscription.billingMethodId) : null;
+    if (method?.status !== "active") throw new AppError("conflict", "등록된 카드가 없어요. 카드를 먼저 변경해 주세요.", 409);
+
+    const periodStart = subscription.currentPeriodEnd;
+    const periodEnd = nextPeriodEnd(periodStart, subscription.billingAnchorDay);
+    if (!agreed && !(await hasReusableConsent(user.id, gate, plan))) {
+      throw new AppError("validation_error", "결제 조건에 다시 동의해 주세요.", 400, { consentRequired: true });
+    }
+    if (agreed) {
+      await repo.insertConsent({
+        userId: user.id,
+        consentedAt: now,
+        termsVersion: gate.settings.paidTermsVersion,
+        refundPolicyVersion: gate.settings.refundPolicyVersion,
+        shownAmount: plan.amount,
+        shownInterval: plan.interval,
+        shownNextBillingDate: formatKstDate(billingDateForPeriodEndLocal(periodEnd)),
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        ageDeclaration: profile.ageDeclaration,
+        ageDeclaredAt: profile.ageDeclaredAt,
+        guardianConsentId,
+      });
+    }
+    const billingKey = createSecretBox(gate.config.encryptionKey).open(method.billingKeyEncrypted, billingKeyAad(user.id));
+    const card = cardSummary(method);
+    const created = await repo.createOrder({
+      orderId: generateOrderId("retry"),
+      userId: user.id,
+      subscriptionId: subscription.id,
+      kind: "retry",
+      periodStart,
+      periodEnd,
+      amount: plan.amount,
+      orderName: orderNameFor(plan),
+    });
+    if ("conflict" in created) {
+      const inflight = await settleInflight(toss, user.id);
+      if (inflight) return inflight;
+      // 같은 기간에 이미 효력 있는 주문(paid)이 있다 → 이미 결제됐다.
+      const paid = await settlement.resultForPaidOrder({ userId: user.id });
+      if (paid) return paid;
+      throw new AppError("conflict", INFLIGHT_MESSAGE, 409);
+    }
+    // 주문을 만든 뒤 구독이 그대로 past_due·같은 기간인지 다시 본다(그사이 해지·갱신 반영이 있었으면 청구하지 않는다).
+    const recheck = await ops.getSubscription(subscription.id);
+    if (recheck?.status !== "past_due" || recheck.currentPeriodEnd?.getTime() !== periodStart.getTime()) {
+      await repo.markPaymentFailed({ orderUuid: created.order.id, attemptId: null, errorCode: "SUBSCRIPTION_CHANGED", errorMessage: "구독 상태가 바뀌었어요.", rawResponse: null });
+      throw new AppError("conflict", "구독 상태가 바뀌었어요. 화면을 새로 고쳐 주세요.", 409);
+    }
+    return charge(toss, created.order, billingKey, profile.customerKey, card);
+  }
+
   return {
     async preview(user, gate) {
+      await lazyExpire(user.id);
       const plan = await requirePlan();
       const toss = tossFactory(gate.config);
       await settleInflight(toss, user.id);
@@ -614,6 +691,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
 
     async start(user, gate, input, meta) {
       if (input.planId !== PLAN_ID) throw new AppError("validation_error", "요청 형식이 올바르지 않습니다.", 400);
+      await lazyExpire(user.id);
       const plan = await requirePlan();
       const eligibility = await assertEligible(user.id, plan, true);
       const toss = tossFactory(gate.config);
@@ -680,7 +758,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
             const taken = await repo.takeOverStaleSession(session.id, user.id, authKeyHash, new Date(clock().getTime() - STALE_CONFIRMING_MS));
             if (taken) {
               console.warn(`[checkout] 멈춘 결제 세션을 이어서 처리합니다(session ${maskForLog(taken.id)})`);
-              return runClaimed(toss, gate, user.id, taken, input.authKey, ctx);
+              return runClaimed(toss, gate, user.id, taken, input.authKey, ctx, true);
             }
           }
           const waited = await waitForSessionResult(session.id, authKeyHash);
@@ -705,11 +783,14 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
         }
         throw new AppError("checkout_session_invalid", SESSION_INVALID_MESSAGE, 409);
       }
-      return runClaimed(toss, gate, user.id, claimed, input.authKey, ctx);
+      return runClaimed(toss, gate, user.id, claimed, input.authKey, ctx, session.authKeyHash === authKeyHash);
     },
 
     async retry(user, gate, meta, agreed) {
+      await lazyExpire(user.id);
       const plan = await requirePlan();
+      const current = await repo.getInProgressSubscription(user.id);
+      if (current?.provider === "toss" && current.status === "past_due") return retryPastDue(user, gate, meta, agreed, plan);
       const eligibility = await assertEligible(user.id, plan, true);
       const subscription = eligibility.subscription;
       if (subscription?.provider !== "toss" || subscription.status !== "incomplete" || !subscription.billingMethodId) {

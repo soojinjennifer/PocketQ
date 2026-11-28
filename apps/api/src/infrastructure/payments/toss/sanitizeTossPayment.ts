@@ -1,5 +1,5 @@
 import { maskCardNumber } from "../../../modules/billing/maskers";
-import type { TossBillingAuthorization, TossCardInfo, TossPayment } from "./tossClient";
+import type { TossBillingAuthorization, TossCancel, TossCardInfo, TossPayment } from "./tossClient";
 
 /**
  * 토스 응답 → 허용 목록 필드만 남긴 객체(L1 §6.4, 계획 "sanitizeTossPayment").
@@ -30,6 +30,14 @@ function parseCard(value: unknown): TossCardInfo | null {
   };
 }
 
+function parseCancels(value: unknown): TossCancel[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.map((item) => {
+    const cancel = record(item) ?? {};
+    return { transactionKey: str(cancel["transactionKey"]), cancelAmount: num(cancel["cancelAmount"]), canceledAt: str(cancel["canceledAt"]) };
+  });
+}
+
 /** 토스 Payment JSON → TossPayment. 모르는 필드는 버린다. */
 export function parseTossPayment(body: unknown): TossPayment {
   const payment = record(body) ?? {};
@@ -46,6 +54,7 @@ export function parseTossPayment(body: unknown): TossPayment {
     card: parseCard(payment["card"]),
     receiptUrl: receipt ? str(receipt["url"]) : null,
     failure: failureCode ? { code: failureCode, message: (failure && str(failure["message"])) ?? "" } : null,
+    cancels: parseCancels(payment["cancels"]),
   };
 }
 
@@ -81,6 +90,7 @@ export interface SanitizedTossPayment {
   } | null;
   receiptUrl: string | null;
   failure: { code: string; message: string } | null;
+  cancels?: TossCancel[] | null;
 }
 
 /** 저장·로그용. 카드 번호는 끝 4자리 마스킹으로 한 번 더 줄인다. */
@@ -103,5 +113,6 @@ export function sanitizeTossPayment(payment: TossPayment): SanitizedTossPayment 
       : null,
     receiptUrl: payment.receiptUrl,
     failure: payment.failure,
+    ...(payment.cancels ? { cancels: payment.cancels.map((c) => ({ ...c })) } : {}),
   };
 }

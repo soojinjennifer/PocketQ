@@ -8,9 +8,19 @@ import {
   getDefaultGuardianConsentRepository,
   type GuardianConsentRepository,
 } from "../../infrastructure/persistence/guardianConsentRepository";
+import { getDefaultBillingOpsRepository, type BillingOpsRepository } from "../../infrastructure/persistence/billingOpsRepository";
 import { resolveGuardianNotifier, type GuardianNotifier } from "../../infrastructure/notify/guardianNotifier";
 import { createLazyTossClientFactory, type TossClientFactory } from "../../infrastructure/payments/toss/resolveTossClient";
 import { createAgeDeclarationService, type AgeDeclarationService } from "./ageDeclarationService";
+import { createBillingJobs, type BillingJobs } from "./billingJobs";
+import { createCardChangeService, type CardChangeService } from "./cardChangeService";
+import { createExpiryService } from "./expiryService";
+import { createPaymentHistoryService, type PaymentHistoryService } from "./paymentHistoryService";
+import { createPaymentSettlement } from "./paymentSettlement";
+import { createReconcileService } from "./reconcileService";
+import { createRefundService, type RefundService } from "./refundService";
+import { createRenewalService } from "./renewalService";
+import { createSubscriptionManagementService, type SubscriptionManagementService } from "./subscriptionManagementService";
 import {
   createCheckoutAvailability,
   evaluateCheckoutConfig,
@@ -21,20 +31,38 @@ import { createCheckoutService, type CheckoutService } from "./checkoutService";
 import { entitlementService, type EntitlementService } from "./getEntitlement";
 import { createGuardianConsentService, type GuardianConsentService } from "./guardianConsentService";
 
-/** 결제 Phase 2 라우터가 쓰는 서비스 묶음. createApp이 기본값을 만들고 테스트는 fake로 바꿔 끼운다. */
+/** 결제 Phase 3 관리자·내부 작업 인증 설정. 값이 비면 닫힘(계획 §7.3). */
+export interface BillingOpsAccess {
+  cronSecret: string;
+  adminToken: string;
+  adminUserIds: readonly string[];
+}
+
+/** 결제 Phase 2·3 라우터가 쓰는 서비스 묶음. createApp이 기본값을 만들고 테스트는 fake로 바꿔 끼운다. */
 export interface BillingPhase2Deps {
   availability: CheckoutAvailability;
   entitlement: EntitlementService;
   checkout: CheckoutService;
   ageDeclaration: AgeDeclarationService;
   guardian: GuardianConsentService;
+  /** 3단계: 구독 관리·해지·해지 취소. */
+  management: SubscriptionManagementService;
+  cardChange: CardChangeService;
+  history: PaymentHistoryService;
+  jobs: BillingJobs;
+  refund: RefundService;
+  access: BillingOpsAccess;
 }
 
 export interface BillingPhase2Parts {
   config: CheckoutConfigResult;
   repo: BillingCheckoutRepository;
+  ops: BillingOpsRepository;
   guardianRepo: GuardianConsentRepository;
   notifier: GuardianNotifier;
+  /** env BILLING_RENEWALS_ENABLED. 기본 false. */
+  renewalsEnabled?: boolean;
+  access?: BillingOpsAccess;
   tossFactory: TossClientFactory;
   entitlement: EntitlementService;
   clock: () => Date;
@@ -46,16 +74,31 @@ export interface BillingPhase2Parts {
 }
 
 export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase2Deps {
-  const { repo, guardianRepo, notifier, tossFactory, entitlement, clock } = parts;
+  const { repo, ops, guardianRepo, notifier, tossFactory, entitlement, clock, config } = parts;
+  const availability = createCheckoutAvailability({
+    config,
+    loadSettings: parts.loadSettings ?? (() => repo.getCheckoutSettings()),
+    clock,
+  });
+  const settlement = createPaymentSettlement({ repo, ops, clock });
+  const expiry = createExpiryService({ ops, clock });
+  const history = createPaymentHistoryService({ ops });
+  const renewal = createRenewalService({ repo, ops, settlement, tossFactory, config, envEnabled: parts.renewalsEnabled === true, clock });
+  const refund = createRefundService({ ops, tossFactory, config, clock });
+  const reconcile = createReconcileService({ repo, ops, settlement, refund, tossFactory, config, clock });
   return {
-    availability: createCheckoutAvailability({
-      config: parts.config,
-      loadSettings: parts.loadSettings ?? (() => repo.getCheckoutSettings()),
-      clock,
-    }),
+    availability,
     entitlement,
+    management: createSubscriptionManagementService({ repo, ops, guardianRepo, history, expiry, renewal, availability, config, clock }),
+    cardChange: createCardChangeService({ repo, ops, expiry, tossFactory, config, clock }),
+    history,
+    jobs: createBillingJobs({ ops, reconcile, expiry, renewal }),
+    refund,
+    access: parts.access ?? { cronSecret: "", adminToken: "", adminUserIds: [] },
     checkout: createCheckoutService({
       repo,
+      ops,
+      beforeUserAction: (userId) => expiry.expireForUser(userId),
       guardianRepo,
       entitlement,
       tossFactory,
@@ -106,6 +149,9 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
   return createBillingPhase2Deps({
     config,
     repo,
+    ops: getDefaultBillingOpsRepository(),
+    renewalsEnabled: env.billingRenewalsEnabled,
+    access: { cronSecret: env.cronSecret, adminToken: env.billingAdminToken, adminUserIds: env.billingAdminUserIds },
     guardianRepo: getDefaultGuardianConsentRepository(),
     notifier: resolveGuardianNotifier({ nodeEnv: env.nodeEnv, guardianNotifier: env.guardianNotifier }),
     tossFactory: createLazyTossClientFactory(),

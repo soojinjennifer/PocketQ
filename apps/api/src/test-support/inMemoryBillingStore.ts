@@ -5,6 +5,9 @@
  *   billing_checkout_sessions_one_open_per_user, auth_key_hash unique, guardian_consents_one_pending_per_user → 23505
  * - billing_apply_initial_payment / billing_mark_payment_failed / billing_guardian_decide / billing_guardian_revoke
  * 1단계 판정용 `BillingRepository`도 같은 데이터로 제공한다(status·canUseAi 확인용).
+ * 3단계(`20261208000000_billing_phase3_schema.sql`): G2 부분 고유 인덱스(failed·duplicate 제외), payment_refunds_one_open_per_order,
+ * RPC 13개(claim·갱신 반영·복구·해지·해지 취소·만료·카드 교체·환불·lease)를 `opsRepo`로 흉내 낸다. RPC 본문은 await 없이 한 번에 실행해
+ * 행 잠금(트랜잭션) 의미를 지킨다. `inject(메서드, k)`로 저장소 메서드 k번째 호출 1회 예외를 주입한다(R4·§7.2 ⑨).
  * 모든 메서드는 한 번 이상 await를 거쳐 실제 비동기 경합(동시 요청)을 흉내 낸다.
  */
 import type { AgeDeclaration, SubscriptionStatus } from "shared-types";
@@ -19,6 +22,15 @@ import type {
   PlanRecord,
   SubscriptionRecord,
 } from "../infrastructure/persistence/billingCheckoutRepository";
+import type {
+  BillingOpsRepository,
+  CancelSource,
+  ManagedSubscription,
+  OpsSettings,
+  OrderDetail,
+  RefundEntitlementAction,
+  RefundStatus,
+} from "../infrastructure/persistence/billingOpsRepository";
 import type {
   GuardianConsentRecord,
   GuardianConsentRepository,
@@ -38,6 +50,37 @@ interface SubscriptionRow extends SubscriptionRecord {
   currentPeriodStart: Date | null;
   nextBillingAt: Date | null;
   cancelRequestedAt: Date | null;
+  cancelSource: CancelSource | null;
+  lastRenewalFailedAt: Date | null;
+  refundedAt: Date | null;
+  createdAt: Date;
+}
+
+interface OrderRow extends OrderDetail {
+  lastCheckedAt: Date | null;
+  recheckUntil: Date | null;
+}
+
+interface RefundRow {
+  id: string;
+  paymentOrderId: string;
+  amount: number;
+  reason: string;
+  requestedBy: string;
+  entitlementAction: RefundEntitlementAction;
+  idempotencyKey: string;
+  status: RefundStatus;
+  transactionKey: string | null;
+  errorCode: string | null;
+  createdAt: Date;
+}
+
+interface LeaseRow {
+  name: string;
+  holder: string | null;
+  lockedUntil: Date | null;
+  lastFinishedAt: Date | null;
+  lastResult: Record<string, unknown> | null;
 }
 
 interface AttemptRow {
@@ -77,6 +120,42 @@ class UniqueViolation extends Error {
 }
 
 const OPEN_SUB: readonly SubscriptionStatus[] = ["incomplete", "active", "cancel_scheduled", "past_due"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RECHECK_CODES = new Set(["NOT_FOUND_PAYMENT", "ALREADY_SUBSCRIBED"]);
+const PAID_LIKE = new Set(["paid", "partial_canceled", "canceled"]);
+
+function newOrderRow(base: PaymentOrderRecord): OrderRow {
+  return {
+    ...base,
+    paymentKey: null,
+    receiptUrl: null,
+    approvedAmount: null,
+    canceledAmount: 0,
+    paidAt: null,
+    attention: null,
+    lastCheckedAt: null,
+    recheckUntil: null,
+  };
+}
+
+function managed(row: SubscriptionRow): ManagedSubscription {
+  return {
+    id: row.id,
+    userId: row.userId,
+    planId: row.planId,
+    provider: row.provider,
+    status: row.status,
+    billingMethodId: row.billingMethodId,
+    billingAnchorDay: row.billingAnchorDay,
+    currentPeriodStart: row.currentPeriodStart,
+    currentPeriodEnd: row.currentPeriodEnd,
+    nextBillingAt: row.nextBillingAt,
+    cancelRequestedAt: row.cancelRequestedAt,
+    cancelSource: row.cancelSource,
+    lastRenewalFailedAt: row.lastRenewalFailedAt,
+    createdAt: row.createdAt,
+  };
+}
 const ENTITLING: readonly SubscriptionStatus[] = ["active", "cancel_scheduled", "past_due"];
 
 function tick(): Promise<void> {
@@ -98,7 +177,9 @@ let idSeq = 0;
 function nextId(prefix: string): string {
   idSeq += 1;
   const hex = idSeq.toString(16).padStart(12, "0");
-  return `${prefix.padEnd(8, "0").slice(0, 8)}-0000-4000-8000-${hex}`;
+  // uuid 형식(16진수)을 지킨다 — 갱신 orderId(renewalOrderId)·결제내역 커서가 uuid hex를 요구한다.
+  const tag = [...prefix].map((c) => c.charCodeAt(0).toString(16)).join("").padEnd(8, "0").slice(0, 8);
+  return `${tag}-0000-4000-8000-${hex}`;
 }
 
 export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
@@ -108,7 +189,10 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
   const students = new Map<string, StudentInfo>();
   const subscriptions: SubscriptionRow[] = [];
   const methods: BillingMethodRecord[] = [];
-  const orders: PaymentOrderRecord[] = [];
+  const orders: OrderRow[] = [];
+  const refunds: RefundRow[] = [];
+  const leases = new Map<string, LeaseRow>();
+  let opsSettings: OpsSettings | null = { renewalsEnabled: true, renewalDryRun: false };
   const attempts: AttemptRow[] = [];
   const consents: ConsentRow[] = [];
   const sessions: CheckoutSessionRecord[] = [];
@@ -120,6 +204,79 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
 
   function openSubOf(userId: string): SubscriptionRow | undefined {
     return subscriptions.find((s) => s.userId === userId && OPEN_SUB.includes(s.status));
+  }
+
+  /** G2 부분 고유 인덱스: 같은 (구독, 기간 시작)의 효력 있는 주문(failed·duplicate 제외). */
+  function effectiveForPeriod(subscriptionId: string, periodStart: Date, exceptId?: string): OrderRow | undefined {
+    return orders.find(
+      (o) => o.subscriptionId === subscriptionId && o.periodStart.getTime() === periodStart.getTime() && o.status !== "failed" && o.status !== "duplicate" && o.id !== exceptId,
+    );
+  }
+
+  function guardianApproved(userId: string, planId: string, amount: number): boolean {
+    const plan = plans.find((p) => p.id === planId);
+    return guardians.some((g) => g.userId === userId && g.status === "approved" && g.shownPlanId === planId && g.shownAmount === amount && g.shownInterval === plan?.interval);
+  }
+
+  function updateAttempt(orderId: string, attemptId: string | null, patch: Partial<AttemptRow>): void {
+    const attempt = attempts.find((a) => a.id === attemptId && a.paymentOrderId === orderId);
+    if (attempt) Object.assign(attempt, clone(patch));
+  }
+
+  function markDuplicate(order: OrderRow, input: { paymentKey: string | null; approvedAt: Date; receiptUrl: string | null; amount: number | null }): void {
+    order.status = "duplicate";
+    order.paidAt = input.approvedAt;
+    order.paymentKey = input.paymentKey ?? order.paymentKey;
+    order.receiptUrl = input.receiptUrl ?? order.receiptUrl;
+    order.approvedAmount = input.amount ?? order.approvedAmount;
+    order.attention = "duplicate_paid";
+    order.lastCheckedAt = clock();
+  }
+
+  /** billing_apply_renewal_payment 본문(await 없음 = 한 트랜잭션). */
+  function applyRenewalSync(
+    order: OrderRow,
+    input: { paymentKey: string | null; approvedAt: Date; receiptUrl: string | null; amount: number | null; attemptId: string | null; rawResponse: unknown },
+  ) {
+    const sub = subscriptions.find((x) => x.id === order.subscriptionId);
+    let duplicate =
+      orders.some((o) => o.subscriptionId === order.subscriptionId && o.periodStart.getTime() === order.periodStart.getTime() && o.id !== order.id && PAID_LIKE.has(o.status)) ||
+      (sub?.status === "expired" && subscriptions.some((x) => x.userId === sub.userId && x.id !== sub.id && OPEN_SUB.includes(x.status))) ||
+      sub?.status === "refunded";
+    if (!duplicate && effectiveForPeriod(order.subscriptionId, order.periodStart, order.id)) duplicate = true;
+    updateAttempt(order.id, input.attemptId, { status: "done", paymentKey: input.paymentKey, rawResponse: input.rawResponse, errorCode: null, errorMessage: null });
+    if (duplicate) {
+      markDuplicate(order, input);
+      return { applied: true, orderStatus: "duplicate" as const, duplicate: true, subscriptionExtended: false, subscriptionStatus: sub?.status ?? null };
+    }
+    order.status = "paid";
+    order.paidAt = input.approvedAt;
+    order.paymentKey = input.paymentKey ?? order.paymentKey;
+    order.receiptUrl = input.receiptUrl ?? order.receiptUrl;
+    order.approvedAmount = input.amount ?? order.approvedAmount;
+    order.lastCheckedAt = clock();
+    order.attention = null;
+    let extended = false;
+    if (sub?.provider === "toss" && sub.currentPeriodEnd?.getTime() === order.periodStart.getTime()) {
+      if (sub.status === "cancel_scheduled") {
+        sub.currentPeriodStart = order.periodStart;
+        sub.currentPeriodEnd = order.periodEnd;
+        sub.nextBillingAt = null;
+        sub.lastRenewalFailedAt = null;
+        extended = true;
+      } else if (sub.status === "active" || sub.status === "past_due" || sub.status === "expired") {
+        sub.status = "active";
+        sub.currentPeriodStart = order.periodStart;
+        sub.currentPeriodEnd = order.periodEnd;
+        sub.nextBillingAt = new Date(order.periodEnd.getTime() - DAY_MS);
+        sub.lastRenewalFailedAt = null;
+        sub.cancelRequestedAt = null;
+        sub.cancelSource = null;
+        extended = true;
+      }
+    }
+    if (!extended) order.attention = "period_mismatch";
+    return { applied: true, orderStatus: "paid" as const, duplicate: false, subscriptionExtended: extended, subscriptionStatus: sub?.status ?? null };
   }
 
   const repo: BillingCheckoutRepository = {
@@ -178,6 +335,10 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         currentPeriodStart: null,
         nextBillingAt: null,
         cancelRequestedAt: null,
+        cancelSource: null,
+        lastRenewalFailedAt: null,
+        refundedAt: null,
+        createdAt: clock(),
       };
       subscriptions.push(row);
       return clone(row);
@@ -213,10 +374,10 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       await tick();
       const conflict =
         orders.some((o) => o.userId === input.userId && (o.status === "pending" || o.status === "unknown")) ||
-        orders.some((o) => o.subscriptionId === input.subscriptionId && o.periodStart.getTime() === input.periodStart.getTime()) ||
+        effectiveForPeriod(input.subscriptionId, input.periodStart) !== undefined ||
         orders.some((o) => o.orderId === input.orderId);
       if (conflict) return { conflict: true };
-      const row: PaymentOrderRecord = { id: nextId("po"), status: "pending", createdAt: clock(), ...input };
+      const row: OrderRow = newOrderRow({ id: nextId("po"), status: "pending", createdAt: clock(), ...input });
       orders.push(row);
       return { order: clone(row) };
     },
@@ -287,6 +448,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       const order = orders.find((o) => o.id === input.orderUuid);
       if (!order || (order.status !== "pending" && order.status !== "unknown")) return { applied: false, orderStatus: order?.status ?? null };
       order.status = "failed";
+      order.lastCheckedAt = clock();
+      if (RECHECK_CODES.has(input.errorCode)) order.recheckUntil = new Date(order.createdAt.getTime() + DAY_MS);
       const attempt = attempts.find((a) => a.id === input.attemptId && a.paymentOrderId === order.id);
       if (attempt) {
         attempt.status = "failed";
@@ -360,6 +523,29 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         expiresAt: input.expiresAt,
         createdAt: clock(),
         updatedAt: clock(),
+        targetSubscriptionId: null,
+      };
+      sessions.push(row);
+      return { session: clone(row) };
+    },
+    async createCardChangeSession(input) {
+      await tick();
+      if (sessions.some((s) => s.userId === input.userId && (s.status === "started" || s.status === "confirming"))) return { conflict: true };
+      const row: CheckoutSessionRecord = {
+        id: nextId("cs"),
+        userId: input.userId,
+        consentId: null,
+        kind: "card_change",
+        status: "started",
+        authKeyHash: null,
+        billingMethodId: null,
+        subscriptionId: null,
+        paymentOrderId: null,
+        result: null,
+        expiresAt: input.expiresAt,
+        createdAt: clock(),
+        updatedAt: clock(),
+        targetSubscriptionId: input.targetSubscriptionId,
       };
       sessions.push(row);
       return { session: clone(row) };
@@ -524,6 +710,413 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     },
   };
 
+  const opsRepo: BillingOpsRepository = {
+    async getOpsSettings() {
+      await tick();
+      return opsSettings ? clone(opsSettings) : null;
+    },
+    async tryAcquireLease(name, holder, ttlSeconds) {
+      await tick();
+      const row = leases.get(name) ?? { name, holder: null, lockedUntil: null, lastFinishedAt: null, lastResult: null };
+      leases.set(name, row);
+      if (row.lockedUntil && row.lockedUntil.getTime() >= clock().getTime()) return false;
+      row.holder = holder;
+      row.lockedUntil = new Date(clock().getTime() + Math.max(ttlSeconds, 1) * 1000);
+      return true;
+    },
+    async releaseLease(name, holder, result) {
+      await tick();
+      const row = leases.get(name);
+      if (row?.holder !== holder) return;
+      row.holder = null;
+      row.lockedUntil = null;
+      row.lastFinishedAt = clock();
+      row.lastResult = clone(result);
+    },
+    async getLatestSubscription(userId) {
+      await tick();
+      const open = openSubOf(userId);
+      if (open) return managed(clone(open));
+      const mine = subscriptions.filter((x) => x.userId === userId);
+      const latest = mine[mine.length - 1];
+      return latest ? managed(clone(latest)) : null;
+    },
+    async getSubscription(id) {
+      await tick();
+      const row = subscriptions.find((x) => x.id === id);
+      return row ? managed(clone(row)) : null;
+    },
+    async listDueRenewals(now, limit) {
+      await tick();
+      return subscriptions
+        .filter(
+          (x) =>
+            x.provider === "toss" &&
+            x.status === "active" &&
+            x.nextBillingAt !== null &&
+            x.nextBillingAt.getTime() + 3 * 60 * 60 * 1000 <= now.getTime() &&
+            x.currentPeriodEnd !== null &&
+            now.getTime() < x.currentPeriodEnd.getTime(),
+        )
+        .slice(0, limit)
+        .map((x) => managed(clone(x)));
+    },
+    async claimRenewal(input) {
+      await tick();
+      const sub = subscriptions.find((x) => x.id === input.subscriptionId);
+      if (!sub) return { outcome: "not_found", orderUuid: null };
+      if (sub.provider !== "toss") return { outcome: "not_due", orderUuid: null };
+      if (sub.status === "cancel_scheduled") return { outcome: "canceled", orderUuid: null };
+      if (sub.status !== "active") return { outcome: "not_due", orderUuid: null };
+      const now = input.now.getTime();
+      if (!sub.nextBillingAt || !sub.currentPeriodEnd || sub.nextBillingAt.getTime() + 3 * 60 * 60 * 1000 > now || now >= sub.currentPeriodEnd.getTime()) {
+        return { outcome: "not_due", orderUuid: null };
+      }
+      const periodStart = sub.currentPeriodEnd;
+      const existing = effectiveForPeriod(sub.id, periodStart);
+      if (existing) return { outcome: "existing", orderUuid: existing.id };
+      const method = methods.find((m) => m.id === sub.billingMethodId);
+      if (method?.status !== "active") {
+        sub.status = "past_due";
+        sub.lastRenewalFailedAt = input.now;
+        return { outcome: "no_card", orderUuid: null };
+      }
+      if (profiles.get(sub.userId)?.ageDeclaration === "minor_under_19" && !guardianApproved(sub.userId, sub.planId, input.amount)) {
+        sub.status = "past_due";
+        sub.lastRenewalFailedAt = input.now;
+        return { outcome: "guardian_missing", orderUuid: null };
+      }
+      const previous = orders.filter((o) => o.subscriptionId === sub.id && o.periodStart.getTime() === periodStart.getTime()).length;
+      const orderId = previous > 0 ? `${input.orderId}_${previous + 1}` : input.orderId;
+      if (orders.some((o) => (o.userId === sub.userId && (o.status === "pending" || o.status === "unknown")) || o.orderId === orderId)) {
+        return { outcome: "busy", orderUuid: null };
+      }
+      const row = newOrderRow({
+        id: nextId("po"),
+        orderId,
+        userId: sub.userId,
+        subscriptionId: sub.id,
+        kind: "renewal",
+        periodStart,
+        periodEnd: input.periodEnd,
+        amount: input.amount,
+        orderName: input.orderName,
+        status: "pending",
+        createdAt: clock(),
+      });
+      orders.push(row);
+      return { outcome: "claimed", orderUuid: row.id };
+    },
+    async applyPaidOrder(input) {
+      await tick();
+      const order = orders.find((o) => o.id === input.orderUuid);
+      if (!order) return { applied: false, orderStatus: null, duplicate: false, subscriptionExtended: false, subscriptionStatus: null };
+      if (order.status !== "pending" && order.status !== "unknown" && order.status !== "failed") {
+        return { applied: false, orderStatus: order.status, duplicate: false, subscriptionExtended: false, subscriptionStatus: null };
+      }
+      const sub = subscriptions.find((x) => x.id === order.subscriptionId);
+      if (order.kind === "renewal" || (order.kind === "retry" && sub?.status !== "incomplete")) return applyRenewalSync(order, input);
+      if (sub?.provider === "toss" && sub.status === "incomplete") {
+        order.status = "paid";
+        order.paidAt = input.approvedAt;
+        order.periodEnd = input.periodEnd;
+        order.paymentKey = input.paymentKey;
+        order.receiptUrl = input.receiptUrl;
+        order.approvedAmount = input.amount;
+        order.lastCheckedAt = clock();
+        sub.status = "active";
+        sub.currentPeriodStart = order.periodStart;
+        sub.currentPeriodEnd = input.periodEnd;
+        sub.billingAnchorDay = input.anchorDay;
+        sub.nextBillingAt = new Date(input.periodEnd.getTime() - DAY_MS);
+        sub.cancelRequestedAt = null;
+        for (const session of sessions) {
+          if (session.paymentOrderId === order.id && ["confirming", "processing", "payment_failed"].includes(session.status)) session.status = "succeeded";
+        }
+        updateAttempt(order.id, input.attemptId, { status: "done", paymentKey: input.paymentKey, rawResponse: input.rawResponse });
+        return { applied: true, orderStatus: "paid", duplicate: false, subscriptionExtended: true, subscriptionStatus: "active" };
+      }
+      markDuplicate(order, input);
+      return { applied: true, orderStatus: "duplicate", duplicate: true, subscriptionExtended: false, subscriptionStatus: sub?.status ?? null };
+    },
+    async markRenewalFailed(input) {
+      await tick();
+      const order = orders.find((o) => o.id === input.orderUuid);
+      if (!order || (order.status !== "pending" && order.status !== "unknown")) return { applied: false, orderStatus: order?.status ?? null, pastDue: false };
+      order.status = "failed";
+      order.lastCheckedAt = clock();
+      if (RECHECK_CODES.has(input.errorCode)) order.recheckUntil = new Date(order.createdAt.getTime() + DAY_MS);
+      updateAttempt(order.id, input.attemptId, { status: "failed", errorCode: input.errorCode, errorMessage: input.errorMessage, rawResponse: input.rawResponse });
+      const sub = subscriptions.find((x) => x.id === order.subscriptionId);
+      let pastDue = false;
+      if (sub?.provider === "toss" && sub.status === "active" && sub.currentPeriodEnd?.getTime() === order.periodStart.getTime()) {
+        sub.status = "past_due";
+        sub.lastRenewalFailedAt = clock();
+        pastDue = true;
+      }
+      return { applied: true, orderStatus: "failed", pastDue };
+    },
+    async recordPaymentDetails(orderUuid, details) {
+      await tick();
+      const order = orders.find((o) => o.id === orderUuid);
+      if (!order) return;
+      if (details.paymentKey) order.paymentKey = details.paymentKey;
+      if (details.receiptUrl) order.receiptUrl = details.receiptUrl;
+      if (details.approvedAmount !== null) order.approvedAmount = details.approvedAmount;
+      order.paidAt ??= clock();
+    },
+    async cancelSubscription(userId, now) {
+      await tick();
+      const sub = openSubOf(userId);
+      if (!sub) return { outcome: "not_found", currentPeriodEnd: null };
+      if (sub.provider === "apple") return { outcome: "managed_by_app_store", currentPeriodEnd: null };
+      if (sub.status === "cancel_scheduled") return { outcome: "already", currentPeriodEnd: sub.currentPeriodEnd };
+      if (sub.status === "incomplete" || !sub.currentPeriodEnd || now.getTime() >= sub.currentPeriodEnd.getTime()) {
+        return { outcome: "not_cancellable", currentPeriodEnd: null };
+      }
+      sub.status = "cancel_scheduled";
+      sub.cancelRequestedAt = now;
+      sub.cancelSource = "user";
+      sub.nextBillingAt = null;
+      return { outcome: "scheduled", currentPeriodEnd: sub.currentPeriodEnd };
+    },
+    async undoCancel(userId, now) {
+      await tick();
+      const none = { subscriptionId: null, status: null, currentPeriodEnd: null, nextBillingAt: null, dueNow: false };
+      const sub = openSubOf(userId);
+      if (!sub) return { outcome: "not_found", ...none };
+      if (sub.provider === "apple") return { outcome: "managed_by_app_store", ...none };
+      if (sub.status !== "cancel_scheduled") return { outcome: "cancel_not_scheduled", ...none };
+      if (!sub.currentPeriodEnd || now.getTime() >= sub.currentPeriodEnd.getTime()) return { outcome: "period_ended", ...none };
+      const plan = plans.find((p) => p.id === sub.planId);
+      if (profiles.get(userId)?.ageDeclaration === "minor_under_19" && !guardianApproved(userId, sub.planId, plan?.amount ?? -1)) {
+        return { outcome: "guardian_missing", ...none };
+      }
+      const status =
+        sub.lastRenewalFailedAt && sub.currentPeriodStart && sub.lastRenewalFailedAt.getTime() >= sub.currentPeriodStart.getTime() ? "past_due" : "active";
+      const next = new Date(sub.currentPeriodEnd.getTime() - DAY_MS);
+      sub.status = status;
+      sub.cancelRequestedAt = null;
+      sub.cancelSource = null;
+      sub.nextBillingAt = next;
+      return {
+        outcome: "restored",
+        subscriptionId: sub.id,
+        status,
+        currentPeriodEnd: sub.currentPeriodEnd,
+        nextBillingAt: next,
+        dueNow: status === "active" && next.getTime() + 3 * 60 * 60 * 1000 <= now.getTime(),
+      };
+    },
+    async expireLapsed(now, limit, userId) {
+      await tick();
+      const expired: { subscriptionId: string; userId: string | null; previousStatus: SubscriptionStatus }[] = [];
+      for (const sub of subscriptions) {
+        if (expired.length >= limit) break;
+        if (sub.provider !== "toss" || !["active", "cancel_scheduled", "past_due"].includes(sub.status)) continue;
+        if (!sub.currentPeriodEnd || sub.currentPeriodEnd.getTime() > now.getTime()) continue;
+        if (userId && sub.userId !== userId) continue;
+        if (orders.some((o) => o.subscriptionId === sub.id && (o.status === "pending" || o.status === "unknown"))) continue;
+        expired.push({ subscriptionId: sub.id, userId: sub.userId, previousStatus: sub.status });
+        sub.status = "expired";
+        sub.nextBillingAt = null;
+      }
+      return expired;
+    },
+    async insertDetachedBillingMethod(input) {
+      await tick();
+      const row: BillingMethodRecord = { id: nextId("bm"), status: "active", ...input };
+      methods.push(row);
+      return clone(row);
+    },
+    async replaceCard(sessionId, userId, methodId, result) {
+      await tick();
+      const session = sessions.find((x) => x.id === sessionId && x.userId === userId && x.kind === "card_change");
+      if (!session) return "invalid_session";
+      if (session.status === "succeeded") return "already";
+      if (session.status !== "confirming" && session.status !== "processing") return "invalid_session";
+      const sub = subscriptions.find((x) => x.id === session.targetSubscriptionId && x.userId === userId);
+      if (sub?.provider !== "toss" || !["active", "cancel_scheduled", "past_due"].includes(sub.status)) return "subscription_closed";
+      if (!methods.some((m) => m.id === methodId && m.userId === userId && m.status === "active")) return "invalid_method";
+      for (const m of methods) if (m.userId === userId && m.status === "active" && m.id !== methodId) m.status = "replaced";
+      sub.billingMethodId = methodId;
+      session.status = "succeeded";
+      session.billingMethodId = methodId;
+      session.result = clone(result) as CheckoutSessionRecord["result"];
+      session.updatedAt = clock();
+      return "replaced";
+    },
+    async getOrderDetail(orderUuid) {
+      await tick();
+      const row = orders.find((o) => o.id === orderUuid);
+      return row ? clone(row) : null;
+    },
+    async getOrderByOrderId(orderId) {
+      await tick();
+      const row = orders.find((o) => o.orderId === orderId);
+      return row ? clone(row) : null;
+    },
+    async listOrders(userId, cursor, limit) {
+      await tick();
+      return orders
+        .filter((o) => o.userId === userId && o.status !== "pending" && o.status !== "unknown")
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1))
+        .filter((o) => !cursor || o.createdAt.getTime() < cursor.createdAt.getTime() || (o.createdAt.getTime() === cursor.createdAt.getTime() && o.id < cursor.id))
+        .slice(0, limit)
+        .map((o) => clone(o));
+    },
+    async getLastFailedAttemptMessage(subscriptionId) {
+      await tick();
+      const failed = orders.filter((o) => o.subscriptionId === subscriptionId && o.status === "failed");
+      const last = failed[failed.length - 1];
+      if (!last) return null;
+      return [...attempts].reverse().find((a) => a.paymentOrderId === last.id && a.status === "failed")?.errorMessage ?? null;
+    },
+    async listStaleInflightOrders(createdBefore, limit) {
+      await tick();
+      return orders
+        .filter((o) => (o.status === "pending" || o.status === "unknown") && o.createdAt.getTime() < createdBefore.getTime())
+        .slice(0, limit)
+        .map((o) => clone(o));
+    },
+    async listFailedOrdersToRecheck(now, limit) {
+      await tick();
+      const t = now.getTime();
+      return orders
+        .filter(
+          (o) =>
+            o.status === "failed" &&
+            o.createdAt.getTime() > t - 7 * DAY_MS &&
+            ((o.recheckUntil !== null && o.recheckUntil.getTime() > t) || o.lastCheckedAt === null || o.lastCheckedAt.getTime() < t - DAY_MS),
+        )
+        .slice(0, limit)
+        .map((o) => clone(o));
+    },
+    async touchOrderChecked(orderUuid, at) {
+      await tick();
+      const order = orders.find((o) => o.id === orderUuid);
+      if (order) order.lastCheckedAt = at;
+    },
+    async listStuckSessions(updatedBefore, limit) {
+      await tick();
+      return sessions
+        .filter((x) => (x.status === "processing" || x.status === "confirming") && x.paymentOrderId !== null && x.updatedAt.getTime() < updatedBefore.getTime())
+        .slice(0, limit)
+        .map((x) => clone(x));
+    },
+    async listDuplicateOrdersToRefund(limit) {
+      await tick();
+      return orders.filter((o) => o.status === "duplicate" && o.attention === "duplicate_paid").slice(0, limit).map((o) => clone(o));
+    },
+    async requestRefund(input) {
+      await tick();
+      const none = { refundId: null, status: null, amount: null, orderUuid: null, createdAt: null };
+      const existing = refunds.find((r) => r.idempotencyKey === input.idempotencyKey);
+      if (existing) {
+        return { outcome: "existing", refundId: existing.id, status: existing.status, amount: existing.amount, orderUuid: existing.paymentOrderId, createdAt: existing.createdAt };
+      }
+      const order = orders.find((o) => o.id === input.orderUuid);
+      if (!order) return { outcome: "not_found", ...none };
+      if (order.status !== "paid" && order.status !== "partial_canceled" && order.status !== "duplicate") return { outcome: "not_refundable", ...none };
+      if (refunds.some((r) => r.paymentOrderId === order.id && (r.status === "requested" || r.status === "unknown"))) return { outcome: "in_progress", ...none };
+      const remaining = (order.approvedAmount ?? order.amount) - order.canceledAmount;
+      const amount = input.amount ?? remaining;
+      if (amount <= 0 || amount > remaining) return { outcome: "exceeds", ...none };
+      const row: RefundRow = {
+        id: nextId("rf"),
+        paymentOrderId: order.id,
+        amount,
+        reason: input.reason,
+        requestedBy: input.requestedBy,
+        entitlementAction: input.action,
+        idempotencyKey: input.idempotencyKey,
+        status: "requested",
+        transactionKey: null,
+        errorCode: null,
+        createdAt: clock(),
+      };
+      refunds.push(row);
+      return { outcome: "created", refundId: row.id, status: "requested", amount, orderUuid: order.id, createdAt: row.createdAt };
+    },
+    async listOpenRefunds(createdBefore, limit) {
+      await tick();
+      return refunds
+        .filter((r) => (r.status === "requested" || r.status === "unknown") && r.createdAt.getTime() < createdBefore.getTime())
+        .slice(0, limit)
+        .map((r) => ({
+          id: r.id,
+          orderUuid: r.paymentOrderId,
+          amount: r.amount,
+          reason: r.reason,
+          idempotencyKey: r.idempotencyKey,
+          status: r.status as "requested" | "unknown",
+          requestedBy: r.requestedBy,
+          createdAt: r.createdAt,
+        }));
+    },
+    async setOrderAttention(orderUuid, attention) {
+      await tick();
+      const order = orders.find((o) => o.id === orderUuid);
+      if (order) order.attention = attention;
+    },
+    async applyRefund(input) {
+      await tick();
+      const refund = refunds.find((r) => r.id === input.refundId);
+      if (!refund) return { applied: false, status: null, orderStatus: null, canceledAmount: 0, subscriptionStatus: null };
+      const order = orders.find((o) => o.id === refund.paymentOrderId);
+      const sub = subscriptions.find((x) => x.id === order?.subscriptionId);
+      if (refund.status !== "requested" && refund.status !== "unknown") {
+        return { applied: false, status: refund.status, orderStatus: order?.status ?? null, canceledAmount: order?.canceledAmount ?? 0, subscriptionStatus: sub?.status ?? null };
+      }
+      refund.status = input.status;
+      refund.transactionKey = input.transactionKey ?? refund.transactionKey;
+      refund.errorCode = input.errorCode;
+      if (input.status === "done" && order) {
+        const total = order.canceledAmount + refund.amount;
+        order.canceledAmount = total;
+        if (order.status === "duplicate") {
+          if (total >= (order.approvedAmount ?? order.amount)) order.attention = "duplicate_refunded";
+        } else {
+          order.status = total >= (order.approvedAmount ?? order.amount) ? "canceled" : "partial_canceled";
+        }
+        if (sub && refund.entitlementAction === "revoke_now" && ["active", "cancel_scheduled", "past_due"].includes(sub.status)) {
+          sub.status = "refunded";
+          sub.refundedAt = clock();
+          sub.nextBillingAt = null;
+        } else if (sub && refund.entitlementAction === "keep_until_period_end" && (sub.status === "active" || sub.status === "past_due")) {
+          sub.status = "cancel_scheduled";
+          sub.cancelRequestedAt = clock();
+          sub.cancelSource = "admin";
+          sub.nextBillingAt = null;
+        }
+      }
+      return { applied: true, status: input.status, orderStatus: order?.status ?? null, canceledAmount: order?.canceledAmount ?? 0, subscriptionStatus: sub?.status ?? null };
+    },
+  };
+
+  /** 저장소 메서드 k번째 호출에서 1회 예외(QA inject 레시피, 계획 §7.2 ⑨·R4). */
+  const injections = new Map<string, number>();
+  const callCounts = new Map<string, number>();
+  function instrument<T extends object>(target: T): T {
+    for (const key of Object.keys(target)) {
+      const original: unknown = (target as Record<string, unknown>)[key];
+      if (typeof original !== "function") continue;
+      (target as Record<string, unknown>)[key] = function (this: unknown, ...args: unknown[]): unknown {
+        const count = (callCounts.get(key) ?? 0) + 1;
+        callCounts.set(key, count);
+        const nth = injections.get(key);
+        if (nth !== undefined && count >= nth) {
+          injections.delete(key);
+          return Promise.reject(new Error(`injected ${key} failure`));
+        }
+        return (original as (...a: unknown[]) => unknown).apply(this ?? target, args);
+      };
+    }
+    return target;
+  }
+  instrument(repo);
+  instrument(opsRepo);
+
   const entitlementRepo: BillingRepository = {
     getSettings: () => Promise.resolve(options.settings),
     async getTrialEndsAt(userId) {
@@ -540,8 +1133,21 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
 
   return {
     repo,
+    opsRepo,
     guardianRepo,
     entitlementRepo,
+    /** 메서드 이름의 다음 k번째(1부터) 호출 1회를 실패시킨다. */
+    inject(method: string, nth = 1): void {
+      injections.set(method, (callCounts.get(method) ?? 0) + nth);
+    },
+    clearInjections(): void {
+      injections.clear();
+    },
+    setOpsSettings(next: OpsSettings | null): void {
+      opsSettings = next;
+    },
+    refunds: () => clone(refunds),
+    leases: () => clone([...leases.values()]),
     addUser(userId: string, init: Partial<Omit<ProfileRow, "id">> & { nickname?: string | null; email?: string | null } = {}): void {
       profiles.set(userId, {
         id: userId,
@@ -563,6 +1169,10 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         currentPeriodStart: null,
         nextBillingAt: null,
         cancelRequestedAt: null,
+        cancelSource: null,
+        lastRenewalFailedAt: null,
+        refundedAt: null,
+        createdAt: clock(),
         ...row,
       };
       subscriptions.push(full);
@@ -584,7 +1194,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     sessions: () => clone(sessions),
     guardians: () => clone(guardians),
     /** 행을 직접 바꾼다(시나리오 준비용, 제약 검사 없음). */
-    patchOrder(id: string, patch: Partial<PaymentOrderRecord>): void {
+    patchOrder(id: string, patch: Partial<OrderRow>): void {
       const row = orders.find((o) => o.id === id);
       if (row) Object.assign(row, patch);
     },

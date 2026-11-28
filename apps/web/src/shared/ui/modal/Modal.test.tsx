@@ -256,7 +256,7 @@ describe("Modal", () => {
       expect(screen.getByRole("heading", { name: "제목" }).className).toBe(
         "text-label-primary text-center text-[19px] font-bold break-keep",
       );
-      expect(screen.getByText("설명").className).toBe("text-modal-subtitle text-center text-sm break-keep");
+      expect(screen.getByText("설명").className).toBe("text-modal-subtitle text-center text-sm break-keep whitespace-pre-line");
       expect(screen.getByText("설명").tagName).toBe("P");
 
       rerender(<Modal icon="check" title="제목" description="설명" wide actionLabel="확인" onAction={() => {}} />);
@@ -339,5 +339,78 @@ describe("Modal", () => {
     const overlay = screen.getByRole("dialog").parentElement;
     expect(overlay).toHaveClass("fixed", "inset-x-0", "top-0", "z-50", "h-dvh");
     expect(overlay).not.toHaveClass("inset-0");
+  });
+  describe("결제 Phase 3 — icon='warning'·cancelTone", () => {
+    it("icon='warning'은 brand 원 + '!'이고 role='alertdialog', aria-live는 없다", () => {
+      render(
+        <Modal
+          icon="warning"
+          title="구독을 해지할까요?"
+          description="1월 29일까지 이용할 수 있고, 이후 결제는 진행되지 않아요."
+          actionLabel="해지 예약하기"
+          onAction={() => {}}
+          cancelLabel="구독 계속하기"
+          onCancel={() => {}}
+        />,
+      );
+      const dialog = screen.getByRole("alertdialog", { name: "구독을 해지할까요?" });
+      expect(dialog).not.toHaveAttribute("aria-live");
+      const mark = screen.getByText("!");
+      expect(mark.parentElement).toHaveClass("bg-brand");
+      expect(mark.parentElement).not.toHaveClass("bg-accent-orange");
+    });
+
+    it("icon='error'는 기존대로 주황 원 + aria-live='assertive'", () => {
+      render(<Modal icon="error" title="오류" description="설명" actionLabel="확인" onAction={() => {}} />);
+      expect(screen.getByRole("alertdialog")).toHaveAttribute("aria-live", "assertive");
+      expect(screen.getByText("!").parentElement).toHaveClass("bg-accent-orange");
+    });
+
+    it("cancelTone 기본값은 기존 muted 톤(text-modal-subtitle)", () => {
+      render(
+        <Modal icon="check" title="제목" description="설명" actionLabel="확인" onAction={() => {}} cancelLabel="취소" onCancel={() => {}} />,
+      );
+      const cancel = screen.getByRole("button", { name: "취소" });
+      expect(cancel).toHaveClass("text-modal-subtitle");
+      expect(cancel).not.toHaveClass("text-brand-deep");
+    });
+
+    it("cancelTone='action'이면 두 버튼 모두 text-brand-deep, initialFocus='cancel'이면 취소 버튼에 포커스", () => {
+      const onAction = vi.fn();
+      const onCancel = vi.fn();
+      render(
+        <Modal
+          icon="warning"
+          title="구독을 해지할까요?"
+          description="설명"
+          actionLabel="해지 예약하기"
+          onAction={onAction}
+          cancelLabel="구독 계속하기"
+          onCancel={onCancel}
+          cancelTone="action"
+          initialFocus="cancel"
+        />,
+      );
+      const action = screen.getByRole("button", { name: "해지 예약하기" });
+      const cancel = screen.getByRole("button", { name: "구독 계속하기" });
+      expect(action).toHaveClass("text-brand-deep");
+      expect(cancel).toHaveClass("text-brand-deep");
+      expect(cancel).not.toHaveClass("text-modal-subtitle");
+      expect(cancel).toHaveFocus();
+      fireEvent.click(cancel);
+      expect(onCancel).toHaveBeenCalledTimes(1);
+      expect(onAction).not.toHaveBeenCalled();
+    });
+
+    it("설명의 \\n은 whitespace-pre-line으로 두 줄이 된다(Figma 8C·8F 고정 줄바꿈), \\n이 없으면 한 문단 그대로", () => {
+      const { rerender } = render(
+        <Modal icon="warning" title="제목" description={"첫 줄,\n둘째 줄."} actionLabel="확인" onAction={() => {}} />,
+      );
+      const paragraph = screen.getByRole("alertdialog").querySelector("p");
+      expect(paragraph?.textContent).toBe("첫 줄,\n둘째 줄.");
+      expect(paragraph).toHaveClass("whitespace-pre-line");
+      rerender(<Modal icon="check" title="제목" description="한 줄" actionLabel="확인" onAction={() => {}} />);
+      expect(screen.getByText("한 줄").textContent).not.toContain("\n");
+    });
   });
 });
