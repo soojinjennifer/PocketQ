@@ -1,4 +1,5 @@
-import type { CheckoutPreviewResponse } from "shared-types";
+import type { CheckoutPreviewOpen, CheckoutPreviewResponse } from "shared-types";
+import { APPLE_PAST_DUE_MESSAGE } from "./deriveManageView";
 
 export type SubscribeView =
   | "loading"
@@ -54,4 +55,25 @@ export function deriveSubscribeView({
 /** 가운데 정렬로 보여 줄 단계(디자인 사전 검토 "레이아웃": 연령·대기·처리 중·다른 결제사). */
 export function isCenteredSubscribeView(view: SubscribeView): boolean {
   return view !== "checkout" && view !== "retry" && view !== "guardianForm";
+}
+
+/** 9A Notice(`491:563`) 문구 — iPad 설정 경로. */
+const APPLE_MANAGE_PATH = "구독 관리는 iPad 설정 > Apple 계정 > 구독에서 할 수 있어요.";
+
+/**
+ * 9A(`491:553`) 다른 결제사 안내 문구. Apple past_due(권한 없음)는 "이용 중"이 사실과 달라 제목을 바꾸고 L1 `:526` 문구를 더한다(DA7-5b).
+ * 서버가 상태를 주지 않으면(구 서버) active 문구.
+ */
+export function otherProviderCopy(otherProvider: CheckoutPreviewOpen["otherProvider"]): {
+  title: string;
+  lines: readonly string[];
+} {
+  if (otherProvider?.status === "past_due") {
+    return {
+      title: "App Store에서 결제한 구독이 있어요",
+      lines: [APPLE_PAST_DUE_MESSAGE, APPLE_MANAGE_PATH],
+    };
+  }
+  // L1 §4.4 "이미 다른 결제사로 구독 중이면 구독 신청 버튼 대신 안내"(Figma `491:555`·`491:564`).
+  return { title: "App Store에서 결제한 구독이 이용 중이에요", lines: [APPLE_MANAGE_PATH] };
 }

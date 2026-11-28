@@ -159,6 +159,9 @@ services:
   # DB billing_settings.renewals_enabled=true·renewal_dry_run=false가 모두 있어야 일어난다(기본 닫힘).
   # pocketq-api에도 CRON_SECRET·BILLING_RENEWALS_ENABLED·BILLING_ADMIN_TOKEN·BILLING_ADMIN_USER_IDS를 sync: false로 추가해야 한다
   # (값은 대시보드에서만 넣는다). pocketq-api의 plan 변경(G9, 유료 인스턴스)도 오너가 대시보드에서 한다.
+  # 결제 3A(Apple 인앱결제): pocketq-api에 APPLE_IAP_SERVER_ENABLED·APPLE_BUNDLE_ID·APPLE_APP_APPLE_ID·APPLE_IAP_KEY_ID·
+  # APPLE_IAP_ISSUER_ID·APPLE_IAP_PRIVATE_KEY_BASE64·APPLE_ACCEPTED_ENVIRONMENTS·APPLE_SANDBOX_ALLOWED_USER_IDS·APPLE_ONLINE_CHECKS
+  # (선택 APPLE_ROOT_CERT_DIR)를 sync: false로 추가한다. 값(특히 .p8)은 대시보드에서만 넣는다(docs/DEPLOYMENT.md "Apple 3A").
   #
   # - type: cron
   #   name: pocketq-billing-tick

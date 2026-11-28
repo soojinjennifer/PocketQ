@@ -11,6 +11,17 @@ import {
 import { getDefaultBillingOpsRepository, type BillingOpsRepository } from "../../infrastructure/persistence/billingOpsRepository";
 import { resolveGuardianNotifier, type GuardianNotifier } from "../../infrastructure/notify/guardianNotifier";
 import { createLazyTossClientFactory, type TossClientFactory } from "../../infrastructure/payments/toss/resolveTossClient";
+import { getDefaultAppleBillingRepository, type AppleBillingRepository } from "../../infrastructure/persistence/appleBillingRepository";
+import { APPLE_CLOSED, evaluateAppleConfig, type AppleConfigResult } from "../../infrastructure/payments/apple/appleConfig";
+import { loadAppleRootCertificates } from "../../infrastructure/payments/apple/appleRootCertificates";
+import { createLazyAppleClientsFactory, type AppleClientsFactory } from "../../infrastructure/payments/apple/resolveAppleClients";
+import { createAppleAdminService, type AppleAdminService } from "./apple/appleAdminService";
+import { createAppleEligibilityService, type AppleEligibilityService } from "./apple/appleEligibilityService";
+import { createAppleNotificationService, type AppleNotificationService } from "./apple/appleNotificationService";
+import { createAppleReconcileService } from "./apple/appleReconcileService";
+import { createAppleSync } from "./apple/appleSync";
+import { createAppleTransactionService, type AppleTransactionService } from "./apple/appleTransactionService";
+import { billingAlert } from "./opsAlert";
 import { createAgeDeclarationService, type AgeDeclarationService } from "./ageDeclarationService";
 import { createBillingJobs, type BillingJobs } from "./billingJobs";
 import { createCardChangeService, type CardChangeService } from "./cardChangeService";
@@ -38,6 +49,26 @@ export interface BillingOpsAccess {
   adminUserIds: readonly string[];
 }
 
+/** 결제 3A Apple 서비스 묶음. 설정이 닫혀 있으면 모든 서비스가 403(사용자)·503(알림)을 준다. */
+export interface AppleBillingDeps {
+  config: AppleConfigResult;
+  eligibility: AppleEligibilityService;
+  transactions: AppleTransactionService;
+  notifications: AppleNotificationService;
+  admin: AppleAdminService;
+}
+
+/** 결제 3A 조립 재료. */
+export interface AppleBillingParts {
+  config: AppleConfigResult;
+  repo: AppleBillingRepository;
+  clientsFactory: AppleClientsFactory;
+  /** 결제내역에 Apple 거래를 섞을지(기본 true). 운영 기본은 DB 활성화 전에는 Supabase를 부르지 않는다. */
+  history?: Pick<AppleBillingRepository, "listAppleTransactions"> | null;
+  processBudgetMs?: number;
+  nowMs?: () => number;
+}
+
 /** 결제 Phase 2·3 라우터가 쓰는 서비스 묶음. createApp이 기본값을 만들고 테스트는 fake로 바꿔 끼운다. */
 export interface BillingPhase2Deps {
   availability: CheckoutAvailability;
@@ -52,6 +83,8 @@ export interface BillingPhase2Deps {
   jobs: BillingJobs;
   refund: RefundService;
   access: BillingOpsAccess;
+  /** 3A Apple 인앱결제. */
+  apple: AppleBillingDeps;
 }
 
 export interface BillingPhase2Parts {
@@ -71,18 +104,63 @@ export interface BillingPhase2Parts {
   sleep?: (ms: number) => Promise<void>;
   confirmWaitMs?: number;
   confirmPollMs?: number;
+  /** 3A Apple. 생략하면 닫힘(env 기본값과 같다). */
+  apple?: AppleBillingParts;
 }
 
 export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase2Deps {
   const { repo, ops, guardianRepo, notifier, tossFactory, entitlement, clock, config } = parts;
+  const loadSettings = parts.loadSettings ?? (() => repo.getCheckoutSettings());
   const availability = createCheckoutAvailability({
     config,
-    loadSettings: parts.loadSettings ?? (() => repo.getCheckoutSettings()),
+    loadSettings,
     clock,
   });
   const settlement = createPaymentSettlement({ repo, ops, clock });
   const expiry = createExpiryService({ ops, clock });
-  const history = createPaymentHistoryService({ ops });
+  const appleParts: AppleBillingParts = parts.apple ?? {
+    config: APPLE_CLOSED,
+    repo: getDefaultAppleBillingRepository(),
+    clientsFactory: createLazyAppleClientsFactory(),
+    history: null,
+  };
+  const history = createPaymentHistoryService({ ops, apple: appleParts.history === undefined ? appleParts.repo : appleParts.history });
+  const appleSync = createAppleSync({ clientsFactory: appleParts.clientsFactory, appleRepo: appleParts.repo, repo, guardianRepo, clock });
+  const appleNotifications = createAppleNotificationService({
+    config: appleParts.config,
+    clientsFactory: appleParts.clientsFactory,
+    appleRepo: appleParts.repo,
+    repo,
+    guardianRepo,
+    sync: appleSync,
+    clock,
+    ...(appleParts.processBudgetMs !== undefined ? { processBudgetMs: appleParts.processBudgetMs } : {}),
+  });
+  const appleReconcile = createAppleReconcileService({
+    config: appleParts.config,
+    clientsFactory: appleParts.clientsFactory,
+    appleRepo: appleParts.repo,
+    ops,
+    notifications: appleNotifications,
+    sync: appleSync,
+    clock,
+    holder: () => crypto.randomUUID(),
+    ...(appleParts.nowMs ? { nowMs: appleParts.nowMs } : {}),
+  });
+  const apple: AppleBillingDeps = {
+    config: appleParts.config,
+    eligibility: createAppleEligibilityService({ config: appleParts.config, appleRepo: appleParts.repo, repo, guardianRepo, expiry, loadSettings, clock }),
+    transactions: createAppleTransactionService({
+      config: appleParts.config,
+      clientsFactory: appleParts.clientsFactory,
+      appleRepo: appleParts.repo,
+      repo,
+      entitlement,
+      sync: appleSync,
+    }),
+    notifications: appleNotifications,
+    admin: createAppleAdminService({ config: appleParts.config, clientsFactory: appleParts.clientsFactory }),
+  };
   const renewal = createRenewalService({ repo, ops, settlement, tossFactory, config, envEnabled: parts.renewalsEnabled === true, clock });
   const refund = createRefundService({ ops, tossFactory, config, clock });
   const reconcile = createReconcileService({ repo, ops, settlement, refund, tossFactory, config, clock });
@@ -92,9 +170,10 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
     management: createSubscriptionManagementService({ repo, ops, guardianRepo, history, expiry, renewal, availability, config, clock }),
     cardChange: createCardChangeService({ repo, ops, expiry, tossFactory, config, clock }),
     history,
-    jobs: createBillingJobs({ ops, reconcile, expiry, renewal }),
+    jobs: createBillingJobs({ ops, reconcile, expiry, renewal, apple: appleReconcile }),
     refund,
     access: parts.access ?? { cronSecret: "", adminToken: "", adminUserIds: [] },
+    apple,
     checkout: createCheckoutService({
       repo,
       ops,
@@ -146,6 +225,25 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
   }
   warnIfTrustProxyMissing(config, env.trustProxyHops);
   const repo = getDefaultBillingCheckoutRepository();
+  const appleConfig = evaluateAppleConfig(
+    {
+      enabled: env.appleIapServerEnabled,
+      bundleId: env.appleBundleId,
+      appAppleId: env.appleAppAppleId,
+      keyId: env.appleIapKeyId,
+      issuerId: env.appleIapIssuerId,
+      privateKeyBase64: env.appleIapPrivateKeyBase64,
+      acceptedEnvironments: env.appleAcceptedEnvironments,
+      sandboxAllowedUserIds: env.appleSandboxAllowedUserIds,
+      onlineChecks: env.appleOnlineChecks,
+    },
+    () => (env.appleRootCertDir ? loadAppleRootCertificates(env.appleRootCertDir) : loadAppleRootCertificates()),
+  );
+  if (!appleConfig.ok && appleConfig.reason !== "switch_off") {
+    billingAlert("apple_config_invalid", { code: appleConfig.reason });
+    console.warn(`[billing] Apple 스위치는 켜졌지만 설정이 올바르지 않아 Apple 기능을 닫습니다(이유: ${appleConfig.reason}).`);
+  }
+  const appleRepo = getDefaultAppleBillingRepository();
   return createBillingPhase2Deps({
     config,
     repo,
@@ -158,5 +256,12 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
     entitlement: entitlementService,
     clock: () => new Date(),
     loadSettings: () => (isBillingCheckoutDatabaseActive() ? repo.getCheckoutSettings() : Promise.resolve(null)),
+    apple: {
+      config: appleConfig,
+      repo: appleRepo,
+      clientsFactory: createLazyAppleClientsFactory(),
+      // DB 활성화(server.ts) 전에는 Apple 거래 조회도 하지 않는다(createApp만 쓰는 테스트·스크립트).
+      history: { listAppleTransactions: (...args) => (isBillingCheckoutDatabaseActive() ? appleRepo.listAppleTransactions(...args) : Promise.resolve([])) },
+    },
   });
 }

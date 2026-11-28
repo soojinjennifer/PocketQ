@@ -35,7 +35,7 @@ export interface FailureLimitOptions {
  * 인증 **실패만** 세는 IP별 제한(QA MEDIUM-2). 올바른 시크릿을 가진 호출은 세지도 막지도 않는다 —
  * 프록시 IP를 공유하더라도(TRUST_PROXY_HOPS 미설정) 틀린 시크릿을 보내는 쪽이 정상 스케줄러를 막을 수 없다.
  */
-function createFailureLimiter({ maxFailures, windowMs, nowMs = () => Date.now() }: FailureLimitOptions) {
+export function createFailureLimiter({ maxFailures, windowMs, nowMs = () => Date.now() }: FailureLimitOptions) {
   const failures = new Map<string, { count: number; resetAt: number }>();
   return {
     /** 실패 1회를 기록하고, 한도를 넘었으면 true. */

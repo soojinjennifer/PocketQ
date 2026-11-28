@@ -121,9 +121,14 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
     const canUndoCancel = isToss && cancelScheduled && inPeriod;
     const tossOpen = isToss && inPeriod && (sub.status === "active" || cancelScheduled || pastDue);
 
+    const isApple = sub.provider === "apple";
+    const appleOpen = isApple && (sub.status === "active" || cancelScheduled || pastDue);
     let notice: string | null = null;
-    if (!isToss) notice = "App Store에서 결제한 구독이에요. 결제 수단 변경·해지는 App Store에서 할 수 있어요.";
-    else if (cancelScheduled && end && inPeriod) notice = cancelMessage(end);
+    if (isApple) {
+      // 3A(A6): Apple 상태별 안내. 만료·환불은 안내 없음(진행 중 구독이 아니다).
+      if (pastDue) notice = "App Store에서 결제 수단을 확인하거나 구독을 해지해 주세요.";
+      else if (appleOpen) notice = "App Store에서 결제한 구독이에요. 결제 수단 변경·해지는 App Store에서 할 수 있어요.";
+    } else if (cancelScheduled && end && inPeriod) notice = cancelMessage(end);
     else if (pastDue && end && inPeriod) notice = `결제가 완료되지 않았어요. 카드를 확인하거나 변경해 주세요. ${monthDayOfLastDay(end)}까지 이용할 수 있어요.`;
 
     return {
@@ -133,7 +138,15 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
       amount: plan?.amount ?? null,
       currentPeriodEnd: end ? end.toISOString() : null,
       currentPeriodLastDay: lastDay,
-      nextBillingDate: isToss && sub.status === "active" && inPeriod ? (sub.nextBillingAt ? kstDateOf(sub.nextBillingAt) : lastDay) : null,
+      // Apple(3A A6): 자동 갱신이 켜진 active일 때만 다음 갱신 예정일 = 이용 기간 끝(expiresDate)의 KST 날짜. 웹은 날짜를 계산하지 않는다.
+      nextBillingDate:
+        isToss && sub.status === "active" && inPeriod
+          ? sub.nextBillingAt
+            ? kstDateOf(sub.nextBillingAt)
+            : lastDay
+          : isApple && sub.status === "active" && sub.appleAutoRenew !== false && inPeriod && end
+            ? kstDateOf(end)
+            : null,
       usableUntilDate: (cancelScheduled || pastDue) && inPeriod ? lastDay : null,
       cancelScheduled,
       canUndoCancel,
@@ -148,7 +161,7 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
         undoCancel: canUndoCancel,
         changeCard: tossOpen && config.ok,
         retry: isToss && pastDue && inPeriod && method?.status === "active" && (await checkoutOpen()),
-        manageInAppStore: sub.provider === "apple",
+        manageInAppStore: appleOpen,
       },
       notice,
       recentPayments,

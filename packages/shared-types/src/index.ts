@@ -104,6 +104,14 @@ export type ErrorCode =
   | "order_not_found"
   /** 내부 작업 엔드포인트가 설정되지 않았다(CRON_SECRET 미설정, 503). */
   | "internal_unavailable"
+  /** Apple 서명 거래(JWS)·알림을 검증하지 못했거나 우리 앱·상품·환경의 거래가 아니다(400, L1 §8). `details.reason`에 이유 코드. */
+  | "apple_transaction_invalid"
+  /** 이 Apple 거래(originalTransactionId)는 다른 계정에 연결돼 있다(409, L1 §6A.3). */
+  | "apple_transaction_owned_by_other_user"
+  /** Apple 인앱결제가 열려 있지 않다(서버 설정·DB 스위치·상품 미설정, 403, L1 §6A.1). */
+  | "apple_iap_disabled"
+  /** 요청 본문이 너무 크다(413, JSON 본문 한도 100KB 초과). */
+  | "payload_too_large"
   | "internal_error";
 
 /** 이미지에서 줄 단위로 인식된 학생 풀이(WORK-2, 진단 전 인식 결과). */
@@ -581,8 +589,11 @@ export interface CheckoutPreviewOpen {
     /** true면 재결제 전에 동의 두 개를 다시 받는다(마지막 동의가 24시간을 넘었거나 조건이 바뀜, Q-O7). */
     consentRequired: boolean;
   } | null;
-  /** 다른 결제사로 진행 중인 구독. 없으면 null. */
-  otherProvider: "apple" | null;
+  /**
+   * 다른 결제사(Apple)로 진행 중인 구독과 그 상태. 없으면 null(3A DA7-5b — 웹이 Apple active와 past_due를 구분한다).
+   * 미성년 Apple 구독자가 승인된 보호자 동의가 없으면 blocker는 `other_provider`보다 보호자 단계가 먼저 온다(DA7-5).
+   */
+  otherProvider: { provider: "apple"; status: SubscriptionStatus } | null;
 }
 
 /** `POST /api/billing/age-declaration` */
@@ -823,6 +834,14 @@ export interface CardChangeResult {
   failure?: { code: string; message: string };
 }
 
+/** tick의 Apple 단계 결과(3A). Apple 서버 기능이 닫혀 있으면 tick 응답의 `apple`은 null. */
+export interface AppleTickResult {
+  /** 이번 tick에서 처리한 알림(재처리 포함). */
+  notifications: { processed: number; ignored: number; failed: number };
+  /** 일 1회 전체 대사. 실행 조건이 아니면 null. */
+  daily: { synced: number; drift: number; failed: number; historyRecorded: number } | null;
+}
+
 /** `POST /internal/billing/tick` (CRON_SECRET) */
 export interface BillingTickResponse {
   ran: boolean;
@@ -831,6 +850,8 @@ export interface BillingTickResponse {
   reconcile: { checked: number; fixed: number } | null;
   expired: number | null;
   renewals: { due: number; charged: number; failed: number; unknown: number; skipped: number; dryRun: boolean; enabled: boolean } | null;
+  /** Apple 알림 재처리·일 1회 대사(3A). Apple 서버 기능이 닫혀 있거나 이번 범위가 아니면 null. */
+  apple: AppleTickResult | null;
 }
 
 /** `POST /admin/billing/refund` — 관리자 전용(UI 없음). */
@@ -851,4 +872,81 @@ export interface AdminRefundResponse {
   canceledAmount: number;
   orderStatus: string;
   subscriptionStatus: SubscriptionStatus | null;
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// 결제·구독 Phase 3A — Apple 인앱결제 (계획 .omc/plans/billing_phase3a.md §4, L1 §6A·§8)
+// 권한 판정은 결제사를 보지 않는다. 금액은 "보여 준 값" 기록일 뿐 청구액이 아니다(청구는 App Store가 한다).
+// ───────────────────────────────────────────────────────────────────────────
+
+/** `GET /api/billing/apple/purchase-eligibility` — StoreKit 구매 전 자격 확인. */
+export interface AppleEligibilityResponse {
+  /** App Store Connect 자동 갱신 구독 Product ID(plans.apple_product_id). */
+  productId: string;
+  /** StoreKit `appAccountToken`으로 넘길 값(= profiles.customer_key, UUID). */
+  appAccountToken: string;
+  termsVersion: string;
+  refundPolicyVersion: string;
+  shownInterval: "month";
+  /** 미성년이면 보호자 동의 요약, 아니면 null. */
+  guardian: { status: GuardianConsentStatus } | null;
+}
+
+/** `POST /api/billing/apple/purchase-start` — 결제 전 고지 동의 기록. */
+export interface ApplePurchaseStartRequest {
+  productId: string;
+  /** StoreKit price를 앱이 원 단위 정수로 바꾼 값(보여 준 값 기록용). */
+  shownAmount: number;
+  /** StoreKit displayPrice(예: "₩27,000"). */
+  displayPrice: string;
+  agreements: { terms: true; autoRenew: true; refund: true };
+}
+
+export interface ApplePurchaseStartResponse {
+  consentId: string;
+  appAccountToken: string;
+  productId: string;
+}
+
+/** `POST /api/billing/apple/transactions` — 첫 구매·미완료 거래(Transaction.updates)·복원 공통. */
+export interface AppleTransactionRequest {
+  /** StoreKit 2 `Transaction.jwsRepresentation`(최대 16KB). */
+  signedTransaction: string;
+  source?: "purchase" | "updates" | "restore";
+}
+
+export type AppleTransactionOutcome =
+  | "active"
+  | "cancel_scheduled"
+  | "past_due"
+  | "expired"
+  | "refunded"
+  | "other_provider_conflict"
+  | "sandbox_not_allowed"
+  | "other_apple_subscription";
+
+export interface AppleTransactionResponse {
+  outcome: AppleTransactionOutcome;
+  /** 반영 뒤 Basic 이용 권한(getEntitlement). */
+  basicActive: boolean;
+  /** Apple 구독 이용 기간 끝(ISO). 반영되지 않았으면 null. */
+  currentPeriodEnd: string | null;
+  /** 앱이 `transaction.finish()` 해도 되는지. 서버에 확정 기록됐으면 true. */
+  finish: boolean;
+  /** 충돌·샌드박스 등 안내 문구. 없으면 null. */
+  notice: string | null;
+}
+
+/** `POST /admin/billing/apple/test-notification` */
+export interface AppleTestNotificationRequest {
+  environment: "Sandbox" | "Production";
+}
+
+export interface AppleTestNotificationResponse {
+  testNotificationToken: string;
+}
+
+/** `GET /admin/billing/apple/test-notification/:token?environment=` */
+export interface AppleTestNotificationStatusResponse {
+  sendAttempts: { attemptDate: string | null; result: string | null }[];
 }

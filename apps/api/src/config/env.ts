@@ -111,6 +111,29 @@ export const env = {
   billingAdminToken: process.env["BILLING_ADMIN_TOKEN"] ?? "",
   /** 관리자 사용자 id 허용 목록(쉼표 구분 UUID). 비우면 관리자 API는 닫힘. */
   billingAdminUserIds: readIdList(process.env["BILLING_ADMIN_USER_IDS"]),
+  /**
+   * 결제 3A Apple 인앱결제 서버 스위치. 정확히 "true"일 때만 켠다(기본 닫힘). 켜도 Bundle ID·API 키·루트 인증서가 유효해야 열린다
+   * (`infrastructure/payments/apple/appleConfig.ts`). 닫혀 있으면 `/api/billing/apple/*`는 403, 알림 수신은 503이고 Apple API를 부르지 않는다.
+   * 구매 자격 확인(eligibility·purchase-start)은 DB `billing_settings.apple_iap_enabled`도 열려야 한다(L1 §6A.1).
+   */
+  appleIapServerEnabled: process.env["APPLE_IAP_SERVER_ENABLED"] === "true",
+  /** 앱 Bundle ID(예: com.groundmoyo.pocketq). */
+  appleBundleId: process.env["APPLE_BUNDLE_ID"] ?? "",
+  /** App Apple ID(숫자). Production 검증기에 필요하다. */
+  appleAppAppleId: process.env["APPLE_APP_APPLE_ID"] ?? "",
+  /** App Store Server API 키 ID·Issuer ID. 로그에 남기지 않는다. */
+  appleIapKeyId: process.env["APPLE_IAP_KEY_ID"] ?? "",
+  appleIapIssuerId: process.env["APPLE_IAP_ISSUER_ID"] ?? "",
+  /** In-App Purchase 키(.p8 PEM 전체)를 base64로 인코딩한 값. **비밀** — 저장소·로그·응답에 절대 넣지 않는다. */
+  appleIapPrivateKeyBase64: process.env["APPLE_IAP_PRIVATE_KEY_BASE64"] ?? "",
+  /** 받아들일 거래 환경(쉼표 구분 Production·Sandbox). 비우면 Production만. 심사 기간에는 "Production,Sandbox"(Q26). */
+  appleAcceptedEnvironments: process.env["APPLE_ACCEPTED_ENVIRONMENTS"] ?? "",
+  /** Sandbox 거래에 권한을 줄 사용자 id(쉼표 구분 UUID). 이 사용자는 구매 자격 확인에서 DB 스위치·약관 게이트도 건너뛴다(DA-1). */
+  appleSandboxAllowedUserIds: readIdList(process.env["APPLE_SANDBOX_ALLOWED_USER_IDS"]),
+  /** 인증서 폐기(OCSP) 온라인 확인. 정확히 "false"일 때만 끈다(기본 켬). */
+  appleOnlineChecks: process.env["APPLE_ONLINE_CHECKS"] !== "false",
+  /** Apple 루트 인증서(DER) 폴더. 비우면 `apps/api/resources/apple-pki`. 파일 지문은 코드에 고정된 값과 비교한다(DA-5). */
+  appleRootCertDir: process.env["APPLE_ROOT_CERT_DIR"] ?? "",
   rateLimitMax: readNumber(process.env["RATE_LIMIT_MAX"], 30),
   rateLimitWindowMs: readNumber(process.env["RATE_LIMIT_WINDOW_MS"], 60_000),
 } as const;

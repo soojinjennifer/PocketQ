@@ -209,7 +209,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 | `termsVersion`·`refundPolicyVersion`·`refundNotice`·`refundPolicyUrl` | `billing_settings` 값(Q-O13) |
 | `freeAccessNotice` | `{ willForfeit, freeAccessEndAt, message }` — 체험·무료 운영 중이면 소멸 고지 문구(Q-O14) |
 | `retry` | incomplete 구독 + active 카드면 `{ available, card{company,numberMasked}, lastFailureMessage, consentRequired }`, 아니면 null |
-| `otherProvider` | `"apple"` \| null |
+| `otherProvider` | `{ provider: "apple", status }` \| null — 진행 중 Apple 구독과 그 상태(3A DA7-5b: 웹이 active와 past_due를 구분한다). 미성년 Apple 구독자가 승인된 보호자 동의가 없으면 `blocker`는 `other_provider`보다 보호자 단계(`guardian_consent_required`·`guardian_pending`)가 먼저 온다(3A DA7-5). Apple 구독자도 `POST /api/billing/guardian-consents`로 동의를 요청할 수 있다 |
 
 ### POST `/api/billing/age-declaration`
 
@@ -349,23 +349,23 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 
 결제내역(L1 §4.4). 쿼리 `cursor`(문자열, 최대 200자, 이전 응답의 `nextCursor`)·`limit`(정수 1~50, 기본 20). 잘못된 값은 `400 validation_error`.
 
-`200 { items: PaymentItem[], nextCursor: string | null }` — 생성 시각 내림차순(동률은 id), 커서 페이지네이션. **진행 중(`pending`·`unknown`) 주문은 빼고** 실패 주문은 보인다(DQ-10). 현재는 토스 주문만 담는다(`provider`는 항상 `"toss"` — Apple은 3A).
+`200 { items: PaymentItem[], nextCursor: string | null }` — 생성 시각 내림차순(동률은 id), 커서 페이지네이션. **진행 중(`pending`·`unknown`) 주문은 빼고** 실패 주문은 보인다(DQ-10). 3A부터 Apple 거래(`apple_transactions`, 정렬 키 `purchase_date`)를 토스 주문(정렬 키 `created_at`)과 하나의 `(시각, id)` 커서로 병합한다(아래 "결제 3A"). 커서 형식은 그대로다.
 
 `PaymentItem`:
 
 | 필드 | 설명 |
 |---|---|
-| `id`·`provider`·`kind` | `kind`는 `initial` \| `renewal` \| `retry`(`apple`은 3A) |
+| `id`·`provider`·`kind` | `kind`는 `initial` \| `renewal` \| `retry` \| `apple` |
 | `paidAt`·`paidDate` | 승인 시각(ISO)·KST 날짜. 실패 행은 주문 생성 시각 |
 | `periodStart`·`periodEnd`·`periodStartDate`·`periodLastDay` | 이용 기간. `periodEnd`는 반열린 끝(ISO), `periodLastDay`는 마지막 이용일(포함) |
 | `amount` | 원(승인 금액, 없으면 주문 금액) |
 | `status`·`statusLabel` | 아래 표 |
 | `receiptUrl` | 토스 영수증 링크. 실패 행은 null. 주문에 저장된 값이 없으면 null |
-| `receiptNote` | 현재 항상 null(Apple 안내용 자리) |
+| `receiptNote` | 토스는 null. Apple 행은 `"Apple 구매 내역에서 확인할 수 있어요"` |
 
 | 주문 상태 | `status` | `statusLabel` |
 |---|---|---|
-| `paid` | `paid` | 결제 완료 |
+| `paid` | `paid` | 완료 (3A DA7-8: Figma·L1에 맞춰 "결제 완료" → "완료", Apple 행도 같다) |
 | `failed` | `failed` | 결제 실패 |
 | `partial_canceled` | `partial_canceled` | 부분 환불 |
 | `canceled` | `refunded` | 환불 |
@@ -428,7 +428,8 @@ Phase 2의 incomplete 재결제에 더해 **토스 `past_due` 구독도 재결�
 |---|---|
 | `/internal/billing/tick` | 대사 → 만료 스윕 → 갱신 |
 | `/internal/billing/run-renewals` | 갱신만 |
-| `/internal/billing/reconcile` | 대사만 |
+| `/internal/billing/reconcile` | 대사만(+ 3A Apple 단계) |
+| `/internal/billing/apple/reconcile` | 3A Apple 단계만(알림 재처리 + 일 1회 Apple 대사) |
 
 `200 BillingTickResponse`:
 
@@ -439,6 +440,7 @@ Phase 2의 incomplete 재결제에 더해 **토스 `past_due` 구독도 재결�
 | `reconcile` | `{ checked, fixed } \| null` — 오래된 진행 중 주문 정리·failed→DONE 복구·세션 고착 정리·미확정 환불 정리(조회로 확정, 30분 넘으면 해제)·중복 승인 자동 취소. 실행하지 않았거나 단계가 실패하면 null |
 | `expired` | 만료 처리한 구독 수 \| null(`tick`만 실행) |
 | `renewals` | `{ due, charged, failed, unknown, skipped, dryRun, enabled } \| null` |
+| `apple` | 3A `{ notifications: { processed, ignored, failed }, daily: { synced, drift, failed, historyRecorded } \| null } \| null` — Apple 서버 기능이 닫혀 있거나 범위 밖(`run-renewals`)이거나 Apple 단계가 실패하면 null. `tick`·`reconcile`·`apple/reconcile`에서 토스 단계 **뒤에** 격리해서 돈다 |
 
 - 갱신은 env `BILLING_RENEWALS_ENABLED=true`, env 결제 설정 유효(`BILLING_CHECKOUT_ENABLED=true`·토스 키 등), DB `billing_settings.renewals_enabled = true`가 **모두** 있어야 `enabled: true`다. 하나라도 아니면 `enabled: false`, `due: 0`으로 아무것도 하지 않는다.
 - `dryRun: true`(DB `renewal_dry_run = true`)이면 대상만 세어 로그에 남기고 청구하지 않는다(`skipped = due`).
@@ -482,3 +484,139 @@ UI 없음(curl/스크립트 전용). `/api` 아래가 아니다. 인증 세 가�
 | 502 | `billing_provider_error` | 토스가 취소를 거절(`details.code`에 토스 오류 코드) |
 
 모든 호출은 `[billing-admin]` 로그(관리자 id는 마스킹, orderId, 금액, 권한 조정, 결과)로 남는다. 환불 금액 계산·청약철회 기간 같은 정책 의존부는 3-3(Q2) 범위라 이 API는 관리자가 금액을 정한다.
+
+## 결제·구독 Phase 3A — Apple 인앱결제 서버 (L1 `docs/prd/L1_BILLING.md` §6A·§8·§9 3A, 계획 `.omc/plans/billing_phase3a.md` §4)
+
+iOS 앱(StoreKit 2)이 쓰는 서버 API와 App Store Server Notifications V2 수신. 공식 라이브러리 `@apple/app-store-server-library`(3.1.0 고정)로
+서명(JWS x5c 체인 → 서버가 가진 Apple 루트, ES256, Apple OID, bundleId·environment·appAppleId)을 검증한다. **권한 판정은 결제사를 보지 않는다**
+(`GET /api/billing/status` 변경 없음). 서버는 알림 본문을 그대로 믿지 않고 App Store Server API(`getAllSubscriptionStatuses`·`getTransactionInfo`)로
+**다시 조회한 서명 응답을 다시 검증**해 상태를 정한다. 모든 엔드포인트에 `requireEntitlement`·`requireBillingOpen`을 붙이지 않는다.
+
+### 열림(기본 닫힘)
+
+| 조건 | 닫혀 있으면 |
+|---|---|
+| env `APPLE_IAP_SERVER_ENABLED=true` + Bundle ID·API 키(.p8 base64·Key ID·Issuer ID)·받을 환경·(Production이면) App Apple ID·루트 인증서(지문 고정) 유효 | 사용자·관리자 엔드포인트 `403 apple_iap_disabled`, 알림 `503 internal_unavailable`(Apple 재전송), tick의 `apple: null`. Apple API를 부르지 않는다 |
+| DB `billing_settings.apple_iap_enabled = true` | **구매 자격 확인(eligibility·purchase-start)만** `403 apple_iap_disabled`. 거래 반영·알림 수신은 env만 본다(Apple이 이미 청구한 거래를 버리지 않기 위해) |
+| DB `plans.apple_product_id` 값 | eligibility·purchase-start `403 apple_iap_disabled`. 거래는 상품이 다르면 `400 apple_transaction_invalid(product)` |
+
+- `APPLE_ACCEPTED_ENVIRONMENTS`(기본 `Production`)에 없는 환경의 거래·알림은 `400 apple_transaction_invalid(environment)`. **Xcode·LocalTesting은 항상 거부**한다(라이브러리가 그 환경의 서명 검증을 건너뛰므로 라이브러리에 넘기기 전에 막는다).
+- Sandbox 거래는 `APPLE_SANDBOX_ALLOWED_USER_IDS` 사용자에게만 권한을 준다. 그 밖의 사용자는 저장만 하고 `sandbox_not_allowed`(Q26).
+- DA-1(잠정): 허용 목록 사용자는 eligibility·purchase-start에서 DB 스위치와 약관 시행일(`checkout_opens_at`) 게이트를 건너뛴다(App 심사용). 약관·환불 버전 값은 있어야 한다.
+
+### GET `/api/billing/apple/purchase-eligibility`
+
+체인: `authenticate → rateLimiter`. 검사 순서: env 설정 → DB 스위치 → 약관 게이트 → 상품 id → (지연 만료 후) 진행 중 구독 → 연령 신고 → 미성년 보호자 동의.
+
+`200 AppleEligibilityResponse { productId, appAccountToken, termsVersion, refundPolicyVersion, shownInterval: "month", guardian: { status: "approved" } | null }`
+— `appAccountToken`은 `profiles.customer_key`(UUID). 앱은 StoreKit `purchase(options: [.appAccountToken(uuid)])`에 이 값을 넣는다.
+
+| 상태 | code | 조건 |
+|---|---|---|
+| 403 | `apple_iap_disabled` | env 닫힘, DB `apple_iap_enabled=false`(허용 목록 제외), `plans.apple_product_id` 없음 |
+| 403 | `billing_unavailable` | 약관 게이트 닫힘(시행 전·버전 없음) |
+| 409 | `subscription_exists_other_provider` | 토스 active·cancel_scheduled·past_due |
+| 409 | `conflict` | 토스 incomplete + 진행 중 주문(pending·unknown) |
+| 409 | `already_subscribed` | 진행 중 Apple 구독 |
+| 409 | `age_declaration_required` | 연령 미신고 |
+| 403 | `guardian_consent_required` | 만 19세 미만이고 같은 조건(플랜·금액·주기)의 승인 동의 없음(Q23 기본안: App Store 가격 = 27,000원) |
+
+### POST `/api/billing/apple/purchase-start`
+
+본문 `{ productId, shownAmount: int(원, 0~10,000,000), displayPrice: string(1~32, StoreKit displayPrice), agreements: { terms: true, autoRenew: true, refund: true } }`.
+eligibility 검사를 다시 하고 `subscription_consents`에 `provider='apple'`, `apple_product_id`, `shown_amount`, `shown_display_price`, 약관·환불 버전, IP·UA, 연령, 보호자 동의 id를 남긴다.
+금액은 **보여 준 값의 기록**일 뿐 청구액이 아니다. `200 { consentId, appAccountToken, productId }`. productId가 다르거나 동의가 빠지면 `400 validation_error`. 오류는 eligibility와 같다.
+
+### POST `/api/billing/apple/transactions`
+
+첫 구매·미완료 거래(`Transaction.updates`)·복원 공통. 본문 `{ signedTransaction: string(≤16KB, Transaction.jwsRepresentation), source?: "purchase" | "updates" | "restore" }`.
+
+처리: env 설정 → JWS 검증 → 자동 갱신 구독·우리 상품 → `appAccountToken` = 내 `customer_key`(없으면 이 otid가 이미 나에게 연결돼 있을 때만, DA-2) → 재조회 →
+RPC `billing_apple_apply_snapshot`(otid 연결은 한 번 정해지면 다른 계정으로 바뀌지 않는다). 같은 거래를 다시 보내도 행 수·응답이 같다(멱등).
+
+`200 AppleTransactionResponse { outcome, basicActive, currentPeriodEnd, finish, notice }`
+
+| `outcome` | 뜻 |
+|---|---|
+| `active`·`cancel_scheduled`·`past_due`·`expired`·`refunded` | 반영된 Apple 구독 상태 |
+| `other_provider_conflict` | 토스 구독이 진행 중이라 권한에 반영하지 않음(거래는 저장, `notice`에 Apple 환불 요청 안내, 운영 알림) |
+| `other_apple_subscription` | 같은 사용자가 다른 Apple ID로 이미 구독 중(DA-4) |
+| `sandbox_not_allowed` | 허용 목록 밖 Sandbox 거래(저장만) |
+
+`finish: true`면 서버에 확정 기록됐으므로 앱이 `transaction.finish()` 해도 된다. 502면 finish하지 않고 다음에 다시 보낸다.
+
+| 상태 | code | 조건 |
+|---|---|---|
+| 400 | `apple_transaction_invalid` | `details.reason`: `signature`(서명·체인 위조, OID 누락, 변조, alg) \| `chain`(x5c 형식, 인증서 유효 기간) \| `bundle` \| `environment` \| `product` \| `type` \| `malformed` \| `not_found`(Apple에 없음) |
+| 409 | `apple_transaction_owned_by_other_user` | 거래의 appAccountToken이 다른 사용자 것, token 없음 + 내 연결 아님, otid가 다른 계정(또는 삭제된 계정)에 연결됨 |
+| 403 | `apple_iap_disabled` | env 닫힘 |
+| 502 | `billing_provider_error` | Apple API 5xx·429·네트워크, OCSP 확인 네트워크 실패 |
+
+### POST `/api/billing/apple/notifications` (공개 — App Store Server Notifications V2)
+
+App Store Connect에 운영·샌드박스 모두 `https://pocketq-api.groundmoyo.com/api/billing/apple/notifications`를 등록한다. 인증 헤더 없음(Apple JWS로 검증).
+본문 `{ signedPayload: string(≤64KB) }`. **실패만 제한한다**(3A QA): 잘못된 JSON·100KB 초과·스키마 오류·서명 검증 실패만 IP별로 세고, 분당 300회를 넘긴 실패는 400 대신 `429 rate_limited`로 답한다. 정상 알림은 세지도 막지도 않는다(TRUST_PROXY_HOPS 필수 — `docs/DEPLOYMENT.md`). 이 경로는 전역 JSON 파서 앞에서 자체 파싱한다.
+
+1. env 닫힘 → `503 internal_unavailable`(Apple이 재전송한다).
+2. 서명·식별 검증 실패 → `400 apple_transaction_invalid`, **저장하지 않고** 상태를 바꾸지 않는다(로그에는 이유 코드만). OCSP 네트워크 실패는 503.
+3. `notificationUUID`로 멱등 저장. 이미 processed·ignored면 `200 {}`.
+4. 잠금(CAS, TTL 120초) → 처리(재조회 sync) → 종료 기록. 처리는 최대 5초 기다리고, 넘기거나 실패해도 저장이 끝났으므로 `200 {}` — 재처리는 tick이 한다.
+
+처리 규칙(재조회 결과가 단일 기준, 계획 §2.2): `TEST`는 ignored(연결 확인 로그). `SUBSCRIBED`·`DID_RENEW`·`DID_CHANGE_RENEWAL_STATUS`·`DID_CHANGE_RENEWAL_PREF`·`DID_FAIL_TO_RENEW`·`GRACE_PERIOD_EXPIRED`·`EXPIRED`·`REFUND`·`REFUND_REVERSED`·`REVOKE`는 재조회 후 반영.
+`PRICE_INCREASE`는 기록만(미성년이면 운영 알림). 그 밖(`CONSUMPTION_REQUEST`·`RENEWAL_EXTENDED`·`REFUND_DECLINED`·`OFFER_REDEEMED` 등)은 ignored — 일 1회 대사가 결국 맞춘다.
+연결(binding)이 없으면 거래의 `appAccountToken`으로 `customer_key`를 찾고, 못 찾으면 ignored(`unbound`) + `apple_unbound_notification` 알림.
+알림 유형의 기대 상태와 재조회 결과가 다르면 재조회를 따르고 `apple_state_mismatch` 알림. 재시도: 10분 × 2^(시도−1), 상한 24시간, 최대 8회(429는 횟수를 세지 않음).
+
+재조회 → 구독 상태:
+
+| Apple status | renewalInfo·거래 | `subscriptions.status` | `current_period_end` |
+|---|---|---|---|
+| 1 Active | autoRenewStatus=1 | `active` | 최신 거래 expiresDate |
+| 1 Active | autoRenewStatus=0 | `cancel_scheduled`(`cancel_source='app_store'`) | expiresDate |
+| 4 Billing Grace Period | — | `past_due`(권한 유지) | gracePeriodExpiresDate |
+| 3 Billing Retry | — | `past_due`(기간 지남 → 권한 없음, 진행 중 구독으로 남아 토스 신청은 409) | 마지막 expiresDate |
+| 2 Expired | — | `expired` | expiresDate |
+| 5 Revoked | 현재 거래 환불 | `refunded`(즉시 권한 없음) | revocationDate |
+| 5 Revoked | 가족 공유 철회 등 | `expired` + `apple_revoke` 알림 | revocationDate |
+
+DA-6(잠정): **과거 갱신 거래 하나만 환불**되면 Apple 상태는 Active 그대로이므로 구독은 바뀌지 않고 그 거래만 `refunded`로 남는다(결제내역 "환불").
+늦게 서명된 스냅샷만 반영한다(`apple_synced_signed_at`) — 순서가 뒤바뀌어 와도 상태가 되돌아가지 않는다.
+
+### 기존 엔드포인트의 Apple 동작(3A)
+
+| 엔드포인트 | Apple |
+|---|---|
+| `POST /api/billing/cancel`·`cancel/undo`·`card/change/start` | active·cancel_scheduled·past_due 모두 `409 managed_by_app_store`(변경 없음) |
+| `POST /api/billing/checkout/start`·`confirm`·`retry` | 진행 중 Apple 구독(past_due 포함)이면 `409 subscription_exists_other_provider`(변경 없음) |
+| `GET /api/billing/checkout-preview` | `otherProvider: { provider: "apple", status }`, 미성년 무동의는 보호자 blocker 우선(위 Phase 2 표) |
+| `GET /api/billing/subscription` | `nextBillingDate`: 자동 갱신 켬 `active`이고 기간 안일 때만 = 이용 기간 끝(expiresDate)의 KST 날짜. `currentPeriodEnd`(ISO)는 항상. `usableUntilDate`: `cancel_scheduled`·유예 중 `past_due`이고 기간 안이면 마지막 이용일. `notice`: active·cancel_scheduled는 "App Store에서 결제한 구독이에요…", past_due는 "App Store에서 결제 수단을 확인하거나 구독을 해지해 주세요.", expired·refunded는 null. `actions`는 모두 false이고 `manageInAppStore`만 진행 중일 때 true. 날짜는 서버가 계산한다(웹은 계산하지 않는다) |
+| `GET /api/billing/payments` | Apple 행: `provider:"apple"`, `kind:"apple"`, `paidAt`=구매 시각, 기간=구매~만료, `amount`=KRW일 때만 원(아니면 null), `status` paid(완료)·refunded(환불)·canceled(가족 공유 철회 — 결제 취소), `receiptUrl:null`, `receiptNote`. 결제사 충돌·샌드박스 차단으로 권한에 반영되지 않은 거래도 보인다 |
+| `POST /admin/billing/refund` | Apple 거래는 다루지 않는다(Apple 환불은 사용자가 Apple에 요청, L1 :531) |
+
+### 정기 작업의 Apple 단계
+
+`tick`·`reconcile`·`apple/reconcile`에서 토스 단계 뒤에 돈다(예외가 토스 단계에 영향 없음).
+① 매 tick: 재시도 시각이 된 알림 + 잠금 TTL이 지난 `processing` 알림을 최대 50건 재처리.
+② 일 1회(KST 04:00 이후, 마지막 성공 20시간 경과, 마지막 시도 30분 경과, lease `billing_apple_daily`): 진행 중 Apple 구독 전체·최근 7일 안에 닫힌 Apple 구독·연결만 있고 구독이 없는 otid(충돌 보류)를 최대 100건 재조회해 반영하고(`drift`>0이면 `apple_reconcile_drift` 알림),
+받는 환경마다 알림 이력(직전 성공 − 1시간 ~ 지금, 처음에는 7일)을 끝까지 넘겨 놓친 알림을 `source='history'`로 저장·처리한다. 시간 예산 120초.
+
+### 관리자 테스트 알림
+
+`POST /admin/billing/apple/test-notification` 본문 `{ environment: "Sandbox" | "Production" }` → `200 { testNotificationToken }`.
+`GET /admin/billing/apple/test-notification/:token?environment=Sandbox` → `200 { sendAttempts: [{ attemptDate, result }] }`.
+`:token`은 `^[A-Za-z0-9_-]{1,128}$`만 받는다(`/`·`%`·`.` 등은 400 — 라이브러리가 URL 경로에 그대로 붙이므로). 인증은 `POST /admin/billing/refund`와 같은 3중(X-Admin-Token → 관리자 JWT → 허용 목록, 토큰 실패만 IP별 분당 20회). 받지 않는 환경은 400, Apple 닫힘 403, Apple API 실패 502. `[billing-admin]` 로그(토큰 값 없음).
+
+### 오류 코드(3A 추가)
+
+`apple_transaction_invalid`(400), `apple_transaction_owned_by_other_user`(409), `apple_iap_disabled`(403), `payload_too_large`(413).
+
+### 요청 본문 파싱 오류(전역, 3A QA 후속)
+
+모든 JSON 엔드포인트: 잘못된 JSON은 `400 validation_error`, 100KB를 넘는 본문은 `413 payload_too_large`(표준 `{ error: { code, message } }`). 이전에는 500이었다.
+서버 로그에는 오류 유형·상태·경로만 남기고(`[errorHandler] 요청 본문 오류 type=… status=… route=POST /…`) 본문 원문·쿼리 문자열은 남기지 않는다.
+
+### 운영 알림(`[billing-alert]` kind, 3A 추가)
+
+`apple_other_provider_conflict`, `apple_other_apple_subscription`, `apple_owned_by_other_user`, `apple_unbound_notification`, `apple_sandbox_not_allowed`, `apple_minor_without_guardian`(미성년 무동의 Apple 구독 — 권한은 주고 `subscriptions.attention` 표시),
+`apple_renewed_after_guardian_revoke`, `apple_price_increase`, `apple_revoke`, `apple_unknown_product`, `apple_state_mismatch`, `apple_notification_failed`, `apple_reconcile_drift`, `apple_api_error`(401·403이면 키 문제), `apple_config_invalid`(기동 시 설정 오류 이유 코드).
+otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 payload 원문·.p8·JWT는 남기지 않는다.

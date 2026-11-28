@@ -400,6 +400,103 @@ curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" https://pocketq-api.gro
 | 5 | 테스트 키로 빌링 갱신·거절 시나리오 재현(`TossPayments-Test-Code`) | 갱신 실패·past_due 실결제 시험의 가능 범위. 서버 코드는 이 헤더를 넣지 않는다 |
 | 6 | 빌링 승인 호출 간 rate limit | 한 번에 최대 50건 순차 처리(`RENEWAL_BATCH_LIMIT`) |
 
+## 결제·구독 Phase 3A 적용 — Apple 인앱결제 서버 (L1_BILLING §6A·§9 3A)
+
+**오너만 적용한다.** 3A 서버는 **기본 닫힘**이다 — `APPLE_IAP_SERVER_ENABLED`를 넣기 전에는 Apple API를 부르지 않고 `/api/billing/apple/*`는 403, 알림 수신은 503이다.
+구매 버튼(eligibility)은 DB `billing_settings.apple_iap_enabled = true`까지 있어야 열리며, 이 스위치는 **App Store 승인 뒤**에 켠다(L1 :862). 계획: `.omc/plans/billing_phase3a.md`.
+
+> **순서 고정: SQL 먼저, API 나중.** 3A API는 새 컬럼·RPC를 호출한다. 결제내역의 Apple 조회는 3A 컬럼이 없으면 빈 목록으로 대신하므로(토스 결제내역은 영향 없음) SQL 전에 API가 배포돼도 토스 경로는 깨지지 않지만,
+> Apple 기능을 켜기 전에는 반드시 SQL을 적용한다.
+
+### 오너 준비물(L1 :829)
+
+1. Apple Developer Program, App Store Connect **유료 앱 계약·세금·계좌**.
+2. 앱 레코드의 **Bundle ID**, **App Apple ID**(숫자).
+3. 구독 그룹·자동 갱신 상품 **Product ID**(가격 등급은 Q23 — 27,000원과 다르면 보호자 동의 조건 처리(A11)가 추가로 필요). 상품 id는 아래 SQL로 넣는다.
+4. **In-App Purchase 키(.p8)·Key ID·Issuer ID** — Render 환경변수로만. 저장소·채팅·로그에 붙여 넣지 않는다.
+5. **Apple 루트 인증서**: https://www.apple.com/certificateauthority/ 에서 `AppleRootCA-G3.cer`를 받아 `apps/api/resources/apple-pki/`에 두고 커밋한다(공개 인증서, 비밀 아님).
+   `shasum -a 256 apps/api/resources/apple-pki/AppleRootCA-G3.cer` 결과가 코드 고정 값
+   `63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179`(`src/infrastructure/payments/apple/appleRootCertificates.ts`)과 같은지 Apple 페이지의 지문으로도 확인한다.
+   **개발 에이전트는 이 파일을 내려받지 않았다** — 파일이 없거나 지문이 다르면 서버는 Apple 기능을 닫고 `[billing] … 이유: root_cert_missing / root_cert_fingerprint_mismatch`와 `[billing-alert] apple_config_invalid`를 남긴다.
+   (고정 값은 Apple 공개 지문을 옮긴 것이다. Apple 페이지 값과 다르면 상수를 고친다.)
+6. 샌드박스 테스터 계정, 심사용 데모 계정(그 PocketQ user id를 `APPLE_SANDBOX_ALLOWED_USER_IDS`에).
+7. App Store Connect 설정: Billing Grace Period 끔(Q27), 가족 공유 끔, 소개 혜택 미설정, Small Business Program 가입 여부(회계).
+
+### 적용 순서
+
+1. **P0 사전 점검**(스키마 적용 전): `supabase/checks/billing_phase3a_verify.sql`의 P0 — `select count(*) from subscriptions where provider = 'apple';` **기대: 0**. 0이 아니면 binding 백필이 먼저 필요하다(스키마 파일도 같은 검사를 하고 걸리면 전체 롤백).
+2. **스키마**: `supabase/migrations/20261215000000_billing_phase3a_apple.sql`을 SQL Editor에서 실행(한 트랜잭션, 재실행 안전. 1·2·3단계 파일은 고치지 않는다).
+   - 새 테이블 `apple_subscription_bindings`(otid → 사용자 연결, **다른 사용자로 바꾸는 UPDATE는 트리거가 거부**, 계정 삭제 시 user_id null만 허용) — RLS on, service_role만
+   - `subscriptions` 컬럼 5개(`apple_synced_signed_at`·`apple_status_code`·`apple_grace_expires_at`·`apple_last_transaction_id`·`attention`), `cancel_source`에 `app_store`, Apple 행의 otid·결제사·사용자 재지정을 막는 트리거, 대사용 부분 인덱스
+   - `apple_transactions` 컬럼 7개(`status`·`signed_date`·`transaction_reason`·`web_order_line_item_id`·`in_app_ownership_type`·`entitlement_note`·`updated_at`), 결제내역 인덱스. `price`는 원 단위(Apple milliunits ÷ 1000)
+   - `apple_notifications` 컬럼 6개(`attempts`·`last_error`·`next_attempt_at`·`locked_until`·`source`·`outcome`), 상태에 `processing`
+   - `subscription_consents.shown_display_price`·`apple_product_id`
+   - RPC 4개(`billing_apple_record_notification`·`billing_apple_claim_notification`·`billing_apple_finish_notification`·`billing_apple_apply_snapshot`, service_role만, security definer)
+3. **검증**: 같은 verify 파일의 V1~V9(`<회원 uuid>`·`<회원2 uuid>`를 진행 중 구독이 없는 실제 회원 2명으로 바꿔 실행, 모두 rollback).
+   V1 Apple 테이블 3개 `rls_on=true`·권한 false·정책 0, 새 컬럼 22행 / V2 RPC 4행 `auth_exec=false`·`service_exec=true`·`security_definer=true`, authenticated 실행 `42501` /
+   V3 binding 재지정 `P0001`, null로는 허용, null → 다른 사용자 `P0001` / V4 Apple 행 otid 변경 `P0001` / V5 `applied` → `applied` → `stale`, 거래 1·구독 1 /
+   V6 토스 active 사용자 `other_provider_conflict` / V7 토스 incomplete → 토스 expired + Apple active / V8 알림 멱등·claim·TTL·시도 상한 / V9 `app_store` 허용·`profiles_select_own` 유지.
+   (개발 단계에서 로컬 임시 Postgres에 1→2→3→3A를 두 번 적용하고 V1~V9 + 8스레드 동시 반영·토스/Apple 동시 생성 35/35 통과를 확인했다.)
+4. **상품 id 넣기**(Product ID를 받은 뒤): `update plans set apple_product_id = '<App Store Connect Product ID>' where id = 'basic_monthly';`
+5. **환경변수**(`pocketq-api`, 이름만 — 값은 대시보드에만):
+
+   | 변수 | 값 | 비고 |
+   |---|---|---|
+   | `APPLE_IAP_SERVER_ENABLED` | `true`(켤 때) | 정확히 `true`일 때만 연다. 지우면 즉시 닫힘(재배포) |
+   | `APPLE_BUNDLE_ID` | 앱 Bundle ID | |
+   | `APPLE_APP_APPLE_ID` | App Apple ID(숫자) | Production을 받으면 필수(없으면 닫힘 `app_apple_id_missing`) |
+   | `APPLE_IAP_KEY_ID`·`APPLE_IAP_ISSUER_ID` | App Store Connect 키 정보 | |
+   | `APPLE_IAP_PRIVATE_KEY_BASE64` | `.p8` 파일 전체(헤더 포함)를 base64로: `base64 -i AuthKey_XXXX.p8 \| tr -d '\n'` | **비밀.** 로그·응답에 남지 않는다. EC 키가 아니면 닫힘 |
+   | `APPLE_ACCEPTED_ENVIRONMENTS` | 심사 기간 `Production,Sandbox`, 승인 뒤 `Production` | 비우면 `Production`. Xcode·LocalTesting은 항상 거부 |
+   | `APPLE_SANDBOX_ALLOWED_USER_IDS` | 심사·데모 계정 user id(쉼표 구분) | 이 사용자만 Sandbox 거래로 권한을 받고, 구매 자격 확인에서 DB 스위치·약관 시행일을 건너뛴다(DA-1 잠정) |
+   | `APPLE_ONLINE_CHECKS` | 비움(= 켬) | 인증서 폐기(OCSP) 확인. Render에서 지연·실패가 잦으면 `false`(오너 판단, 위험 R-A2) |
+   | `APPLE_ROOT_CERT_DIR` | 비움 | 기본 `apps/api/resources/apple-pki` |
+   | `TRUST_PROXY_HOPS` | **필수** — Render 홉 수(보통 `1`, 결제 열기·3-1 절과 같은 값) | 알림 엔드포인트는 **실패(본문 오류·서명 검증 실패)만** IP별로 센다(분당 300회 초과 실패 → 429). 정상 Apple 알림은 세지도 막지도 않지만, 미설정이면 `req.ip`가 Render 프록시 IP라 실패 카운터·로그 IP를 모든 호출자가 공유한다. Apple 기능을 켜기 전에 값이 있는지 확인한다 |
+
+6. **API 배포** 후 로그에 `apple_config_invalid`가 없는지 확인한다.
+7. **App Store Server Notifications V2 URL**(App Store Connect > 앱 > App 정보): 운영·샌드박스 모두 `https://pocketq-api.groundmoyo.com/api/billing/apple/notifications`(Version 2).
+8. **샌드박스 수신 확인**(관리자 3중 인증):
+
+   ```bash
+   curl -sS -X POST https://pocketq-api.groundmoyo.com/admin/billing/apple/test-notification \
+     -H "X-Admin-Token: $BILLING_ADMIN_TOKEN" -H "Authorization: Bearer $ADMIN_JWT" \
+     -H "Content-Type: application/json" -d '{"environment":"Sandbox"}'
+   # → {"testNotificationToken":"..."}  잠시 뒤:
+   curl -sS "https://pocketq-api.groundmoyo.com/admin/billing/apple/test-notification/<token>?environment=Sandbox" \
+     -H "X-Admin-Token: $BILLING_ADMIN_TOKEN" -H "Authorization: Bearer $ADMIN_JWT"
+   # → sendAttempts[].result = "SUCCESS", 서버 로그 "[apple-notify] TEST 알림 수신"
+   ```
+
+9. **구매 열기**: App Store 승인 뒤 `update billing_settings set apple_iap_enabled = true;`(서버 캐시 60초). 승인 전에는 false로 두고 심사 계정은 허용 목록으로 처리한다.
+
+### Apple 대사(정기 작업)
+
+별도 Cron이 필요 없다 — 기존 `POST /internal/billing/tick`(10분마다)의 마지막 단계에서 알림 재처리, 하루 한 번(KST 04:00 이후) 전체 재조회·알림 이력 채우기를 한다.
+Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" https://pocketq-api.groundmoyo.com/internal/billing/apple/reconcile`.
+결과는 `billing_job_leases`의 `billing_apple_daily` 행(`last_result.succeededAt`·`synced`·`drift`·`historyRecorded`)에 남는다.
+
+### 긴급 중지·롤백
+
+- **구매만 막기**: `update billing_settings set apple_iap_enabled = false;` — 새 구매 버튼만 닫힌다. 이미 Apple이 청구한 거래 반영·알림 처리는 계속된다(청구된 거래를 버리지 않기 위해).
+- **Apple 서버 기능 전체 중지**: env `APPLE_IAP_SERVER_ENABLED`를 지우고 재배포. 알림은 503 → Apple이 재전송하고, 다시 켠 뒤 일일 대사가 알림 이력으로 빠진 것을 채운다. 거래 POST는 403(앱은 finish하지 않고 나중에 다시 보낸다).
+- **Sandbox 권한 끄기**: `APPLE_SANDBOX_ALLOWED_USER_IDS`를 비우거나 `APPLE_ACCEPTED_ENVIRONMENTS=Production`.
+- **API 롤백**(3-1 코드로): 3A SQL은 추가 위주라 3-1 코드는 새 컬럼을 무시한다. 단, 3-1 코드는 `cancel_source = 'app_store'`를 모른다(구독 조회에서 null로 읽는다 — 동작에는 문제 없음). Apple 구독 행이 있으면 3-1 코드는 해지·카드 변경을 계속 409로 막는다.
+- **SQL 원복은 권장하지 않는다**(binding이 계정 연결 불변성을 지킨다). 꼭 필요하면 트리거만 끈다: `drop trigger if exists apple_bindings_immutable on apple_subscription_bindings;` 등 — 오너 판단.
+
+### 런북
+
+- `apple_other_provider_conflict`·`apple_other_apple_subscription`: 사용자는 Apple 대금을 냈지만 권한은 하나만 받는다. 앱이 안내(Apple 환불 요청)를 보여 준다. 토스가 끝나면 일일 대사가 Apple 행을 자동으로 만든다.
+- `apple_owned_by_other_user`·`apple_unbound_notification`: otid가 다른 계정에 묶였거나 연결할 계정을 못 찾음. 자동 재연결은 하지 않는다(트리거가 막는다). 사용자 문의 시 운영자가 확인한다.
+- `apple_minor_without_guardian`: 미성년이 동의 없이(기기 설정 재구독 등) 구독. 권한은 유지되고 `subscriptions.attention = 'minor_without_guardian'`. 보호자 동의 요청을 안내한다. `apple_renewed_after_guardian_revoke`·`apple_price_increase`도 같은 대응.
+- `apple_notification_failed`: 8회 재시도 실패. 일일 대사가 상태를 맞추는지 다음 날 확인한다.
+- `apple_api_error` code 401·403: 키(`APPLE_IAP_*`)를 확인한다.
+
+### Apple 확인 필요(코드가 가정한 값 — 운영 전에 확인 후 이 목록을 갱신)
+
+- Apple 알림 재전송 정책(횟수·간격, 샌드박스 재전송 여부)과 알림 이력 조회 기간(코드는 최대 180일 전까지만 요청)·API 호출 한도.
+- StoreKit 거래에 `appAccountToken`이 비는 경우(앱 밖 재구독 등) — 코드는 이미 연결된 otid만 허용(DA-2).
+- OCSP 온라인 확인의 Render 지연·실패율(위험 R-A2).
+
 ## AI 키·모델 교체 (Runyour)
 
 키를 다시 발급받았거나 모델을 바꿀 때 순서입니다. 키 값은 코드·문서·채팅에 쓰지 않고 환경변수로만 넣습니다.

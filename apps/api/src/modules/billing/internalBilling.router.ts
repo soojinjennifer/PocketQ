@@ -19,6 +19,8 @@ export function createInternalBillingRouter(deps: BillingPhase2Deps): Router {
     "/internal/billing/tick": "all",
     "/internal/billing/run-renewals": "renewals",
     "/internal/billing/reconcile": "reconcile",
+    // 3A: Apple 알림 재처리 + 일 1회 Apple 대사만(tick의 Apple 단계).
+    "/internal/billing/apple/reconcile": "apple",
   };
   for (const [path, scope] of Object.entries(paths)) {
     router.post(

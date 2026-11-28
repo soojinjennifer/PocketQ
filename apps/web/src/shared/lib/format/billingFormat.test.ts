@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { formatDotDate, formatKstMonthDay, formatMonthDay, formatPeriod, formatYmd } from "./billingFormat";
+import {
+  formatDotDate,
+  formatKstMonthDay,
+  formatKstMonthDayTime,
+  formatMonthDay,
+  formatPeriod,
+  formatYmd,
+} from "./billingFormat";
 
 describe("billingFormat (결제 Phase 3 — 형식만 바꾸고 날짜를 계산하지 않는다)", () => {
   it("formatMonthDay: YYYY-MM-DD → M월 D일, 형식이 다르면 원문", () => {
@@ -22,6 +29,19 @@ describe("billingFormat (결제 Phase 3 — 형식만 바꾸고 날짜를 계산
     expect(formatKstMonthDay("2027-01-29T15:00:00.000Z")).toBe("1월 30일");
     expect(formatKstMonthDay("2026-12-30T01:00:00.000Z")).toBe("12월 30일");
     expect(formatKstMonthDay("bad")).toBe("bad");
+  });
+
+  it("formatKstMonthDayTime: ISO 시각 → KST 'M월 D일 HH:MM'(24시간제, 연도 없음, 계산 없음)", () => {
+    expect(formatKstMonthDayTime("2027-01-30T05:05:00.000Z")).toBe("1월 30일 14:05");
+    // KST 00:00 정각 = 직전 날 + "자정"(DA7-1, M-1). 1/30 00:00 KST → "1월 29일 자정".
+    expect(formatKstMonthDayTime("2027-01-29T15:00:00.000Z")).toBe("1월 29일 자정");
+    // 월·연 경계도 직전 날짜(1/1 00:00 KST → 12월 31일 자정).
+    expect(formatKstMonthDayTime("2026-12-31T15:00:00.000Z")).toBe("12월 31일 자정");
+    // 자정이 아니면 그대로(00:01, 초 단위가 있는 00:00도 "00:00").
+    expect(formatKstMonthDayTime("2027-01-29T15:01:00.000Z")).toBe("1월 30일 00:01");
+    expect(formatKstMonthDayTime("2027-01-29T15:00:30.000Z")).toBe("1월 30일 00:00");
+    expect(formatKstMonthDayTime("2026-12-31T12:30:00.000Z")).toBe("12월 31일 21:30");
+    expect(formatKstMonthDayTime("bad")).toBe("bad");
   });
 
   it("formatYmd(기존)는 그대로", () => {

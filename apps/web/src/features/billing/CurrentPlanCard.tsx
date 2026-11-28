@@ -6,12 +6,20 @@ import { InlineAlert } from "../../shared/ui/inline-alert/InlineAlert";
 import { HEADLINE, PILL_TOUCH } from "../../shared/ui/page-shell/layoutStyles";
 import { CheckoutConsentList } from "./CheckoutConsentList";
 import { EMPTY_CHECKOUT_CONSENT, isCheckoutConsentComplete } from "./checkoutConsent";
-import type { ManageButton, ManageButtonId, ManageFocusTarget, ManageNotice } from "./deriveManageView";
+import type {
+  ManageButton,
+  ManageButtonId,
+  ManageFocusTarget,
+  ManageGuardianNotice,
+  ManageNotice,
+} from "./deriveManageView";
 import { ManageNoticeBox } from "./ManageNoticeBox";
 
 interface CurrentPlanCardProps {
   rows: readonly InfoRowItem[];
   notice: ManageNotice | null;
+  /** 보호자 동의 안내(미성년 Apple 구독자, 3A W4) — Apple 안내 상자 위에 따로 그린다(design §5.2). */
+  guardianNotice?: ManageGuardianNotice | null;
   buttons: readonly ManageButton[];
   busy: Partial<Record<ManageButtonId, boolean>>;
   onButton: (id: ManageButtonId) => void;
@@ -30,12 +38,13 @@ interface CurrentPlanCardProps {
 const BUTTON_ROW_END = "flex flex-wrap justify-end gap-3";
 
 /**
- * BILL-8A/8B/8D Plan Card(`507:3492`·`491:414`·`491:502`) — `<h3>` "현재 플랜" + InfoRows + (안내 상자) + 버튼 행.
+ * BILL-8A/8B/8D Plan Card(`507:3492`·`491:414`·`491:502`) — `<h3>` "현재 플랜" + InfoRows + (보호자 안내) + (안내 상자) + 버튼 행.
  * 버튼은 서버 `actions`로 정해진 목록만 그린다. 요청 중인 버튼은 `disabled` + `aria-busy`(중복 호출은 훅 ref 가드가 막는다).
  */
 export function CurrentPlanCard({
   rows,
   notice,
+  guardianNotice = null,
   buttons,
   busy,
   onButton,
@@ -67,6 +76,7 @@ export function CurrentPlanCard({
         현재 플랜
       </h3>
       <InfoRows rows={rows} />
+      {guardianNotice ? <ManageNoticeBox notice={guardianNotice} /> : null}
       {notice ? <ManageNoticeBox notice={notice} /> : null}
       {showConsent ? (
         <CheckoutConsentList

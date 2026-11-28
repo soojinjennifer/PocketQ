@@ -1,12 +1,12 @@
 import type { BillingSubscriptionResponse } from "shared-types";
 import { formatMonthDay, formatYmd } from "../../shared/lib/format/billingFormat";
-import { cardLabel } from "./deriveManageView";
+import { APPLE_PAST_DUE_MESSAGE, appleUsableUntilLabel, cardLabel } from "./deriveManageView";
 
-/** 설정 구독 섹션의 3-1 표시(BILL-10C/10D). 각 항목이 null이면 그 행을 그리지 않는다(2단계 표시 유지). */
+/** 설정 구독 섹션의 3-1·3A 표시(BILL-10C/10D/10E). 각 항목이 null이면 그 행을 그리지 않는다(2단계 표시 유지). */
 export interface SettingsSubscriptionView {
   /** PlanSummary 덮어쓰기. null이면 2단계 `planLabel` + 서버 안내 문구. */
   summary: { plan: string; message: string | null } | null;
-  /** "구독 신청 및 관리"(10C) / "구독 관리"(10D·Apple) → `/billing/manage`. */
+  /** "구독 신청 및 관리"(10C·10E) / "구독 관리"(10D·Apple 해지 예약) → `/billing/manage`. */
   manageRow: { label: string; value?: string } | null;
   /** "해지 취소"(10D, 값 "구독 계속하기") → `/billing/manage`. */
   undoRow: boolean;
@@ -62,8 +62,33 @@ export function deriveSettingsSubscription(sub: BillingSubscriptionResponse | nu
       cardChangeRow,
     };
   }
-  if (sub.provider === "apple" && sub.status !== "expired" && sub.status !== "refunded") {
-    return { ...NONE, manageRow: { label: "구독 관리" }, paymentsRow: true };
+  // BILL-10E(`507:3667`, 3A W3). 결제 카드 변경 행은 그리지 않는다(L1 §4.4, DA7-7). 해지 취소 행도 Apple에는 없다.
+  // 만료·환불은 아래 공통 분기(2단계 표시 + 이력이 있으면 결제 내역).
+  if (sub.provider === "apple" && (sub.status === "active" || sub.status === "past_due")) {
+    return {
+      summary: {
+        plan: `${planName} · App Store 결제`,
+        message:
+          sub.status === "active"
+            ? sub.nextBillingDate
+              ? `다음 갱신 예정 ${formatMonthDay(sub.nextBillingDate)}`
+              : null
+            : (sub.notice ?? APPLE_PAST_DUE_MESSAGE),
+      },
+      manageRow: { label: "구독 신청 및 관리", value: planName },
+      undoRow: false,
+      paymentsRow: true,
+      cardChangeRow: null,
+    };
+  }
+  if (sub.provider === "apple" && sub.status === "cancel_scheduled") {
+    return {
+      summary: { plan: `${planName}(해지 예약) · App Store 결제`, message: appleUsableUntilLabel(sub) ?? sub.notice },
+      manageRow: { label: "구독 관리" },
+      undoRow: false,
+      paymentsRow: true,
+      cardChangeRow: null,
+    };
   }
   return { ...NONE, paymentsRow: hasHistory };
 }

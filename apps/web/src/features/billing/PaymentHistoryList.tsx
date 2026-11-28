@@ -5,7 +5,7 @@ import { PanelCard } from "../../shared/ui/card/PanelCard";
 import { InlineAlert } from "../../shared/ui/inline-alert/InlineAlert";
 import { CENTERED_PILL, FOOTNOTE } from "../../shared/ui/page-shell/layoutStyles";
 import { PaymentRowsTable } from "./PaymentRowsTable";
-import { toPaymentTableRows } from "./paymentRows";
+import { APPLE_RECEIPT_FOOTNOTE, toPaymentTableRows } from "./paymentRows";
 
 interface PaymentHistoryListProps {
   items: readonly PaymentItem[];
@@ -33,12 +33,17 @@ export function PaymentHistoryList({
   focusItemId,
 }: PaymentHistoryListProps) {
   const rows = useMemo(() => toPaymentTableRows(items), [items]);
+  // 안내는 해당 결제사 행이 있을 때만 — 토스 행이 있으면 토스 영수증 안내, Apple 행이 있으면 Apple 구매 내역 안내(DA7-9).
+  // 섞여 있으면 두 줄 모두(토스 → Apple 순서). Apple 행 영수증 칸은 "-"(DN-10).
+  const hasToss = items.some((item) => item.provider === "toss");
+  const hasApple = items.some((item) => item.provider === "apple");
   return (
     <div className="flex w-full max-w-[720px] flex-col gap-2">
       <PanelCard variant="table">
         <PaymentRowsTable rows={rows} caption="결제 내역·청구서" focusRowId={focusItemId} />
       </PanelCard>
-      <p className={FOOTNOTE}>{RECEIPT_FOOTNOTE}</p>
+      {hasToss ? <p className={FOOTNOTE}>{RECEIPT_FOOTNOTE}</p> : null}
+      {hasApple ? <p className={FOOTNOTE}>{APPLE_RECEIPT_FOOTNOTE}</p> : null}
       <InlineAlert message={moreError} align="center" />
       {hasMore ? (
         <Button

@@ -36,6 +36,15 @@ import type {
   GuardianConsentRepository,
   StudentInfo,
 } from "../infrastructure/persistence/guardianConsentRepository";
+import type {
+  AppleBillingRepository,
+  AppleBoundVia,
+  AppleEntitlementNote,
+  AppleTransactionInput,
+  ApplySnapshotResult,
+  StoredNotification,
+} from "../infrastructure/persistence/appleBillingRepository";
+import type { AppleEnvironment } from "../infrastructure/payments/apple/applePorts";
 
 interface ProfileRow {
   id: string;
@@ -54,6 +63,46 @@ interface SubscriptionRow extends SubscriptionRecord {
   lastRenewalFailedAt: Date | null;
   refundedAt: Date | null;
   createdAt: Date;
+  updatedAt?: Date;
+  // 3A Apple 컬럼(토스 행은 비어 있다)
+  appleOriginalTransactionId?: string | null;
+  appleProductId?: string | null;
+  appleEnvironment?: AppleEnvironment | null;
+  appleAutoRenew?: boolean | null;
+  appleSyncedSignedAt?: Date | null;
+  appleStatusCode?: number | null;
+  appleGraceExpiresAt?: Date | null;
+  appleLastTransactionId?: string | null;
+  attention?: string | null;
+}
+
+interface AppleBindingRow {
+  originalTransactionId: string;
+  userId: string | null;
+  appAccountToken: string | null;
+  environment: AppleEnvironment;
+  boundVia: AppleBoundVia;
+  boundAt: Date;
+}
+
+interface AppleTransactionRow extends AppleTransactionInput {
+  id: string;
+  userId: string | null;
+  subscriptionId: string | null;
+  environment: AppleEnvironment;
+  entitlementNote: AppleEntitlementNote | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface AppleNotificationRow extends StoredNotification {
+  signedDate: Date;
+  receivedAt: Date;
+  processedAt: Date | null;
+  lastError: string | null;
+  nextAttemptAt: Date | null;
+  lockedUntil: Date | null;
+  outcome: string | null;
 }
 
 interface OrderRow extends OrderDetail {
@@ -108,6 +157,9 @@ interface ConsentRow {
   userAgent: string | null;
   ageDeclaration: AgeDeclaration;
   guardianConsentId: string | null;
+  provider?: "toss" | "apple";
+  shownDisplayPrice?: string | null;
+  appleProductId?: string | null;
 }
 
 interface GuardianRow extends GuardianConsentRecord {
@@ -154,6 +206,8 @@ function managed(row: SubscriptionRow): ManagedSubscription {
     cancelSource: row.cancelSource,
     lastRenewalFailedAt: row.lastRenewalFailedAt,
     createdAt: row.createdAt,
+    appleAutoRenew: row.appleAutoRenew ?? null,
+    appleEnvironment: row.appleEnvironment ?? null,
   };
 }
 const ENTITLING: readonly SubscriptionStatus[] = ["active", "cancel_scheduled", "past_due"];
@@ -484,7 +538,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     },
     async getLatestConsent(userId) {
       await tick();
-      const row = [...consents].reverse().find((c) => c.userId === userId);
+      // 실제 저장소와 같이 토스 동의만 본다(Apple 동의가 토스 재결제에 섞이지 않는다).
+      const row = [...consents].reverse().find((c) => c.userId === userId && (c.provider ?? "toss") === "toss");
       return row
         ? {
             id: row.id,
@@ -1094,6 +1149,301 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     },
   };
 
+  // ── 3A Apple(20261215000000_billing_phase3a_apple.sql 흉내) ─────────────────────────────
+  const appleBindings = new Map<string, AppleBindingRow>();
+  const appleTxs: AppleTransactionRow[] = [];
+  const appleNotifs: AppleNotificationRow[] = [];
+  const appleState = { iapEnabled: true, productId: null as string | null };
+
+  function upsertAppleTx(tx: AppleTransactionInput, owner: string | null, subscriptionId: string | null, note: AppleEntitlementNote | null, keepOwnerFields: boolean, environment: AppleEnvironment): void {
+    const existing = appleTxs.find((t) => t.transactionId === tx.transactionId);
+    if (!existing) {
+      appleTxs.push({ ...clone(tx), id: nextId("atx"), userId: owner, subscriptionId, environment, entitlementNote: note, createdAt: clock(), updatedAt: clock() });
+      return;
+    }
+    // 호출자가 소유자가 아니면(owned_by_other_user) 소유자 거래 행을 바꾸지 않는다(SQL과 같다).
+    if (keepOwnerFields || existing.signedDate.getTime() > tx.signedDate.getTime()) return;
+    existing.status = tx.status;
+    existing.expiresDate = tx.expiresDate;
+    existing.revocationDate = tx.revocationDate;
+    existing.revocationReason = tx.revocationReason;
+    existing.rawPayload = clone(tx.rawPayload);
+    existing.signedDate = tx.signedDate;
+    existing.price = tx.price ?? existing.price;
+    existing.currency = tx.currency ?? existing.currency;
+    existing.updatedAt = clock();
+    existing.entitlementNote = note;
+    existing.subscriptionId = subscriptionId ?? existing.subscriptionId;
+  }
+
+  const appleRepo: AppleBillingRepository = {
+    async getAppleIapEnabled() {
+      await tick();
+      return appleState.iapEnabled;
+    },
+    async getAppleProductId() {
+      await tick();
+      return appleState.productId;
+    },
+    async getBinding(otid) {
+      await tick();
+      const row = appleBindings.get(otid);
+      return row ? { originalTransactionId: row.originalTransactionId, userId: row.userId, environment: row.environment } : null;
+    },
+    async findUserByCustomerKey(customerKey) {
+      await tick();
+      return [...profiles.values()].find((p) => p.customerKey === customerKey)?.id ?? null;
+    },
+    async applySnapshot(input) {
+      await tick();
+      // ── 이 아래는 await 없이 한 번에 실행한다(RPC 한 트랜잭션) ──
+      const snap = input.snapshot;
+      const otid = input.originalTransactionId;
+      let end = snap.periodEnd;
+      if (snap.periodStart && end && end.getTime() <= snap.periodStart.getTime()) end = new Date(snap.periodStart.getTime() + 1);
+      if (!appleBindings.has(otid)) {
+        appleBindings.set(otid, { originalTransactionId: otid, userId: input.userId, appAccountToken: input.appAccountToken, environment: input.environment, boundVia: input.boundVia, boundAt: clock() });
+      }
+      const binding = appleBindings.get(otid);
+      if (!binding || binding.environment !== input.environment) throw new Error("apple binding environment mismatch");
+      let outcome: ApplySnapshotResult["outcome"] = "applied";
+      if (binding.userId === null || binding.userId !== input.userId) outcome = "owned_by_other_user";
+      else if (!input.allowEntitlement) outcome = "sandbox_not_allowed";
+      const owner = outcome === "owned_by_other_user" ? null : input.userId;
+      let sub: SubscriptionRow | undefined;
+      let prev: SubscriptionStatus | null = null;
+      if (outcome === "applied") {
+        sub = subscriptions.find((x) => x.appleOriginalTransactionId === otid);
+        if (sub) {
+          prev = sub.status;
+          if (sub.appleSyncedSignedAt && snap.signedAt.getTime() < sub.appleSyncedSignedAt.getTime()) {
+            outcome = "stale";
+          } else if (OPEN_SUB.includes(snap.status) && !OPEN_SUB.includes(sub.status) && subscriptions.some((x) => x.userId === sub?.userId && x.id !== sub.id && OPEN_SUB.includes(x.status))) {
+            sub.attention = "other_provider_conflict";
+            outcome = "other_provider_conflict";
+          } else {
+            const now = input.now;
+            sub.cancelRequestedAt = snap.status === "cancel_scheduled" && sub.status !== "cancel_scheduled" ? now : snap.status === "active" ? null : sub.cancelRequestedAt;
+            sub.cancelSource = snap.status === "cancel_scheduled" ? "app_store" : snap.status === "active" ? null : sub.cancelSource;
+            sub.refundedAt = snap.status === "refunded" && sub.status !== "refunded" ? now : snap.status !== "refunded" ? null : sub.refundedAt;
+            sub.status = snap.status;
+            sub.currentPeriodStart = snap.periodStart ?? sub.currentPeriodStart;
+            sub.currentPeriodEnd = end ?? sub.currentPeriodEnd;
+            sub.appleAutoRenew = snap.autoRenew;
+            sub.appleStatusCode = snap.statusCode;
+            sub.appleGraceExpiresAt = snap.graceExpiresAt;
+            sub.appleEnvironment = input.environment;
+            sub.appleProductId = input.productId;
+            sub.appleLastTransactionId = snap.lastTransactionId;
+            sub.appleSyncedSignedAt = snap.signedAt;
+            if (sub.attention === "other_provider_conflict") sub.attention = null;
+            sub.updatedAt = clock();
+          }
+        } else {
+          if (OPEN_SUB.includes(snap.status)) {
+            const open = openSubOf(input.userId);
+            if (open) {
+              if (open.provider === "toss" && open.status === "incomplete") {
+                const inflight = orders.some((o) => o.userId === input.userId && (o.status === "pending" || o.status === "unknown"));
+                if (!inflight) {
+                  open.status = "expired";
+                  open.updatedAt = clock();
+                } else outcome = "other_provider_conflict";
+              } else if (open.provider === "toss") outcome = "other_provider_conflict";
+              else outcome = "other_apple_subscription";
+            }
+          }
+          if (outcome === "applied") {
+            sub = {
+              id: nextId("sub"),
+              userId: input.userId,
+              planId: "basic_monthly",
+              provider: "apple",
+              status: snap.status,
+              billingMethodId: null,
+              currentPeriodEnd: end,
+              billingAnchorDay: null,
+              currentPeriodStart: snap.periodStart,
+              nextBillingAt: null,
+              cancelRequestedAt: snap.status === "cancel_scheduled" ? input.now : null,
+              cancelSource: snap.status === "cancel_scheduled" ? "app_store" : null,
+              lastRenewalFailedAt: null,
+              refundedAt: snap.status === "refunded" ? input.now : null,
+              createdAt: clock(),
+              updatedAt: clock(),
+              appleOriginalTransactionId: otid,
+              appleProductId: input.productId,
+              appleEnvironment: input.environment,
+              appleAutoRenew: snap.autoRenew,
+              appleSyncedSignedAt: snap.signedAt,
+              appleStatusCode: snap.statusCode,
+              appleGraceExpiresAt: snap.graceExpiresAt,
+              appleLastTransactionId: snap.lastTransactionId,
+              attention: null,
+            };
+            subscriptions.push(sub);
+          }
+        }
+      }
+      const note: AppleEntitlementNote | null = outcome === "applied" || outcome === "stale" ? null : outcome;
+      const linkedSub = sub && note === null ? sub.id : null;
+      for (const tx of input.transactions) {
+        if (tx.originalTransactionId !== otid) throw new Error("apple transaction belongs to another original transaction");
+        upsertAppleTx(tx, owner, linkedSub, note, outcome === "owned_by_other_user", input.environment);
+      }
+      if (outcome === "applied" && sub) {
+        for (const t of appleTxs) {
+          if (t.originalTransactionId === otid && (t.subscriptionId === null || t.entitlementNote !== null) && t.entitlementNote !== "owned_by_other_user") {
+            t.subscriptionId = sub.id;
+            t.entitlementNote = null;
+          }
+        }
+      }
+      return clone({
+        outcome,
+        subscriptionId: sub?.id ?? null,
+        previousStatus: prev,
+        status: sub?.status ?? null,
+        currentPeriodEnd: sub?.currentPeriodEnd ?? null,
+        attention: sub?.attention ?? null,
+      });
+    },
+    async setSubscriptionAttention(subscriptionId, attention) {
+      await tick();
+      const row = subscriptions.find((x) => x.id === subscriptionId && x.provider === "apple");
+      if (row) row.attention = attention;
+    },
+    async recordNotification(input) {
+      await tick();
+      const existing = appleNotifs.find((n) => n.notificationUUID === input.notificationUUID);
+      if (existing) return { inserted: false, id: existing.id, status: existing.status };
+      const row: AppleNotificationRow = {
+        id: nextId("an"),
+        notificationUUID: input.notificationUUID,
+        notificationType: input.notificationType,
+        subtype: input.subtype,
+        originalTransactionId: input.originalTransactionId,
+        environment: input.environment,
+        status: "received",
+        attempts: 0,
+        source: input.source,
+        payload: clone(input.payload),
+        signedDate: input.signedDate,
+        receivedAt: clock(),
+        processedAt: null,
+        lastError: null,
+        nextAttemptAt: null,
+        lockedUntil: null,
+        outcome: null,
+      };
+      appleNotifs.push(row);
+      return { inserted: true, id: row.id, status: row.status };
+    },
+    async claimNotification(id, now, ttlSeconds, maxAttempts) {
+      await tick();
+      const row = appleNotifs.find((n) => n.id === id);
+      if (!row) return false;
+      const lockExpired = row.status === "processing" && row.lockedUntil !== null && row.lockedUntil.getTime() < now.getTime();
+      if (lockExpired && row.attempts >= maxAttempts) {
+        row.status = "failed";
+        row.lockedUntil = null;
+        row.lastError ??= "lock_expired";
+        return false;
+      }
+      const due = (row.status === "received" || row.status === "failed") && (row.nextAttemptAt === null || row.nextAttemptAt.getTime() <= now.getTime());
+      if (row.attempts >= maxAttempts || !(due || lockExpired)) return false;
+      row.status = "processing";
+      row.attempts += 1;
+      row.lockedUntil = new Date(now.getTime() + Math.max(ttlSeconds, 1) * 1000);
+      return true;
+    },
+    async finishNotification(input) {
+      await tick();
+      const row = appleNotifs.find((n) => n.id === input.id && n.status === "processing");
+      if (!row) return false;
+      row.status = input.status;
+      row.outcome = input.outcome;
+      row.lastError = input.error;
+      row.nextAttemptAt = input.nextAttemptAt;
+      row.lockedUntil = null;
+      if (input.status === "processed" || input.status === "ignored") row.processedAt = clock();
+      if (input.releaseAttempt) row.attempts = Math.max(row.attempts - 1, 0);
+      return true;
+    },
+    async getNotification(id) {
+      await tick();
+      const row = appleNotifs.find((n) => n.id === id);
+      return row ? clone(row) : null;
+    },
+    async listNotificationsToProcess(now, limit) {
+      await tick();
+      return clone(
+        appleNotifs
+          .filter(
+            (n) =>
+              ((n.status === "received" || n.status === "failed") && (n.nextAttemptAt === null || n.nextAttemptAt.getTime() <= now.getTime())) ||
+              (n.status === "processing" && n.lockedUntil !== null && n.lockedUntil.getTime() < now.getTime()),
+          )
+          .slice(0, limit),
+      );
+    },
+    async listSubscriptionsToReconcile(expiredSince, limit) {
+      await tick();
+      return subscriptions
+        .filter((x) => x.provider === "apple" && (ENTITLING.includes(x.status) || (x.updatedAt ?? x.createdAt).getTime() >= expiredSince.getTime()))
+        .slice(0, limit)
+        .flatMap((x) => (x.appleOriginalTransactionId && x.appleEnvironment ? [{ originalTransactionId: x.appleOriginalTransactionId, userId: x.userId, environment: x.appleEnvironment }] : []));
+    },
+    async listBindingsWithoutSubscription(limit) {
+      await tick();
+      return [...appleBindings.values()]
+        .filter((b) => b.userId !== null && !subscriptions.some((x) => x.appleOriginalTransactionId === b.originalTransactionId))
+        .slice(0, limit)
+        .map((b) => ({ originalTransactionId: b.originalTransactionId, userId: b.userId, environment: b.environment }));
+    },
+    async listAppleTransactions(userId, cursor, limit) {
+      await tick();
+      return appleTxs
+        .filter((t) => t.userId === userId && t.purchaseDate !== null)
+        .filter((t) => {
+          if (!cursor || !t.purchaseDate) return true;
+          const at = t.purchaseDate.getTime();
+          return at < cursor.sortAt.getTime() || (at === cursor.sortAt.getTime() && t.id < cursor.id);
+        })
+        .sort((a, b) => (b.purchaseDate?.getTime() ?? 0) - (a.purchaseDate?.getTime() ?? 0) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+        .slice(0, limit)
+        .map((t) => ({ id: t.id, transactionId: t.transactionId, purchaseDate: t.purchaseDate, expiresDate: t.expiresDate, price: t.price, currency: t.currency, status: t.status, createdAt: t.createdAt }));
+    },
+    async insertAppleConsent(input) {
+      await tick();
+      if (input.ageDeclaration === "minor_under_19" && !input.guardianConsentId) throw new Error("23514 subscription_consents_minor_guardian_required");
+      const row: ConsentRow = {
+        id: nextId("sc"),
+        consentedAt: input.consentedAt,
+        userId: input.userId,
+        termsVersion: input.termsVersion,
+        refundPolicyVersion: input.refundPolicyVersion,
+        shownAmount: input.shownAmount,
+        shownInterval: input.shownInterval,
+        shownNextBillingDate: null,
+        ip: input.ip,
+        userAgent: input.userAgent,
+        ageDeclaration: input.ageDeclaration,
+        guardianConsentId: input.guardianConsentId,
+        provider: "apple",
+        shownDisplayPrice: input.shownDisplayPrice,
+        appleProductId: input.appleProductId,
+      };
+      consents.push(row);
+      return row.id;
+    },
+    async getLease(name) {
+      await tick();
+      const row = leases.get(name);
+      return row ? { lastFinishedAt: row.lastFinishedAt, lastResult: row.lastResult ? clone(row.lastResult) : null } : null;
+    },
+  };
+
   /** 저장소 메서드 k번째 호출에서 1회 예외(QA inject 레시피, 계획 §7.2 ⑨·R4). */
   const injections = new Map<string, number>();
   const callCounts = new Map<string, number>();
@@ -1116,6 +1466,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
   }
   instrument(repo);
   instrument(opsRepo);
+  instrument(appleRepo);
 
   const entitlementRepo: BillingRepository = {
     getSettings: () => Promise.resolve(options.settings),
@@ -1136,6 +1487,29 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     opsRepo,
     guardianRepo,
     entitlementRepo,
+    appleRepo,
+    /** 3A: DB 스위치 apple_iap_enabled(하네스 기본 열림)·plans.apple_product_id. */
+    setAppleIapEnabled(value: boolean): void {
+      appleState.iapEnabled = value;
+    },
+    setAppleProductId(value: string | null): void {
+      appleState.productId = value;
+    },
+    appleBindings: () => clone([...appleBindings.values()]),
+    appleTransactions: () => clone(appleTxs),
+    appleNotifications: () => clone(appleNotifs),
+    patchAppleBinding(otid: string, patch: Partial<AppleBindingRow>): void {
+      const row = appleBindings.get(otid);
+      if (row) Object.assign(row, patch);
+    },
+    patchAppleNotification(id: string, patch: Partial<AppleNotificationRow>): void {
+      const row = appleNotifs.find((n) => n.id === id);
+      if (row) Object.assign(row, patch);
+    },
+    patchSubscription(id: string, patch: Partial<SubscriptionRow>): void {
+      const row = subscriptions.find((x) => x.id === id);
+      if (row) Object.assign(row, patch);
+    },
     /** 메서드 이름의 다음 k번째(1부터) 호출 1회를 실패시킨다. */
     inject(method: string, nth = 1): void {
       injections.set(method, (callCounts.get(method) ?? 0) + nth);

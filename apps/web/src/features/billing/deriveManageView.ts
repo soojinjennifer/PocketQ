@@ -1,6 +1,7 @@
-import type { BillingSubscriptionResponse } from "shared-types";
+import type { BillingSubscriptionResponse, GuardianConsentStatus } from "shared-types";
 import {
   formatKstMonthDay,
+  formatKstMonthDayTime,
   formatMonthDay,
   formatYmd,
 } from "../../shared/lib/format/billingFormat";
@@ -9,15 +10,21 @@ import type { PaymentTableRow } from "../../shared/ui/payment-table/PaymentTable
 import { GUARDIAN_STATUS_LABEL } from "./guardianStatusLabel";
 import { APPLE_RECEIPT_FOOTNOTE, toPaymentTableRows } from "./paymentRows";
 
-/** 구독 관리 화면(`/billing/manage`) 상태. Figma 8A=toss_active, 8B=toss_cancel_scheduled, 8D=apple, 나머지는 8A 재사용(DN-7). */
+/**
+ * 구독 관리 화면(`/billing/manage`) 상태. Figma 8A=toss_active, 8B=toss_cancel_scheduled, 8D=apple_active, 나머지는 8A·8D 재사용(DN-7).
+ * Apple 하위 상태(3A W1): 해지 예약·past_due·만료(expired·refunded)는 Figma 프레임이 없어 8D 틀에 행·안내만 바꾼다(design §3).
+ */
 export type ManageStatusKind =
   | "toss_active"
   | "toss_cancel_scheduled"
   | "toss_past_due"
   | "toss_ended"
-  | "apple";
+  | "apple_active"
+  | "apple_cancel_scheduled"
+  | "apple_past_due"
+  | "apple_ended";
 
-export type ManageButtonId = "changeCard" | "cancel" | "undoCancel" | "retry" | "resubscribe";
+export type ManageButtonId = "changeCard" | "cancel" | "undoCancel" | "retry" | "resubscribe" | "requestGuardian";
 
 /** 초점 복귀 대상 — 버튼, 또는 돌려줄 버튼이 없을 때 플랜 카드 제목(`<h3 tabIndex=-1>`). */
 export type ManageFocusTarget = ManageButtonId | "planTitle";
@@ -28,10 +35,19 @@ export interface ManageButton {
   variant: "pill-primary" | "pill-glass";
 }
 
-/** 플랜 카드 안내 상자. pastDue·ended는 문구 한 개, apple은 8D 고정 3문단. */
+/**
+ * 플랜 카드 안내 상자. pastDue·ended는 문구 한 개, apple은 8D 고정 3문단, applePastDue는 문구 + iPad 설정 경로(3A W1),
+ * guardian은 미성년 Apple 구독자 보호자 동의 안내(3A W4, Apple 안내 상자 위에 따로 그린다).
+ */
 export type ManageNotice =
-  | { kind: "pastDue" | "ended"; message: string }
+  | { kind: "pastDue" | "ended" | "applePastDue"; message: string }
   | { kind: "apple" };
+
+/** 미성년 Apple 구독자 보호자 동의 안내(3A W4, design §5). 정적 문구 — 알림(aria-live)을 쓰지 않는다. */
+export interface ManageGuardianNotice {
+  kind: "guardian";
+  message: string;
+}
 
 export type ManageView =
   /** 구독 이력이 없거나 첫 결제 전(incomplete) — 구독 신청 화면이 맡는다(재결제 포함). */
@@ -41,6 +57,8 @@ export type ManageView =
       status: ManageStatusKind;
       planRows: InfoRowItem[];
       notice: ManageNotice | null;
+      /** 보호자 동의 안내(미성년 Apple 구독자, 승인 전). 없으면 null. */
+      guardianNotice: ManageGuardianNotice | null;
       buttons: ManageButton[];
       recentPayments: PaymentTableRow[];
       /** 결제내역 카드 아래 안내(Apple). */
@@ -52,6 +70,24 @@ export type ManageView =
 /** L1 §4.1 "갱신 실패·만료" 문구(Figma 프레임 없음, DN-7). */
 export const PAST_DUE_MESSAGE = "결제가 완료되지 않아 Basic 이용이 멈췄어요. 카드를 확인해 주세요.";
 
+/** Apple past_due 대체 문구(서버 `notice`가 없을 때, L1 §6A.4 `:526`, DA7-2). */
+export const APPLE_PAST_DUE_MESSAGE = "App Store에서 결제 수단을 확인하거나 구독을 해지해 주세요.";
+
+/**
+ * 미성년 Apple 구독자 보호자 동의 안내(DA7-4 초안 — Q24 법률 검토 후 확정). `pending`은 L1 §4.5 문구에 안내 상자 본문 형식으로 마침표만 붙였다(R-1).
+ * `requestable`이면 "보호자 동의 요청하기"(→ 구독 신청 화면의 5A/5B 흐름, DA7-5)를 함께 둔다.
+ */
+const GUARDIAN_NOTICE: Record<Exclude<GuardianConsentStatus, "approved">, { message: string; requestable: boolean }> = {
+  none: { message: "보호자 동의가 필요해요. 보호자에게 동의를 요청해 주세요.", requestable: true },
+  expired: { message: "보호자 동의가 필요해요. 보호자에게 동의를 요청해 주세요.", requestable: true },
+  pending: { message: "보호자 동의를 기다리고 있어요.", requestable: true },
+  declined: { message: "보호자가 동의하지 않았어요. 환불은 Apple에 요청할 수 있어요.", requestable: true },
+  revoked: {
+    message: "보호자가 동의를 철회했어요. 구독 해지는 iPad 설정 > Apple 계정 > 구독에서 할 수 있어요.",
+    requestable: false,
+  },
+};
+
 const BUTTON = {
   changeCard: { id: "changeCard", label: "카드 변경", variant: "pill-primary" },
   cancel: { id: "cancel", label: "구독 해지", variant: "pill-glass" },
@@ -62,10 +98,32 @@ const BUTTON = {
   retry: { id: "retry", label: "결제 다시 시도", variant: "pill-glass" },
   /** 만료 — 새 카드 등록(구독 신청 흐름, DQ-3). */
   resubscribe: { id: "resubscribe", label: "카드 변경 후 결제하기", variant: "pill-primary" },
+  /** Apple 만료·환불 — 등록 카드가 없으므로 "구독 신청"(설정 2단계 행 문구, DA7-3) → `/billing/subscribe`. */
+  appleResubscribe: { id: "resubscribe", label: "구독 신청", variant: "pill-primary" },
+  /** 미성년 Apple 구독자 — L1 §4.2 문구, 구독 신청 화면의 보호자 단계로 이동(DA7-5). */
+  requestGuardian: { id: "requestGuardian", label: "보호자 동의 요청하기", variant: "pill-primary" },
 } as const satisfies Record<string, ManageButton>;
 
+function appleStatusKind(sub: BillingSubscriptionResponse): ManageStatusKind | null {
+  switch (sub.status) {
+    case "active":
+      return "apple_active";
+    case "cancel_scheduled":
+      return "apple_cancel_scheduled";
+    case "past_due":
+      return "apple_past_due";
+    case "expired":
+    case "refunded":
+      return "apple_ended";
+    // Apple에는 incomplete가 없지만 안전하게 구독 신청 화면으로 보낸다.
+    case "incomplete":
+    case null:
+      return null;
+  }
+}
+
 function statusKind(sub: BillingSubscriptionResponse): ManageStatusKind | null {
-  if (sub.provider === "apple") return "apple";
+  if (sub.provider === "apple") return appleStatusKind(sub);
   if (sub.provider !== "toss") return null;
   switch (sub.status) {
     case "active":
@@ -108,9 +166,19 @@ function usableUntil(sub: BillingSubscriptionResponse): InfoRowItem | null {
     : null;
 }
 
+/**
+ * Apple 해지 예약 이용 기간 "1월 30일 14:05까지 이용 가능"(L1 §4.4, DA7-1) — 서버 `currentPeriodEnd`(ISO)의 KST 형식만 바꾼다.
+ * 설정 10E 요약 문구도 같은 값을 쓴다. 값이 없으면 null(행 생략).
+ */
+export function appleUsableUntilLabel(sub: BillingSubscriptionResponse): string | null {
+  return sub.currentPeriodEnd ? `${formatKstMonthDayTime(sub.currentPeriodEnd)}까지 이용 가능` : null;
+}
+
 function present<T>(value: T | null): value is T {
   return value !== null;
 }
+
+const APPLE_PAYMENT_ROW: InfoRowItem = { label: "결제 수단", value: "App Store 결제" };
 
 function planRows(kind: ManageStatusKind, sub: BillingSubscriptionResponse): InfoRowItem[] {
   const planName = sub.planName ?? "Basic";
@@ -133,15 +201,27 @@ function planRows(kind: ManageStatusKind, sub: BillingSubscriptionResponse): Inf
       return [{ label: "현재 플랜", value: planName }, usableUntil(sub), cardRow, guardianRow].filter(present);
     case "toss_ended":
       return [{ label: "현재 플랜", value: "이용 종료" }, guardianRow].filter(present);
-    case "apple":
+    case "apple_active":
       return [
         { label: "현재 플랜", value: `${planName} · App Store 결제` },
-        sub.currentPeriodEnd
-          ? { label: "다음 갱신 예정", value: formatKstMonthDay(sub.currentPeriodEnd) }
-          : null,
-        { label: "결제 수단", value: "App Store 결제" },
+        // 서버 `nextBillingDate`(active + 자동 갱신일 때만 값, W2). 없으면 행 생략.
+        sub.nextBillingDate ? { label: "다음 갱신 예정", value: formatMonthDay(sub.nextBillingDate) } : null,
+        APPLE_PAYMENT_ROW,
         guardianRow,
       ].filter(present);
+    case "apple_cancel_scheduled": {
+      const until = appleUsableUntilLabel(sub);
+      return [
+        { label: "현재 플랜", value: `${planName}(해지 예약) · App Store 결제` },
+        until ? { label: "이용 기간", value: until } : null,
+        APPLE_PAYMENT_ROW,
+        guardianRow,
+      ].filter(present);
+    }
+    case "apple_past_due":
+      return [{ label: "현재 플랜", value: `${planName} · App Store 결제` }, usableUntil(sub), APPLE_PAYMENT_ROW, guardianRow].filter(present);
+    case "apple_ended":
+      return [{ label: "현재 플랜", value: "이용 종료" }, guardianRow].filter(present);
   }
 }
 
@@ -160,9 +240,13 @@ function buttons(kind: ManageStatusKind, sub: BillingSubscriptionResponse): Mana
       ].filter(present);
     case "toss_ended":
       return [BUTTON.resubscribe];
-    // 웹은 "App Store에서 구독 관리" 버튼을 그리지 않는다(메모 `492:518`, L1 §4.4).
-    case "apple":
-      return [];
+    // 웹은 "App Store에서 구독 관리" 버튼을 그리지 않는다(메모 `492:518`, L1 §4.4). 토스 재결제·카드 변경·해지도 그리지 않는다.
+    case "apple_active":
+    case "apple_cancel_scheduled":
+    case "apple_past_due":
+      return guardianRequest(sub)?.requestable ? [BUTTON.requestGuardian] : [];
+    case "apple_ended":
+      return [BUTTON.appleResubscribe];
   }
 }
 
@@ -175,12 +259,31 @@ function notice(kind: ManageStatusKind, sub: BillingSubscriptionResponse): Manag
       // 만료는 L1 §4.1 "갱신 실패·만료" 문구. 환불은 L1 문구가 없어 결제 실패 문구를 쓰지 않는다 — 서버 문구가 있을 때만(오너 확인, DN-21).
       if (sub.status === "refunded") return sub.notice ? { kind: "ended", message: sub.notice } : null;
       return { kind: "ended", message: PAST_DUE_MESSAGE };
-    case "apple":
+    case "apple_active":
+    case "apple_cancel_scheduled":
       return { kind: "apple" };
+    case "apple_past_due":
+      // 토스 PAST_DUE_MESSAGE("카드를 확인해 주세요")는 쓰지 않는다(카드가 없다, design §3.3).
+      return { kind: "applePastDue", message: sub.notice ?? APPLE_PAST_DUE_MESSAGE };
+    case "apple_ended":
+      // L1에 Apple 만료·환불 전용 문구가 없다 — 서버 문구가 있을 때만(DN-21과 같은 원칙).
+      return sub.notice ? { kind: "ended", message: sub.notice } : null;
     case "toss_active":
     case "toss_cancel_scheduled":
       return null;
   }
+}
+
+/** 미성년 Apple 구독자이고 보호자 동의가 승인 전이면 안내(3A W4). 만료·환불(apple_ended)·토스에는 띄우지 않는다. */
+function guardianRequest(sub: BillingSubscriptionResponse): { message: string; requestable: boolean } | null {
+  if (sub.provider !== "apple" || !sub.guardian || sub.guardian.status === "approved") return null;
+  if (sub.status !== "active" && sub.status !== "cancel_scheduled" && sub.status !== "past_due") return null;
+  return GUARDIAN_NOTICE[sub.guardian.status];
+}
+
+function guardianNoticeOf(sub: BillingSubscriptionResponse): ManageGuardianNotice | null {
+  const request = guardianRequest(sub);
+  return request ? { kind: "guardian", message: request.message } : null;
 }
 
 /**
@@ -195,9 +298,11 @@ export function deriveManageView(sub: BillingSubscriptionResponse): ManageView {
     status: kind,
     planRows: planRows(kind, sub),
     notice: notice(kind, sub),
+    guardianNotice: guardianNoticeOf(sub),
     buttons: buttons(kind, sub),
     recentPayments: toPaymentTableRows(sub.recentPayments.slice(0, 1)),
-    paymentsFootnote: kind === "apple" ? APPLE_RECEIPT_FOOTNOTE : null,
+    // Apple 네 하위 상태 모두 Apple 거래가 있다(design C3).
+    paymentsFootnote: sub.provider === "apple" ? APPLE_RECEIPT_FOOTNOTE : null,
     cancelUntilLabel: sub.currentPeriodLastDay ? formatMonthDay(sub.currentPeriodLastDay) : null,
   };
 }

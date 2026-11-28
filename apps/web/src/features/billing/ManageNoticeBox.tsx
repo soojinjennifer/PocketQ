@@ -1,5 +1,5 @@
 import { NoticeBox } from "../../shared/ui/notice-box/NoticeBox";
-import type { ManageNotice } from "./deriveManageView";
+import type { ManageGuardianNotice, ManageNotice } from "./deriveManageView";
 
 /** BILL-8D Notice(`491:518`) 3문단 — 웹은 App Store 버튼 대신 iPad 설정 경로만 안내한다(메모 `492:518`). */
 const APPLE_NOTICE_LINES = [
@@ -28,7 +28,29 @@ export function PastDueNotice({ message }: { message: string }) {
   );
 }
 
-/** 플랜 카드 안내 상자 분기. */
-export function ManageNoticeBox({ notice }: { notice: ManageNotice }) {
-  return notice.kind === "apple" ? <AppleManageNotice /> : <PastDueNotice message={notice.message} />;
+/** 8D 3문단째와 같은 iPad 설정 경로(L1 §4.4 "웹: 같은 문구와 iPad 설정 경로 안내"). */
+const APPLE_SETTINGS_PATH_LINE = APPLE_NOTICE_LINES[2];
+
+/** Apple past_due 안내(3A W1) — 서버 문구(없으면 L1 `:526`) + iPad 설정 경로. 토스 카드 문구는 쓰지 않는다. */
+export function ApplePastDueNotice({ message }: { message: string }) {
+  return (
+    <NoticeBox>
+      <p>{message}</p>
+      <p>{APPLE_SETTINGS_PATH_LINE}</p>
+    </NoticeBox>
+  );
+}
+
+/** 플랜 카드 안내 상자 분기. guardian(3A W4)은 정적 문구라 `role="alert"`·`aria-live`를 붙이지 않는다. */
+export function ManageNoticeBox({ notice }: { notice: ManageNotice | ManageGuardianNotice }) {
+  switch (notice.kind) {
+    case "apple":
+      return <AppleManageNotice />;
+    case "applePastDue":
+      return <ApplePastDueNotice message={notice.message} />;
+    case "pastDue":
+    case "ended":
+    case "guardian":
+      return <PastDueNotice message={notice.message} />;
+  }
 }

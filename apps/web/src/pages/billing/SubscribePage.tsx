@@ -11,7 +11,7 @@ import { LoadingMark } from "../../shared/ui/loading-mark/LoadingMark";
 import { AppPageShell } from "../../shared/ui/page-shell/AppPageShell";
 
 /**
- * `/billing/subscribe`(Figma `489:265` 연령 / `489:178`·`489:219` 신청 / `489:290` 보호자 입력 / `489:328` 대기 / `491:541` 다른 결제사).
+ * `/billing/subscribe`(Figma `489:265` 연령 / `489:178`·`489:219` 신청 / `489:290` 보호자 입력 / `489:328` 대기 / `491:553` 다른 결제사).
  * 조립만 한다 — `useSubscribeFlow().view`(서버 미리보기 판정)로 features/billing 컴포넌트를 고른다.
  */
 export function SubscribePage() {
@@ -29,7 +29,7 @@ export function SubscribePage() {
       view === "unavailable" ||
       view === "otherProvider" ||
       view === "alreadySubscribed" ? (
-        <SubscribeStatusNotice kind={view} onRetry={flow.refresh} />
+        <SubscribeStatusNotice kind={view} onRetry={flow.refresh} otherProvider={preview?.otherProvider ?? null} />
       ) : null}
       {view === "age" ? <AgeDeclarationStep onSubmit={flow.declareAge} /> : null}
       {view === "guardianForm" ? (

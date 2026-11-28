@@ -625,7 +625,7 @@ describe("결제내역(DQ-10 실패 표시, DN-3 마지막 이용일, 커서)", 
     expect(page2.body.items[0]).toMatchObject({
       kind: "initial",
       status: "paid",
-      statusLabel: "결제 완료",
+      statusLabel: "완료",
       paidDate: "2027-01-15",
       periodStartDate: "2027-01-15",
       periodLastDay: "2027-02-15",

@@ -14,6 +14,7 @@ import { createCheckoutRouter } from "./modules/billing/checkout.router";
 import { createGuardianConsentRouter } from "./modules/billing/guardianConsent.router";
 import { createGuardianPublicRouter } from "./modules/billing/guardianPublic.router";
 import { createAdminBillingRouter } from "./modules/billing/adminBilling.router";
+import { createAppleNotificationRouter, createAppleRouter } from "./modules/billing/apple/apple.router";
 import { createInternalBillingRouter } from "./modules/billing/internalBilling.router";
 import { createSubscriptionRouter } from "./modules/billing/subscription.router";
 import { createChatRouter } from "./modules/chat/chat.router";
@@ -55,6 +56,8 @@ export function createApp(
   const billing = options.billing ?? createDefaultBillingDeps();
 
   app.use(cors(corsOptions));
+  // 결제 3A: Apple 알림 수신은 전역 express.json보다 앞 — 자체 파싱으로 본문 오류도 "실패"로 세고(실패만 제한) 400/413으로 답한다.
+  app.use(createAppleNotificationRouter(billing));
   app.use(express.json());
 
   app.use(healthRouter);
@@ -75,6 +78,8 @@ export function createApp(
   // 결제 Phase 3: 정기 작업(CRON_SECRET)·관리자 환불. /api 밖 경로(L1 §8).
   app.use(createInternalBillingRouter(billing));
   app.use(createAdminBillingRouter(billing));
+  // 결제 3A: Apple 인앱결제(/api/billing/apple/*, 공개 알림 수신, 관리자 테스트 알림). 기본 닫힘(APPLE_IAP_SERVER_ENABLED).
+  app.use(createAppleRouter(billing));
 
   app.use(errorHandler);
 

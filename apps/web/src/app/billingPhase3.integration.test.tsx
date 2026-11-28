@@ -510,7 +510,8 @@ describe("결제 Phase 3-1 — 구독 관리(/billing/manage)", () => {
     vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(
       subscriptionOf({
         provider: "apple",
-        nextBillingDate: null,
+        // 3A W2: "다음 갱신 예정"은 서버 nextBillingDate(active + 자동 갱신)를 쓴다.
+        nextBillingDate: "2027-01-30",
         card: null,
         cardStatus: null,
         actions: { ...NO_ACTIONS, manageInAppStore: true },

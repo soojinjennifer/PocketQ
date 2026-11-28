@@ -115,6 +115,8 @@ export function useManageSubscription() {
           void retry.retry(retry.consentRequired);
           return;
         case "resubscribe":
+        // 미성년 Apple 구독자 보호자 동의 — 구독 신청 화면의 5A/5B 흐름을 그대로 쓴다(서버 blocker가 보호자 단계를 먼저 준다, DA7-5).
+        case "requestGuardian":
           void navigate("/billing/subscribe");
           return;
       }

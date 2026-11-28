@@ -646,17 +646,20 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
       const now = clock();
       const period = computeFirstPeriod(now);
 
-      let blocker: CheckoutBlocker | null = null;
-      if (subscription?.provider === "apple") blocker = "other_provider";
-      else if (subscription && subscription.status !== "incomplete") blocker = "already_subscribed";
-      else if (!profile?.ageDeclaration) blocker = "age_declaration_required";
-      else if (profile.ageDeclaration === "minor_under_19") {
+      async function guardianBlocker(): Promise<CheckoutBlocker | null> {
         const approved = await guardianRepo.findApproved(user.id, { planId: plan.id, amount: plan.amount, interval: plan.interval });
-        if (!approved) {
-          const pending = await guardianRepo.findPending(user.id);
-          blocker = pending && pending.tokenExpiresAt.getTime() > now.getTime() ? "guardian_pending" : "guardian_consent_required";
-        }
+        if (approved) return null;
+        const pending = await guardianRepo.findPending(user.id);
+        return pending && pending.tokenExpiresAt.getTime() > now.getTime() ? "guardian_pending" : "guardian_consent_required";
       }
+
+      let blocker: CheckoutBlocker | null = null;
+      if (subscription?.provider === "apple") {
+        // 3A DA7-5: 미성년 Apple 구독자가 승인된 보호자 동의가 없으면 보호자 단계가 other_provider보다 먼저다(L1 :503).
+        blocker = (profile?.ageDeclaration === "minor_under_19" ? await guardianBlocker() : null) ?? "other_provider";
+      } else if (subscription && subscription.status !== "incomplete") blocker = "already_subscribed";
+      else if (!profile?.ageDeclaration) blocker = "age_declaration_required";
+      else if (profile.ageDeclaration === "minor_under_19") blocker = await guardianBlocker();
 
       let retry: CheckoutPreviewOpen["retry"] = null;
       if (subscription?.provider === "toss" && subscription.status === "incomplete" && subscription.billingMethodId) {
@@ -685,7 +688,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
         refundPolicyUrl: gate.settings.refundPolicyUrl,
         freeAccessNotice: await freeAccessNotice(user),
         retry,
-        otherProvider: subscription?.provider === "apple" ? "apple" : null,
+        otherProvider: subscription?.provider === "apple" ? { provider: "apple", status: subscription.status } : null,
       };
     },
 

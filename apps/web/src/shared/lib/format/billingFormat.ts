@@ -72,3 +72,29 @@ export function formatKstMonthDay(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : KST_MONTH_DAY.format(date);
 }
+
+const KST_MONTH_DAY_TIME = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul",
+  month: "long",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/**
+ * ISO 시각(이용 기간 끝 등 "그 시각" 자체) → KST "1월 30일 14:05"(결제 3A — Apple 해지 예약 "M월 D일 HH:MM까지 이용 가능", L1 §4.4).
+ * KST 00:00 정각이면 "00:00" 대신 L1 §4.1 관례대로 그 직전(−1ms) 날짜 + "자정"으로 쓴다(DA7-1 확정, 설계 사후 검수 M-1).
+ * 예: `2027-01-29T15:00:00Z`(1/30 00:00 KST) → "1월 29일 자정". 표기를 위한 형식 변환일 뿐 이용 기간 값은 바꾸지 않는다. 잘못된 값이면 원문 그대로.
+ */
+export function formatKstMonthDayTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const parts = KST_MONTH_DAY_TIME.formatToParts(date);
+  const hour = parts.find((part) => part.type === "hour")?.value;
+  const minute = parts.find((part) => part.type === "minute")?.value;
+  if (hour === "00" && minute === "00" && date.getUTCSeconds() === 0 && date.getUTCMilliseconds() === 0) {
+    return `${KST_MONTH_DAY.format(new Date(date.getTime() - 1))} 자정`;
+  }
+  return KST_MONTH_DAY_TIME.format(date);
+}

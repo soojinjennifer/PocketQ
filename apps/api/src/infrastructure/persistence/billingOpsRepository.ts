@@ -19,7 +19,7 @@ import { isMissingSchemaError } from "./billingRepository";
  * 여러 행을 함께 바꾸는 전이는 모두 RPC(service_role만)다. 토스 호출은 이 저장소 밖에서 한다.
  */
 
-export type CancelSource = "user" | "guardian_revoked" | "card_deleted" | "admin";
+export type CancelSource = "user" | "guardian_revoked" | "card_deleted" | "admin" | "app_store";
 
 export interface OpsSettings {
   renewalsEnabled: boolean;
@@ -41,6 +41,9 @@ export interface ManagedSubscription {
   cancelSource: CancelSource | null;
   lastRenewalFailedAt: Date | null;
   createdAt: Date;
+  /** 3A(A7): Apple 자동 갱신 켬/끔(App Store renewalInfo). 토스는 null. */
+  appleAutoRenew: boolean | null;
+  appleEnvironment: "Production" | "Sandbox" | null;
 }
 
 export interface OrderDetail extends PaymentOrderRecord {
@@ -225,10 +228,10 @@ export interface BillingOpsRepository {
 export const OPS_SETTINGS_TTL_MS = 60_000;
 const SUBSCRIPTION_STATUSES: readonly SubscriptionStatus[] = ["incomplete", "active", "cancel_scheduled", "past_due", "expired", "refunded"];
 const OPEN_STATUSES: readonly SubscriptionStatus[] = ["incomplete", "active", "cancel_scheduled", "past_due"];
-const CANCEL_SOURCES: readonly CancelSource[] = ["user", "guardian_revoked", "card_deleted", "admin"];
+const CANCEL_SOURCES: readonly CancelSource[] = ["user", "guardian_revoked", "card_deleted", "admin", "app_store"];
 const REFUND_STATUSES: readonly RefundStatus[] = ["requested", "done", "failed", "unknown"];
 const MANAGED_COLUMNS =
-  "id,user_id,plan_id,provider,status,billing_method_id,billing_anchor_day,current_period_start,current_period_end,next_billing_at,cancel_requested_at,cancel_source,last_renewal_failed_at,created_at";
+  "id,user_id,plan_id,provider,status,billing_method_id,billing_anchor_day,current_period_start,current_period_end,next_billing_at,cancel_requested_at,cancel_source,last_renewal_failed_at,created_at,apple_auto_renew,apple_environment";
 const ORDER_COLUMNS = "id,order_id,user_id,subscription_id,kind,period_start,period_end,amount,order_name,status,created_at";
 const ORDER_DETAIL_COLUMNS = `${ORDER_COLUMNS},payment_key,receipt_url,approved_amount,canceled_amount,paid_at,attention`;
 const SESSION_COLUMNS =
@@ -292,6 +295,8 @@ export function mapManagedSubscription(row: Record<string, unknown>): ManagedSub
     cancelSource: oneOfOrNull(row["cancel_source"], CANCEL_SOURCES),
     lastRenewalFailedAt: toDate(row["last_renewal_failed_at"]),
     createdAt: created ?? new Date(0),
+    appleAutoRenew: typeof row["apple_auto_renew"] === "boolean" ? row["apple_auto_renew"] : null,
+    appleEnvironment: oneOfOrNull<"Production" | "Sandbox">(row["apple_environment"], ["Production", "Sandbox"]),
   };
 }
 

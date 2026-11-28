@@ -654,7 +654,7 @@ describe("⑩⑪ 연령·보호자·다른 결제사", () => {
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe("subscription_exists_other_provider");
     const preview = await request(h.app).get("/api/billing/checkout-preview").set(auth("tok-apple"));
-    expect(preview.body).toMatchObject({ blocker: "other_provider", otherProvider: "apple" });
+    expect(preview.body).toMatchObject({ blocker: "other_provider", otherProvider: { provider: "apple", status: "active" } });
   });
 });
 

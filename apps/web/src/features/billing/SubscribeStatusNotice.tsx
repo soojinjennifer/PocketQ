@@ -1,19 +1,17 @@
 import { useId } from "react";
 import { useNavigate } from "react-router";
+import type { CheckoutPreviewOpen } from "shared-types";
 import { Button } from "../../shared/ui/button/Button";
 import { PanelCard } from "../../shared/ui/card/PanelCard";
+import { NoticeBox } from "../../shared/ui/notice-box/NoticeBox";
 import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
 import { BUTTON_ROW, FLOW_CARD, PILL_TOUCH } from "../../shared/ui/page-shell/layoutStyles";
+import { otherProviderCopy } from "./deriveSubscribeView";
 
 export type SubscribeStatusKind = "otherProvider" | "alreadySubscribed" | "unavailable" | "error";
 
-const COPY: Record<SubscribeStatusKind, { title: string; description: string }> = {
-  // L1 §4.4 "이미 다른 결제사로 구독 중이면 구독 신청 버튼 대신 안내"(Figma `491:541`).
-  otherProvider: {
-    title: "App Store에서 결제한 구독이 이용 중이에요",
-    description: "구독 관리와 해지는 iPad 설정 > Apple 계정 > 구독에서 할 수 있어요.",
-  },
-  // 웹 전용 프레임 없음 — iOS 프레임 `491:565` 배치 참고(F-a).
+const COPY: Record<Exclude<SubscribeStatusKind, "otherProvider">, { title: string; description: string }> = {
+  // 웹 전용 프레임 없음 — iOS 프레임 `491:577`(구 `491:565`) 배치 참고(F-a).
   alreadySubscribed: {
     title: "이미 Basic을 구독하고 있어요",
     description: "지금 바로 문제를 풀 수 있어요.",
@@ -33,16 +31,21 @@ interface SubscribeStatusNoticeProps {
   kind: SubscribeStatusKind;
   /** error일 때 다시 불러오기. */
   onRetry?: () => void;
+  /** otherProvider일 때 서버 미리보기의 다른 결제사 상태(3A W5). */
+  otherProvider?: CheckoutPreviewOpen["otherProvider"];
 }
 
 /** 구독 신청을 진행할 수 없는 상태 안내(다른 결제사·이미 구독·결제 닫힘·조회 실패). */
-export function SubscribeStatusNotice({ kind, onRetry }: SubscribeStatusNoticeProps) {
+export function SubscribeStatusNotice({ kind, onRetry, otherProvider = null }: SubscribeStatusNoticeProps) {
   const titleId = useId();
   const navigate = useNavigate();
-  const copy = COPY[kind];
   return (
     <PanelCard variant="form" as="section" aria-labelledby={titleId} className={FLOW_CARD}>
-      <ScreenTitle id={titleId} title={copy.title} description={copy.description} />
+      {kind === "otherProvider" ? (
+        <OtherProviderBody titleId={titleId} otherProvider={otherProvider} />
+      ) : (
+        <ScreenTitle id={titleId} title={COPY[kind].title} description={COPY[kind].description} />
+      )}
       <div className={BUTTON_ROW}>
         {kind === "error" && onRetry ? (
           <Button variant="pill-glass" className={PILL_TOUCH} onClick={onRetry}>
@@ -59,5 +62,26 @@ export function SubscribeStatusNotice({ kind, onRetry }: SubscribeStatusNoticePr
         )}
       </div>
     </PanelCard>
+  );
+}
+
+/** 9A 본문 — 제목(Title 2) + NoticeBox(`491:563`, bg/canvas). 버튼은 기존 "마이페이지로" 유지(DA7-6). */
+function OtherProviderBody({
+  titleId,
+  otherProvider,
+}: {
+  titleId: string;
+  otherProvider: CheckoutPreviewOpen["otherProvider"];
+}) {
+  const copy = otherProviderCopy(otherProvider);
+  return (
+    <>
+      <ScreenTitle id={titleId} title={copy.title} />
+      <NoticeBox>
+        {copy.lines.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+      </NoticeBox>
+    </>
   );
 }

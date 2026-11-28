@@ -28,10 +28,10 @@ export function maskCardNumber(number: string | null | undefined): string | null
   return `****${compact.slice(-4)}`;
 }
 
-/** 로그용: 임의 식별값의 앞 4자만 남긴다(customerKey 불일치 경고 등). */
-export function maskForLog(value: string): string {
-  if (value.length <= 4) return "****";
-  return `${value.slice(0, 4)}****`;
+/** 로그용: 임의 식별값의 앞 4자(Apple otid는 6자)만 남긴다(customerKey 불일치 경고 등). */
+export function maskForLog(value: string, keep = 4): string {
+  if (value.length <= keep) return "****";
+  return `${value.slice(0, keep)}****`;
 }
 
 /** 보호자 이름 대조용 정규화(Q-O4): NFC, 모든 공백 제거. */

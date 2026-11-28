@@ -11,6 +11,12 @@ import type { TossClientFactory } from "../infrastructure/payments/toss/resolveT
 import { createBillingPhase2Deps, type BillingPhase2Deps } from "../modules/billing/billingDeps";
 import { evaluateCheckoutConfig, type CheckoutConfigResult, type CheckoutSettings } from "../modules/billing/checkoutAvailability";
 import { createEntitlementService } from "../modules/billing/getEntitlement";
+import { generateKeyPairSync } from "node:crypto";
+import { APPLE_CLOSED, evaluateAppleConfig, type AppleConfigResult } from "../infrastructure/payments/apple/appleConfig";
+import { createLibraryVerifier } from "../infrastructure/payments/apple/appleLibraryAdapter";
+import { createLazyAppleClientsFactory } from "../infrastructure/payments/apple/resolveAppleClients";
+import { TEST_APP_APPLE_ID, TEST_BUNDLE_ID, TEST_PRODUCT_ID, TEST_ROOT_DER } from "./apple/appleJwsFixtures";
+import { createFakeAppleWorld, type FakeAppleWorld } from "./apple/fakeAppleWorld";
 import { kst, PAID_SETTINGS } from "./billingFixtures";
 import { createInMemoryBillingStore, type InMemoryBillingStore } from "./inMemoryBillingStore";
 
@@ -72,6 +78,12 @@ export interface Harness {
   deps: BillingPhase2Deps;
   setNow(date: Date): void;
   now(): Date;
+  /** 3A: 가짜 App Store + Sandbox 허용 목록 조작. `options.apple`이 없으면 Apple 기능은 닫혀 있다(기존 테스트 불변). */
+  apple: {
+    world: FakeAppleWorld;
+    config: AppleConfigResult;
+    allowSandbox(userId: string): void;
+  };
 }
 
 export const TEST_CRON_SECRET = "test-cron-secret-VALUE-0001";
@@ -86,6 +98,22 @@ export interface HarnessOptions {
   config?: CheckoutConfigResult;
   checkoutSettings?: CheckoutSettings | null;
   trustProxyHops?: number;
+  /** 3A Apple을 연다(테스트 루트·가짜 App Store·온라인 검사 끔). 기본 닫힘. */
+  apple?: {
+    acceptedEnvironments?: string;
+    sandboxAllowedUserIds?: readonly string[];
+    /** DB 스위치 apple_iap_enabled(기본 true). */
+    iapEnabled?: boolean;
+    /** plans.apple_product_id(기본 TEST_PRODUCT_ID, null이면 미설정). */
+    productId?: string | null;
+    processBudgetMs?: number;
+  };
+}
+
+/** 테스트 전용 EC 키(.p8 형식 흉내, 매 실행 새로 만든다 — 실제 Apple 키 아님). */
+function testPrivateKeyBase64(): string {
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  return Buffer.from(privateKey.export({ type: "pkcs8", format: "pem" }).toString(), "utf8").toString("base64");
 }
 
 export function createHarness(options: HarnessOptions = {}): Harness {
@@ -103,6 +131,38 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     return toss.client;
   };
   const notifier = new RecordingNotifier();
+  const world = createFakeAppleWorld({ clock });
+  const appleOptions = options.apple;
+  const sandboxAllowed = new Set<string>(appleOptions?.sandboxAllowedUserIds ?? []);
+  const appleConfig: AppleConfigResult = appleOptions
+    ? evaluateAppleConfig(
+        {
+          enabled: true,
+          bundleId: TEST_BUNDLE_ID,
+          appAppleId: String(TEST_APP_APPLE_ID),
+          keyId: "TESTKEYID1",
+          issuerId: "00000000-0000-4000-8000-00000000test",
+          privateKeyBase64: testPrivateKeyBase64(),
+          acceptedEnvironments: appleOptions.acceptedEnvironments ?? "Production,Sandbox",
+          sandboxAllowedUserIds: [],
+          onlineChecks: false,
+        },
+        () => ({ ok: true, certificates: [TEST_ROOT_DER] }),
+      )
+    : APPLE_CLOSED;
+  if (appleConfig.ok) (appleConfig.config as { sandboxAllowedUserIds: ReadonlySet<string> }).sandboxAllowedUserIds = sandboxAllowed;
+  store.setAppleIapEnabled(appleOptions?.iapEnabled ?? true);
+  store.setAppleProductId(appleOptions && appleOptions.productId !== undefined ? appleOptions.productId : TEST_PRODUCT_ID);
+  const clientsFactory = createLazyAppleClientsFactory((config) => ({
+    verifier: createLibraryVerifier({
+      rootCertificates: config.rootCertificates,
+      bundleId: config.bundleId,
+      appAppleId: config.appAppleId,
+      acceptedEnvironments: config.acceptedEnvironments,
+      onlineChecks: false,
+    }),
+    raw: world.raw,
+  }));
   const deps = createBillingPhase2Deps({
     config: options.config ?? openConfig(),
     repo: store.repo,
@@ -117,6 +177,12 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5))),
     confirmWaitMs: 3_000,
     confirmPollMs: 5,
+    apple: {
+      config: appleConfig,
+      repo: store.appleRepo,
+      clientsFactory,
+      ...(appleOptions?.processBudgetMs !== undefined ? { processBudgetMs: appleOptions.processBudgetMs } : {}),
+    },
   });
   const app = createApp(new FakeLLMAdapter(), undefined, {
     billing: deps,
@@ -133,5 +199,12 @@ export function createHarness(options: HarnessOptions = {}): Harness {
       now = date;
     },
     now: clock,
+    apple: {
+      world,
+      config: appleConfig,
+      allowSandbox(userId) {
+        sandboxAllowed.add(userId);
+      },
+    },
   };
 }

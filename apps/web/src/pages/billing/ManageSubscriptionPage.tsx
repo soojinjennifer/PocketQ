@@ -58,6 +58,7 @@ export function ManageSubscriptionPage() {
               <CurrentPlanCard
                 rows={pageState.view.planRows}
                 notice={pageState.view.notice}
+                guardianNotice={pageState.view.guardianNotice}
                 buttons={pageState.view.buttons}
                 busy={manage.busy}
                 onButton={manage.onButton}

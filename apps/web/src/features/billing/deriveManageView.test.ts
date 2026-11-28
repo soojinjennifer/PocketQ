@@ -1,6 +1,6 @@
 import type { BillingSubscriptionResponse } from "shared-types";
 import { describe, expect, it } from "vitest";
-import { deriveManageView, PAST_DUE_MESSAGE } from "./deriveManageView";
+import { APPLE_PAST_DUE_MESSAGE, deriveManageView, PAST_DUE_MESSAGE } from "./deriveManageView";
 
 const NO_ACTIONS = { cancel: false, undoCancel: false, changeCard: false, retry: false, manageInAppStore: false };
 
@@ -106,17 +106,107 @@ describe("deriveManageView", () => {
     expect(none.planRows.at(-1)).toEqual({ label: "보호자 동의", value: "요청 전" });
   });
 
-  it("Apple: App Store 결제 행·안내·영수증 안내, 버튼 없음", () => {
-    const view = ready(sub({ provider: "apple", card: null, cardStatus: null, actions: { ...NO_ACTIONS, manageInAppStore: true } }));
-    expect(view.status).toBe("apple");
+  const APPLE = { provider: "apple" as const, card: null, cardStatus: null };
+
+  it("8D apple_active: App Store 결제 행·안내·영수증 안내, 다음 갱신 예정은 서버 nextBillingDate, 버튼 없음", () => {
+    const view = ready(sub({ ...APPLE, actions: { ...NO_ACTIONS, manageInAppStore: true } }));
+    expect(view.status).toBe("apple_active");
     expect(view.planRows).toEqual([
       { label: "현재 플랜", value: "Basic · App Store 결제" },
       { label: "다음 갱신 예정", value: "1월 30일" },
       { label: "결제 수단", value: "App Store 결제" },
     ]);
     expect(view.notice).toEqual({ kind: "apple" });
+    expect(view.guardianNotice).toBeNull();
     expect(view.buttons).toEqual([]);
     expect(view.paymentsFootnote).toBe("영수증은 Apple 구매 내역에서 확인할 수 있어요.");
+  });
+
+  it("apple_active: nextBillingDate가 null이면 currentPeriodEnd로 계산하지 않고 행 생략(W2, A6 회귀)", () => {
+    const view = ready(sub({ ...APPLE, nextBillingDate: null }));
+    expect(view.planRows.map((r) => r.label)).toEqual(["현재 플랜", "결제 수단"]);
+  });
+
+  it("apple_cancel_scheduled: '(해지 예약) · App Store 결제'·'M월 D일 HH:MM까지 이용 가능', 다음 갱신 예정 없음, 버튼 없음", () => {
+    const view = ready(
+      sub({
+        ...APPLE,
+        status: "cancel_scheduled",
+        nextBillingDate: null,
+        usableUntilDate: "2027-01-30",
+        currentPeriodEnd: "2027-01-30T05:05:00.000Z",
+        cancelScheduled: true,
+        actions: { ...NO_ACTIONS, manageInAppStore: true },
+      }),
+    );
+    expect(view.status).toBe("apple_cancel_scheduled");
+    expect(view.planRows).toEqual([
+      { label: "현재 플랜", value: "Basic(해지 예약) · App Store 결제" },
+      { label: "이용 기간", value: "1월 30일 14:05까지 이용 가능" },
+      { label: "결제 수단", value: "App Store 결제" },
+    ]);
+    expect(view.notice).toEqual({ kind: "apple" });
+    expect(view.buttons).toEqual([]);
+    expect(view.paymentsFootnote).not.toBeNull();
+  });
+
+  it("apple_past_due: 서버 문구 우선·없으면 L1 :526, 토스 카드 문구·버튼 없음", () => {
+    const allActions = { cancel: true, undoCancel: true, changeCard: true, retry: true, manageInAppStore: true };
+    const view = ready(sub({ ...APPLE, status: "past_due", nextBillingDate: null, notice: "서버 Apple 문구", actions: allActions }));
+    expect(view.status).toBe("apple_past_due");
+    expect(view.planRows).toEqual([
+      { label: "현재 플랜", value: "Basic · App Store 결제" },
+      { label: "결제 수단", value: "App Store 결제" },
+    ]);
+    expect(view.notice).toEqual({ kind: "applePastDue", message: "서버 Apple 문구" });
+    // 서버 actions가 잘못 와도 Apple에는 토스 버튼을 그리지 않는다.
+    expect(view.buttons).toEqual([]);
+    const fallback = ready(sub({ ...APPLE, status: "past_due", nextBillingDate: null }));
+    expect(fallback.notice).toEqual({ kind: "applePastDue", message: APPLE_PAST_DUE_MESSAGE });
+    expect(JSON.stringify(fallback)).not.toContain(PAST_DUE_MESSAGE);
+  });
+
+  it("apple_ended: expired·refunded 같은 화면 — 이용 종료 + '구독 신청' 1개, 서버 문구 있을 때만 안내", () => {
+    for (const status of ["expired", "refunded"] as const) {
+      const view = ready(sub({ ...APPLE, status, nextBillingDate: null, actions: NO_ACTIONS }));
+      expect(view.status).toBe("apple_ended");
+      expect(view.planRows).toEqual([{ label: "현재 플랜", value: "이용 종료" }]);
+      expect(view.notice).toBeNull();
+      expect(view.buttons.map((b) => [b.id, b.label])).toEqual([["resubscribe", "구독 신청"]]);
+      expect(view.paymentsFootnote).toBe("영수증은 Apple 구매 내역에서 확인할 수 있어요.");
+    }
+    expect(ready(sub({ ...APPLE, status: "expired", notice: "서버 문구" })).notice).toEqual({ kind: "ended", message: "서버 문구" });
+  });
+
+  it("Apple incomplete·status null은 구독 신청으로", () => {
+    expect(deriveManageView(sub({ ...APPLE, status: "incomplete" }))).toEqual({ kind: "redirect", to: "/billing/subscribe" });
+    expect(deriveManageView(sub({ ...APPLE, status: null }))).toEqual({ kind: "redirect", to: "/billing/subscribe" });
+  });
+
+  it("W4 미성년 Apple 구독자 보호자 동의 안내: 상태별 문구·'보호자 동의 요청하기'(철회는 버튼 없음)", () => {
+    const guardian = (status: "none" | "pending" | "declined" | "expired" | "revoked" | "approved") => ({
+      status,
+      decidedAt: null,
+      nameMasked: null,
+    });
+    const cases = [
+      ["none", "보호자 동의가 필요해요. 보호자에게 동의를 요청해 주세요.", true],
+      ["expired", "보호자 동의가 필요해요. 보호자에게 동의를 요청해 주세요.", true],
+      ["pending", "보호자 동의를 기다리고 있어요.", true],
+      ["declined", "보호자가 동의하지 않았어요. 환불은 Apple에 요청할 수 있어요.", true],
+      ["revoked", "보호자가 동의를 철회했어요. 구독 해지는 iPad 설정 > Apple 계정 > 구독에서 할 수 있어요.", false],
+    ] as const;
+    for (const [status, message, button] of cases) {
+      for (const subStatus of ["active", "cancel_scheduled", "past_due"] as const) {
+        const view = ready(sub({ ...APPLE, status: subStatus, guardian: guardian(status) }));
+        expect(view.guardianNotice).toEqual({ kind: "guardian", message });
+        expect(view.buttons.map((b) => b.id)).toEqual(button ? ["requestGuardian"] : []);
+      }
+    }
+    expect(ready(sub({ ...APPLE, guardian: guardian("approved") })).guardianNotice).toBeNull();
+    expect(ready(sub({ ...APPLE, status: "expired", guardian: guardian("none") })).guardianNotice).toBeNull();
+    // 토스 구독자에게는 띄우지 않는다.
+    expect(ready(sub({ guardian: guardian("none") })).guardianNotice).toBeNull();
   });
 
   it("최근 결제는 1건까지만(DN-5)", () => {

@@ -1,6 +1,6 @@
 import type { CheckoutPreviewOpen } from "shared-types";
 import { describe, expect, it } from "vitest";
-import { deriveSubscribeView } from "./deriveSubscribeView";
+import { deriveSubscribeView, otherProviderCopy } from "./deriveSubscribeView";
 
 const OPEN: CheckoutPreviewOpen = {
   available: true,
@@ -61,5 +61,26 @@ describe("deriveSubscribeView", () => {
     };
     expect(deriveSubscribeView({ ...BASE, preview: retry })).toBe("retry");
     expect(deriveSubscribeView({ ...BASE, preview: retry, usingNewCard: true })).toBe("checkout");
+  });
+});
+
+describe("otherProviderCopy (9A `491:553`, 3A W5)", () => {
+  const PATH = "구독 관리는 iPad 설정 > Apple 계정 > 구독에서 할 수 있어요.";
+
+  it("Apple active·cancel_scheduled·필드 없음(구 서버): '이용 중이에요' + Figma Notice 문구", () => {
+    for (const otherProvider of [
+      { provider: "apple" as const, status: "active" as const },
+      { provider: "apple" as const, status: "cancel_scheduled" as const },
+      null,
+    ]) {
+      expect(otherProviderCopy(otherProvider)).toEqual({ title: "App Store에서 결제한 구독이 이용 중이에요", lines: [PATH] });
+    }
+  });
+
+  it("Apple past_due: '구독이 있어요' + L1 :526 문구 + 경로", () => {
+    expect(otherProviderCopy({ provider: "apple", status: "past_due" })).toEqual({
+      title: "App Store에서 결제한 구독이 있어요",
+      lines: ["App Store에서 결제 수단을 확인하거나 구독을 해지해 주세요.", PATH],
+    });
   });
 });

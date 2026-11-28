@@ -59,4 +59,21 @@ describe("errorHandler", () => {
 
     expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining("errorHandler"), originalError);
   });
+
+  it.each([
+    ["entity.parse.failed", 400, 400, "validation_error"],
+    ["entity.too.large", 413, 413, "payload_too_large"],
+  ])("body-parser 오류(%s)는 %d → %d %s, 본문 원문을 로그에 남기지 않는다(3A QA MEDIUM-2)", (type, status, expected, code) => {
+    const res = createMockRes();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const err = Object.assign(new Error("parse"), { type, status, body: "SECRET-RAW-BODY" });
+    errorHandler(err, { method: "POST", originalUrl: "/api/x?token=SECRET-QUERY", url: "/api/x" } as Request, res, vi.fn() as NextFunction);
+    expect(res.status).toHaveBeenCalledWith(expected);
+    expect((res.json as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toMatchObject({ error: { code } });
+    const logged = JSON.stringify([...warn.mock.calls, ...error.mock.calls]);
+    expect(logged).not.toContain("SECRET-RAW-BODY");
+    expect(logged).not.toContain("SECRET-QUERY");
+    expect(logged).toContain(`type=${type}`);
+  });
 });
