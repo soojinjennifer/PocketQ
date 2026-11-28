@@ -545,4 +545,4 @@ interface LLMAdapter {
 
 | L1 PRD | 영역 | L0 섹션 | ID | 상태 |
 |---|---|---|---|---|
-| [`docs/prd/L1_BILLING.md`](prd/L1_BILLING.md) | 결제·구독 (토스페이먼츠 빌링 · Apple 인앱결제) | §4.13 | BILL-* | 초안, plan-agent 검증 완료, 핵심 결정 반영(유료 시작 12/30, 월 27,000원, Apple 인앱결제 추가 — 2026-11-23). 환불 정책 등 결정 대기 |
+| [`docs/prd/L1_BILLING.md`](prd/L1_BILLING.md) | 결제·구독 (토스페이먼츠 빌링 · Apple 인앱결제) | §4.13 | BILL-* | 초안, plan-agent 검증 완료, 핵심 결정 반영(유료 시작 12/30, 월 27,000원, Apple 인앱결제 추가 — 2026-11-23). 환불 정책 등 결정 대기. v1.1(2026-11-28): 결제 Phase 3-1 구현 반영, 오너 승인 |

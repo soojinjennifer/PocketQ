@@ -49,6 +49,6 @@ Level 0  docs/PRD_WHYMATH.md            제품 전체 PRD (최고 우선순위)
 
 | L1 PRD | 영역 | L0 섹션 | ID | 상태 |
 |---|---|---|---|---|
-| [L1_BILLING.md](L1_BILLING.md) | 결제·구독 (토스페이먼츠 빌링 · Apple 인앱결제) | §4.13 | BILL-* | 초안 · plan-agent 검증 완료, 핵심 결정 반영(유료 시작 12/30, 월 27,000원, Apple 인앱결제 — 2026-11-23), 환불 정책 등 결정 대기 ([검증 결과](L1_BILLING_REVIEW.md)) |
+| [L1_BILLING.md](L1_BILLING.md) | 결제·구독 (토스페이먼츠 빌링 · Apple 인앱결제) | §4.13 | BILL-* | 초안 · plan-agent 검증 완료, 핵심 결정 반영(유료 시작 12/30, 월 27,000원, Apple 인앱결제 — 2026-11-23), 환불 정책 등 결정 대기. v1.1(2026-11-28): 결제 Phase 3-1 구현 반영, 오너 승인 ([검증 결과](L1_BILLING_REVIEW.md)) |
 
 참고: `docs/FIGURE_SPEC.md`는 L0 §4.12(FIG)의 상세 명세로, 이 구조 도입 전에 만들어져 `docs/` 바로 아래에 있다. 지금은 위치를 옮기지 않는다(참조하는 문서가 많음).
