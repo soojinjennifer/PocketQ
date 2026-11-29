@@ -54,8 +54,6 @@ function createContextValue(
     isRecognizeConnectionError: false,
     problemId: null,
     recognizedText: null,
-    dailyUsageCount: null,
-    dailyUsageLimit: null,
     solveStatus: "idle",
     streamedText: "",
     solveResult: null,
@@ -289,14 +287,14 @@ describe("SolvePencilcanvasPage — 진단(diagnose) 중 로딩 표시 유지(�
   });
 });
 
-describe("SolvePencilcanvasPage — 소프트 캡(하루 10회, 오너 확정) 안내(Figma 없음)", () => {
+describe("SolvePencilcanvasPage — 하루 사용량 경고 없음(Q16, 2026-11-29 소프트 캡 제거)", () => {
   beforeEach(() => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
       () => createMockContext() as unknown as CanvasRenderingContext2D,
     );
   });
 
-  it("오늘 누적 인식 횟수가 한도를 초과하면 차단 없이 안내 모달을 보여준다", () => {
+  it("인식이 끝난 상태에서도 하루 사용량 경고 모달이 뜨지 않는다", () => {
     render(
       <MemoryRouter initialEntries={["/solve/pencilcanvas"]}>
         <ProblemInputContext.Provider
@@ -304,8 +302,7 @@ describe("SolvePencilcanvasPage — 소프트 캡(하루 10회, 오너 확정) �
             hasProblemInput: true,
             problemId: "problem-1",
             recognizedText: "1+1=?",
-            dailyUsageCount: 11,
-            dailyUsageLimit: 10,
+            recognizeStatus: "success",
           })}
         >
           <Routes>
@@ -315,75 +312,8 @@ describe("SolvePencilcanvasPage — 소프트 캡(하루 10회, 오너 확정) �
       </MemoryRouter>,
     );
 
-    expect(screen.getByText("오늘 문제풀이 횟수 안내")).toBeInTheDocument();
-  });
-
-  it("오늘 누적 인식 횟수가 한도 이하면 안내 모달을 보여주지 않는다", () => {
-    render(
-      <MemoryRouter initialEntries={["/solve/pencilcanvas"]}>
-        <ProblemInputContext.Provider
-          value={createContextValue({
-            hasProblemInput: true,
-            problemId: "problem-1",
-            recognizedText: "1+1=?",
-            dailyUsageCount: 3,
-            dailyUsageLimit: 10,
-          })}
-        >
-          <Routes>
-            <Route path="/solve/pencilcanvas" element={<SolvePencilcanvasPage />} />
-          </Routes>
-        </ProblemInputContext.Provider>
-      </MemoryRouter>,
-    );
-
-    expect(screen.queryByText("오늘 문제풀이 횟수 안내")).not.toBeInTheDocument();
-  });
-
-  it("서버가 카운트를 채우지 않으면(null) 안내 모달을 보여주지 않는다", () => {
-    render(
-      <MemoryRouter initialEntries={["/solve/pencilcanvas"]}>
-        <ProblemInputContext.Provider
-          value={createContextValue({
-            hasProblemInput: true,
-            problemId: "problem-1",
-            recognizedText: "1+1=?",
-            dailyUsageCount: null,
-            dailyUsageLimit: null,
-          })}
-        >
-          <Routes>
-            <Route path="/solve/pencilcanvas" element={<SolvePencilcanvasPage />} />
-          </Routes>
-        </ProblemInputContext.Provider>
-      </MemoryRouter>,
-    );
-
-    expect(screen.queryByText("오늘 문제풀이 횟수 안내")).not.toBeInTheDocument();
-  });
-
-  it("'확인'을 누르면 차단 없이 모달만 닫힌다", () => {
-    render(
-      <MemoryRouter initialEntries={["/solve/pencilcanvas"]}>
-        <ProblemInputContext.Provider
-          value={createContextValue({
-            hasProblemInput: true,
-            problemId: "problem-1",
-            recognizedText: "1+1=?",
-            dailyUsageCount: 11,
-            dailyUsageLimit: 10,
-          })}
-        >
-          <Routes>
-            <Route path="/solve/pencilcanvas" element={<SolvePencilcanvasPage />} />
-          </Routes>
-        </ProblemInputContext.Provider>
-      </MemoryRouter>,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "확인" }));
-
-    expect(screen.queryByText("오늘 문제풀이 횟수 안내")).not.toBeInTheDocument();
+    expect(screen.queryByText(/오늘 문제풀이 횟수/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 

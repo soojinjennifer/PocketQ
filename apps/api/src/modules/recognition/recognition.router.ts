@@ -13,9 +13,6 @@ import { inMemoryProblemStore } from "../../infrastructure/store/inMemoryProblem
 import { getRequestUser } from "../../shared/lib/request-user";
 import { uploadProblemImage } from "./upload";
 
-/** 소프트 캡(오너 확정): 하루 10회, 매일 자정 UTC 리셋. 초과해도 인식 자체를 차단하지 않는다. */
-const DAILY_RECOGNIZE_LIMIT = 10;
-
 function requireImageFile(req: Request, _res: Response, next: NextFunction): void {
   if (!req.file) {
     next(new AppError("validation_error", "이미지 파일(image)이 필요합니다.", 400));
@@ -65,23 +62,6 @@ function timeMiddleware(field: keyof RequestTimingState, middleware: RequestHand
   };
 }
 
-/**
- * 인증된 사용자의 소프트 캡 조회는 best-effort다 — 실패해도(또는 인증 사용자 id가 없어도)
- * throw하지 않고 `undefined`를 반환할 뿐이다. `Promise.all`로 `saveProblem`과 함께 묶어 쓸 수
- * 있도록 에러 흡수 로직을 별도 async 함수로 분리했다.
- */
-async function lookupDailyUsageCount(userId: string): Promise<number | undefined> {
-  if (userId === "unknown") {
-    return undefined;
-  }
-  try {
-    return await problemRepository.countProblemsCreatedToday(userId);
-  } catch (error) {
-    console.error("[recognition.router] countProblemsCreatedToday 실패", error);
-    return undefined;
-  }
-}
-
 function createHandleRecognize(adapter: LLMAdapter) {
   return async function handleRecognize(req: Request, res: Response, next: NextFunction): Promise<void> {
     const requestId = randomUUID();
@@ -89,7 +69,6 @@ function createHandleRecognize(adapter: LLMAdapter) {
     let inputBytes: number | undefined;
     let processedBytes: number | undefined;
     let openaiMs: number | undefined;
-    let usageLookupMs: number | undefined;
     let persistenceMs: number | undefined;
 
     try {
@@ -125,48 +104,26 @@ function createHandleRecognize(adapter: LLMAdapter) {
       });
 
       const persistenceStartedAt = process.hrtime.bigint();
-      const usageLookupStartedAt = process.hrtime.bigint();
-
-      // Supabase 영구 저장(saveProblem)과 소프트 캡 안내용 카운트 조회(countProblemsCreatedToday)는
-      // 서로의 결과값을 참조하지 않는 독립적인 호출이라 병렬로 처리한다. saveProblem은 이미 자체
-      // best-effort(throw하지 않음)이고, countProblemsCreatedToday는 `lookupDailyUsageCount`가
-      // 동일하게 에러를 흡수하므로 `Promise.all`로 묶어도 인식 자체가 막히지 않는다.
-      const [, usageCount] = await Promise.all([
-        // Supabase 영구 저장은 best-effort다 — 실패해도 throw하지 않으므로 응답에 영향이 없다.
-        problemRepository
-          .saveProblem({
-            problemId,
-            userId,
-            grade,
-            inputType,
-            problem: recognized,
-            createdAt,
-          })
-          .finally(() => {
-            persistenceMs = elapsedMs(persistenceStartedAt);
-          }),
-        // 소프트 캡(하루 10회, 오너 확정) 안내용 카운트. 인식 자체는 절대 막지 않는다 — 조회가
-        // 실패해도(또는 인증 사용자 id가 없어도) 그냥 값을 생략할 뿐, recognize 응답은 그대로
-        // 200으로 성공 처리한다.
-        lookupDailyUsageCount(userId).finally(() => {
-          usageLookupMs = elapsedMs(usageLookupStartedAt);
-        }),
-      ]);
-
-      let dailyUsageCount: number | undefined;
-      let dailyUsageLimit: number | undefined;
-      if (usageCount !== undefined) {
-        dailyUsageCount = usageCount;
-        dailyUsageLimit = DAILY_RECOGNIZE_LIMIT;
-      }
+      // Supabase 영구 저장은 best-effort다 — 실패해도 throw하지 않으므로 응답에 영향이 없다.
+      // (하루 사용량 카운트 조회·응답 필드는 Q16(2026-11-29) 결정으로 제거 — 체험·Basic은 횟수 무제한)
+      await problemRepository
+        .saveProblem({
+          problemId,
+          userId,
+          grade,
+          inputType,
+          problem: recognized,
+          createdAt,
+        })
+        .finally(() => {
+          persistenceMs = elapsedMs(persistenceStartedAt);
+        });
 
       const responseBody = recognizeResponseSchema.parse({
         problemId,
         recognizedText: recognized.recognizedText,
         recognizedLatex: recognized.recognizedLatex,
         createdAt,
-        dailyUsageCount,
-        dailyUsageLimit,
       });
 
       res.status(200).json(responseBody);
@@ -180,7 +137,6 @@ function createHandleRecognize(adapter: LLMAdapter) {
           authMs: timingState?.authMs,
           uploadMs: timingState?.uploadMs,
           openaiMs,
-          usageLookupMs,
           persistenceMs,
           totalMs: elapsedMs(requestStartedAt),
           inputBytes,

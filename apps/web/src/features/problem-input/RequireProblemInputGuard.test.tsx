@@ -39,8 +39,6 @@ function createContextValue(
     isRecognizeConnectionError: false,
     problemId: null,
     recognizedText: null,
-    dailyUsageCount: null,
-    dailyUsageLimit: null,
     solveStatus: "idle",
     streamedText: "",
     solveResult: null,

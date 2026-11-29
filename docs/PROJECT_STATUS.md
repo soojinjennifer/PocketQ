@@ -644,11 +644,11 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 
 ### 3.37 배포 준비 — 유저 `plan`/`trial_ends_at` 스키마 + 문제 인식 하루 10회 소프트 캡 (2026-09-09, 커밋 `33215c5`(SQL 파일만, DB 미적용))
 
-오너가 Render 배포(`app.groundmoyo.com` 서브도메인 예정) 전 두 가지를 준비: (1) 15일 무료체험 후 과금 예정이라 `plan`/`trial_ends_at` 필드를 미리 준비(이번엔 스키마만 — 트라이얼 만료 차단/토스페이먼츠 연동은 명시적으로 범위 밖), (2) 문제 인식 하루 10회 소프트 캡(오너 확정: 초과해도 차단하지 않고 경고만).
+오너가 Render 배포(`app.groundmoyo.com` 서브도메인 예정) 전 두 가지를 준비: (1) 15일 무료체험 후 과금 예정이라 `plan`/`trial_ends_at` 필드를 미리 준비(이번엔 스키마만 — 트라이얼 만료 차단/토스페이먼츠 연동은 명시적으로 범위 밖), (2) 문제 인식 하루 10회 소프트 캡(오너 확정: 초과해도 차단하지 않고 경고만 — Q16(2026-11-29)로 제거, 아래 참고).
 
 **`profiles` 테이블 신설(`user_metadata` 아님, 보안 근거)**: `grade`처럼 Supabase Auth의 `user_metadata`에 저장하면 클라이언트가 `supabase.auth.updateUser()`로 직접 고칠 수 있다 — `plan`/`trial_ends_at`은 결제 상태를 좌우하므로 반드시 서버(service role) 전용 테이블이어야 한다. 신규 마이그레이션(`supabase/migrations/20260909000000_profiles.sql`): `plan`(CHECK `trial|paid|expired`, 기본 `trial`)/`trial_ends_at`(NOT NULL) 컬럼, 가입 시 자동으로 `trial_ends_at=가입+15일`을 채우는 `handle_new_user` 트리거, RLS는 **SELECT(본인만)만 있고 INSERT/UPDATE/DELETE 정책은 의도적으로 없음**(서버가 service role 키로만 씀 — `apps/api`가 실제로 service role 키를 쓰는지 stage-qa-agent가 재확인). **파일만 작성, 실제 DB에는 미적용**(오너가 배포 시 Supabase 대시보드 SQL Editor에서 직접 실행 예정, 기존 마이그레이션과 동일한 적용 관례).
 
-**소프트 캡(하루 10회, UTC 자정 리셋, 절대 차단 없음)**: 새 카운터 테이블 없이 기존 `problems` 테이블 행 수를 재사용(`problemRepository.countProblemsCreatedToday`, UTC 자정 경계). `recognition.router.ts`가 recognize 성공 후 best-effort로 오늘 카운트를 조회해 응답에 `dailyUsageCount`/`dailyUsageLimit`(상수 10)을 추가 — 카운트 조회가 실패하거나 인증 id가 없어도 recognize 자체는 그대로 200 성공(차단 경로 자체가 없음). 프론트(`SolvePencilcanvasPage.tsx`)는 `dailyUsageCount > dailyUsageLimit`일 때 한 번만(`ref` 가드) "확인" 버튼 하나짜리 비차단 안내 `Modal`을 보여줌(Figma 없음, 운영성 안내로 최소 구현 — 추후 디자인 필요 시 갱신).
+**소프트 캡(하루 10회, UTC 자정 리셋, 절대 차단 없음) — Q16(2026-11-29)로 제거**: 당시 구현은 `problems` 행 수로 오늘 인식 횟수를 세어 recognize 응답에 카운트·상한(10) 필드를 싣고, Solve(Pencilcanvas) 화면이 상한을 넘으면 비차단 안내 모달을 한 번 보여주는 방식이었다(상세는 커밋 `33215c5`). 오너 결정 Q16(`docs/prd/L1_BILLING.md` §1.4·§11)으로 체험 중·유료(Basic)는 AI 사용 횟수 무제한이 되어, 카운트 조회(repository 메서드 포함)·응답 필드(`recognizeResponseSchema`)·안내 모달을 모두 제거했다. 체험 종료 후 미구독 402 차단(BILL-3)과 분당 요청 제한(rateLimiter)은 그대로다. `plans.usage_limits`의 `recognize_daily_soft` 값은 DB에 남아 있으나 코드는 읽지 않는다.
 
 **검증**: development-agent 구현 → orchestrator 독립 재검증(마이그레이션 SQL 직접 읽고 기존 마이그레이션 스타일과 대조, 카운트/라우터 로직 diff 확인) → stage-qa-agent **STAGE PASS**. **게이트**: 루트 전체(shared-types/validation/api/web) typecheck/lint/build 전부 통과, test api 330/330·web 476/476. `recognizeResponseSchema`를 공유하는 `reopen`(마이페이지 "다시 풀기"/"다시풀기") 응답도 optional 필드라 영향 없음 확인.
 

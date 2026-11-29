@@ -117,8 +117,6 @@ export function SolvePencilcanvasPage() {
     recognizeStatus,
     isRecognizeConnectionError,
     recognizedText,
-    dailyUsageCount,
-    dailyUsageLimit,
     solveStatus,
     workLines,
     recognizeWork,
@@ -313,26 +311,6 @@ export function SolvePencilcanvasPage() {
     resetRecognizeWork();
     resetDiagnose();
   };
-
-  // 소프트 캡(하루 10회, 매일 자정 UTC 리셋, 오너 확정 — 이번 범위엔 접근 차단/트라이얼 로직은
-  // 포함하지 않는다) 안내. 서버는 절대 인식을 막지 않고 오늘 누적 횟수만 응답에 실어 보내므로,
-  // 여기서도 차단 없이 "확인" 버튼 하나짜리 가벼운 정보성 안내만 한 번 보여준다.
-  // Figma 없음(운영/비즈니스 성격 안내) — 추후 디자인 필요 시 갱신.
-  const [isDailyUsageWarningOpen, setIsDailyUsageWarningOpen] = useState(false);
-  // 같은 세션(이 페이지가 마운트돼 있는 동안)에 recognize를 여러 번 호출해도 한 번만 보여준다 —
-  // 닫은 뒤 다시 뜨면 성가시므로(오너 확정) 한 번 보여준 뒤로는 이 ref가 계속 true로 남는다.
-  const hasShownDailyUsageWarningRef = useRef(false);
-  useEffect(() => {
-    if (
-      !hasShownDailyUsageWarningRef.current &&
-      dailyUsageCount !== null &&
-      dailyUsageLimit !== null &&
-      dailyUsageCount > dailyUsageLimit
-    ) {
-      hasShownDailyUsageWarningRef.current = true;
-      setIsDailyUsageWarningOpen(true);
-    }
-  }, [dailyUsageCount, dailyUsageLimit]);
 
   return (
     <div className="bg-canvas-texture solve-no-callout relative h-dvh">
@@ -610,13 +588,6 @@ export function SolvePencilcanvasPage() {
               onAction={handleDismissWorkError}
               cancelLabel="인식취소"
               onCancel={cancelRecognition}
-            />
-          ) : isDailyUsageWarningOpen ? (
-            <Modal
-              title="오늘 문제풀이 횟수 안내"
-              description={`오늘 문제풀이 권장 횟수(${dailyUsageLimit}회)를 넘었어요. 계속 이용하실 수 있어요.`}
-              actionLabel="확인"
-              onAction={() => setIsDailyUsageWarningOpen(false)}
             />
           ) : null}
         </>

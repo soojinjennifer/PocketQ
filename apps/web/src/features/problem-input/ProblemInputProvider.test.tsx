@@ -94,7 +94,6 @@ function Consumer() {
     recognizeStatus,
     problemId,
     recognizedText,
-    dailyUsageCount,
     solveStatus,
     suggestedQuestions,
     recognizeOnly,
@@ -120,7 +119,6 @@ function Consumer() {
       <div data-testid="recognizeStatus">{recognizeStatus}</div>
       <div data-testid="problemId">{problemId ?? "null"}</div>
       <div data-testid="recognizedText">{recognizedText ?? "null"}</div>
-      <div data-testid="dailyUsageCount">{dailyUsageCount ?? "null"}</div>
       <div data-testid="solveStatus">{solveStatus}</div>
       <div data-testid="suggestedQuestions">{suggestedQuestions ? "has-suggestions" : "null"}</div>
       <div data-testid="workStrokes">{workStrokes.length}</div>
@@ -201,7 +199,6 @@ describe("ProblemInputProvider — cancelRecognition (인식취소, 오너 UX �
     expect(screen.getByTestId("recognizeStatus")).toHaveTextContent("idle");
     expect(screen.getByTestId("problemId")).toHaveTextContent("null");
     expect(screen.getByTestId("recognizedText")).toHaveTextContent("null");
-    expect(screen.getByTestId("dailyUsageCount")).toHaveTextContent("null");
     expect(screen.getByTestId("solveStatus")).toHaveTextContent("idle");
     expect(screen.getByTestId("lastInputType")).toHaveTextContent("null");
     expect(screen.getByTestId("suggestedQuestions")).toHaveTextContent("null");

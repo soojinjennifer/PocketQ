@@ -49,15 +49,6 @@ export const recognizeResponseSchema = z.object({
   recognizedText: z.string(),
   recognizedLatex: z.string().nullable(),
   createdAt: z.string(),
-  /**
-   * 소프트 캡(하루 10회, 매일 자정 UTC 리셋, 오너 확정) 안내용 — 오늘 누적 인식 횟수(이번 요청
-   * 포함). 인증된 사용자에 대해서만, 그리고 서버의 카운트 조회가 성공했을 때만 채워진다(선택
-   * 필드). 이 값이 있어도 인식 자체는 절대 차단되지 않는다 — `dailyUsageLimit`을 초과했을 때
-   * 경고를 보여줄지는 프론트가 자유롭게 판단한다(별도 boolean 경고 플래그 없음).
-   */
-  dailyUsageCount: z.number().optional(),
-  /** `dailyUsageCount`의 소프트 캡 상한(항상 10). */
-  dailyUsageLimit: z.number().optional(),
 });
 export type RecognizeResponseDto = z.infer<typeof recognizeResponseSchema>;
 

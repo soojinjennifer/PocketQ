@@ -140,6 +140,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 - 무료 운영 중(`paid_mode_enabled = false` 또는 `[open_promo_start_at, open_promo_end_at)` 안)이면 사용자 행을 읽지 않고 바로 허용한다.
 - 허용(게이트 없음): `GET /api/problems`, `GET /api/problems/:problemId`, `POST /api/problems/:problemId/reopen`, `POST /api/problems/bulk-delete`, `DELETE /api/account/unconsented`, `GET /api/billing/status`.
 - 웹은 별도 처리 없이 기존 오류 모달에 서버 `message`를 그대로 보여준다(`parseApiErrorBody`).
+- 권한이 있으면(체험 중·유료 Basic) AI 사용 횟수 한도는 없다(분당 요청 제한만 적용). `POST /api/problems/recognize` 성공 응답은 `problemId`·`recognizedText`·`recognizedLatex`·`createdAt`만 담는다 — 하루 사용량 카운트·상한 필드와 하루 10회 소프트 캡 경고는 Q16(2026-11-29)로 제거했다(`docs/prd/L1_BILLING.md` §1.4).
 
 ### GET `/api/billing/status`
 

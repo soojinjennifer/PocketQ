@@ -157,15 +157,6 @@ export interface ProblemRepository {
    * 안 되기 때문이다.
    */
   deleteProblems(userId: string, problemIds: string[]): Promise<string[]>;
-  /**
-   * 소프트 캡(하루 10회, 매일 자정 UTC 리셋, 오너 확정) 안내용. 오늘(UTC 자정 기준) 생성된 해당
-   * 유저의 `problems` 행 개수를 센다. 별도 카운터 테이블을 두지 않고 기존 `problems` 데이터로
-   * 계산한다(오너 확정 — 카운트 1회 = recognize 1회 성공).
-   * 조회 메서드(`listProblems`/`getProblemDetail`/`deleteProblems`)와 동일하게 실패를 삼키지 않고
-   * throw한다 — 호출부(recognition 라우터)가 이 실패로 인식 자체가 막히지 않도록 best-effort로
-   * 감싼다.
-   */
-  countProblemsCreatedToday(userId: string): Promise<number>;
 }
 
 /** 조회 실패를 라우터로 알리는 에러. Supabase 원본 메시지는 담지 않는다(클라이언트 노출 방지). */
@@ -415,15 +406,6 @@ const RESUME_DETAIL_COLUMNS = "mode, method_name, solution_md, answer_md, verifi
 /** 도형 컬럼을 비우는 값(재풀이·재실행 시 이전 도형 제거). */
 function clearedFigureColumns(runId: string) {
   return { figures: null, step_figure_refs: null, figures_schema_version: null, figures_run_id: runId };
-}
-
-/**
- * 오늘(UTC 자정 기준) 0시 ISO 문자열. 이 프로젝트에는 아직 별도 타임존 관례가 없어(예:
- * `problems.created_at`도 서버 `new Date().toISOString()`을 그대로 저장) UTC를 기준으로 삼는다.
- */
-function getStartOfTodayUtcIso(): string {
-  const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
 }
 
 export function createProblemRepository(
@@ -754,18 +736,6 @@ export function createProblemRepository(
 
       return (result.data ?? []).map((row) => row.id);
     },
-
-    async countProblemsCreatedToday(userId) {
-      const startOfTodayUtcIso = getStartOfTodayUtcIso();
-      const result = (await client
-        .from("problems")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", userId)
-        .gte("created_at", startOfTodayUtcIso)) as { count: number | null; error: unknown };
-      throwIfQueryError("countProblemsCreatedToday", result.error);
-
-      return result.count ?? 0;
-    },
   };
 }
 
@@ -825,11 +795,6 @@ export const problemRepository: ProblemRepository = {
   },
   async deleteProblems(userId, problemIds) {
     return await requireDefaultRepository("deleteProblems").deleteProblems(userId, problemIds);
-  },
-  async countProblemsCreatedToday(userId) {
-    return await requireDefaultRepository("countProblemsCreatedToday").countProblemsCreatedToday(
-      userId,
-    );
   },
 };
 

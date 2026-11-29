@@ -92,11 +92,6 @@ export interface ProblemInputContextValue {
   problemId: string | null;
   /** recognize 성공 시 채워지는 인식된 문제 원문. `RecognizedProblemBar`(Result Panel) 표시용. */
   recognizedText: string | null;
-  /** 소프트 캡(하루 10회, 오너 확정) 안내용 — 서버가 recognize 응답에 실어 보낸 오늘 누적 인식
-   *  횟수. 서버가 값을 생략했으면(reopen 재수화, 카운트 조회 실패 등) `null`이다. */
-  dailyUsageCount: number | null;
-  /** `dailyUsageCount`의 소프트 캡 상한(항상 10, 값이 있을 때만 함께 채워진다). */
-  dailyUsageLimit: number | null;
   solveStatus: SolveStreamStatus;
   streamedText: string;
   solveResult: Solution | null;
