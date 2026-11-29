@@ -131,6 +131,8 @@ describe("결제 Phase 2 env", () => {
     "NCP_SECRET_KEY",
     "NCP_MAIL_SENDER_ADDRESS",
     "NCP_MAIL_SENDER_NAME",
+    "NCP_MAIL_SERVICE_ID",
+    "NCP_MAIL_API_BASE_URL",
     "NCP_MAIL_API_URL",
   ] as const;
   const originals = Object.fromEntries(NAMES.map((name) => [name, process.env[name]]));
@@ -160,13 +162,23 @@ describe("결제 Phase 2 env", () => {
 
   it("보호자 메일(NCP) env: 기본 빈 값, 설정하면 그대로 읽는다(검사는 resolveGuardianNotifier에서)", async () => {
     let { env } = await import("./env");
-    expect([env.ncpAccessKey, env.ncpSecretKey, env.ncpMailSenderAddress, env.ncpMailSenderName, env.ncpMailApiUrl]).toEqual(["", "", "", "", ""]);
+    expect([env.ncpAccessKey, env.ncpSecretKey, env.ncpMailSenderAddress, env.ncpMailSenderName, env.ncpMailServiceId, env.ncpMailApiBaseUrl, env.ncpMailLegacyApiUrl]).toEqual([
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+    ]);
     vi.resetModules();
     process.env["GUARDIAN_NOTIFIER"] = "ncp";
     process.env["NCP_ACCESS_KEY"] = "test-access";
     process.env["NCP_SECRET_KEY"] = "test-secret";
     process.env["NCP_MAIL_SENDER_ADDRESS"] = "no-reply@groundmoyo.com";
     process.env["NCP_MAIL_SENDER_NAME"] = "수풀잉";
+    process.env["NCP_MAIL_SERVICE_ID"] = "ncp:mail:kr:123456789012:main";
+    process.env["NCP_MAIL_API_BASE_URL"] = "https://sens.apigw.ntruss.com";
     process.env["NCP_MAIL_API_URL"] = "https://mail.apigw.ntruss.com/api/v1/mails";
     ({ env } = await import("./env"));
     expect(env.guardianNotifier).toBe("ncp");
@@ -174,7 +186,10 @@ describe("결제 Phase 2 env", () => {
     expect(env.ncpSecretKey).toBe("test-secret");
     expect(env.ncpMailSenderAddress).toBe("no-reply@groundmoyo.com");
     expect(env.ncpMailSenderName).toBe("수풀잉");
-    expect(env.ncpMailApiUrl).toBe("https://mail.apigw.ntruss.com/api/v1/mails");
+    expect(env.ncpMailServiceId).toBe("ncp:mail:kr:123456789012:main");
+    expect(env.ncpMailApiBaseUrl).toBe("https://sens.apigw.ntruss.com");
+    // 옛 이름은 무시하지 않고 따로 읽어 둔다 — 값이 있으면 resolveGuardianNotifier가 api_url_legacy로 닫는다.
+    expect(env.ncpMailLegacyApiUrl).toBe("https://mail.apigw.ntruss.com/api/v1/mails");
   });
 
   it.each(["1", "TRUE", " true"])("BILLING_CHECKOUT_ENABLED=%j는 닫힘(정확히 \"true\"만)", async (value) => {

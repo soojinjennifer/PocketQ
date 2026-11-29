@@ -1,5 +1,5 @@
 /**
- * 보호자 동의 메일(NCP Outbound Mailer, Q19) 통합 테스트: createApp + 실제 라우터 + 메모리 저장소 + 실제 NCP 발송기(fetch만 가짜).
+ * 보호자 동의 메일(NCP SENS 메일 v2, Q19 — 옛 Outbound Mailer는 SENS로 통합) 통합 테스트: createApp + 실제 라우터 + 메모리 저장소 + 실제 NCP 발송기(fetch만 가짜).
  * 실제 NCP를 부르지 않는다. 정상·500·401·승인 메일 실패·재발송 실패(이전 링크 유지, 오너 D3)를 확인한다.
  */
 import request from "supertest";
@@ -19,6 +19,7 @@ vi.mock("@supabase/supabase-js", () => ({
 
 const ACCESS_KEY = "TEST_NCP_ACCESS_KEY_0001";
 const SECRET_KEY = "TEST_NCP_SECRET_KEY_000000000001";
+const SERVICE_ID = "ncp:mail:kr:123456789012:main";
 const GUARDIAN_EMAIL = "guardian.parent@example.com";
 const REQUEST_BODY = { guardianName: "김 보호", relation: "mother", email: GUARDIAN_EMAIL };
 
@@ -33,11 +34,12 @@ let seq = 0;
 let h: Harness;
 let consoleOutput: string[];
 let sent: SentMail[];
-/** 다음 응답들(앞에서부터 하나씩 쓴다). 비면 201 성공. */
+/** 다음 응답들(앞에서부터 하나씩 쓴다). 비면 202 성공. */
 let queue: (() => Response | Promise<Response>)[];
 
-const ok = () => new Response(JSON.stringify({ requestId: `REQ-${sent.length}`, count: 1 }), { status: 201 });
-const fail = (status: number, errorCode: string) => () => new Response(JSON.stringify({ error: { errorCode, message: `x ${GUARDIAN_EMAIL}` } }), { status });
+const ok = () => new Response(JSON.stringify({ requestId: `REQ-${sent.length}`, requestCount: 1, createDateTime: "2026-11-30T12:00:00.000" }), { status: 202 });
+const fail = (status: number, errorCode: string) => () =>
+  new Response(JSON.stringify({ error: { errorCode, message: `x ${GUARDIAN_EMAIL}`, fieldErrors: { "recipients[0].address": GUARDIAN_EMAIL } } }), { status });
 
 const fetchImpl: NcpFetch = (url, init) => {
   sent.push({ url, headers: init.headers as Record<string, string>, payload: JSON.parse(init.body as string) as SentMail["payload"] });
@@ -89,7 +91,7 @@ beforeEach(async () => {
       {
         nodeEnv: "production",
         guardianNotifier: "ncp",
-        ncp: { accessKey: ACCESS_KEY, secretKey: SECRET_KEY, senderAddress: "no-reply@groundmoyo.com", senderName: "", apiUrl: "" },
+        ncp: { accessKey: ACCESS_KEY, secretKey: SECRET_KEY, senderAddress: "no-reply@groundmoyo.com", senderName: "", serviceId: SERVICE_ID, apiBaseUrl: "", legacyApiUrl: "" },
       },
       { fetchImpl },
     ),
@@ -114,7 +116,7 @@ describe("보호자 동의 메일 — NCP 발송기 + 실제 라우터", () => {
     expect(res.status).toBe(201);
     expect(sent).toHaveLength(1);
     const mail = sent[0];
-    expect(mail?.url).toBe("https://mail.apigw.ntruss.com/api/v1/mails");
+    expect(mail?.url).toBe(`https://sens.apigw.ntruss.com/mail/v2/services/${SERVICE_ID}/requests`);
     expect(Object.keys(mail?.headers ?? {}).sort()).toEqual(
       ["Content-Type", "x-ncp-apigw-signature-v2", "x-ncp-apigw-timestamp", "x-ncp-iam-access-key"].sort(),
     );
@@ -122,7 +124,7 @@ describe("보호자 동의 메일 — NCP 발송기 + 실제 라우터", () => {
     expect(mail?.payload).toMatchObject({
       title: "[수풀잉] 자녀의 구독 결제 동의 요청",
       senderAddress: "no-reply@groundmoyo.com",
-      recipients: [{ address: GUARDIAN_EMAIL, type: "R" }],
+      recipients: [{ address: GUARDIAN_EMAIL, type: "TO" }],
       advertising: false,
     });
     expect(mail?.payload.recipients[0]).not.toHaveProperty("name");
@@ -142,7 +144,7 @@ describe("보호자 동의 메일 — NCP 발송기 + 실제 라우터", () => {
   });
 
   it("NCP 500 → 503 guardian_notifier_unavailable, 발송 기록 없음, warn guardian_mail_failed(사용자 id 없음)", async () => {
-    queue = [fail(500, "77303")];
+    queue = [fail(500, "InternalServerError")];
     const res = await postRequest();
     expect(res.status).toBe(503);
     expect(res.body.error.code).toBe("guardian_notifier_unavailable");
@@ -159,18 +161,33 @@ describe("보호자 동의 메일 — NCP 발송기 + 실제 라우터", () => {
   });
 
   it("NCP 401(인증) → 503, critical guardian_mail_rejected", async () => {
-    queue = [fail(401, "77101")];
+    queue = [fail(401, "Unauthorized")];
     const res = await postRequest();
     expect(res.status).toBe(503);
     expect(res.body.error.code).toBe("guardian_notifier_unavailable");
-    expect(alerts()).toEqual([{ kind: "guardian_mail_rejected", level: "critical", code: "auth:77101", step: "consent_request" }]);
+    expect(alerts()).toEqual([{ kind: "guardian_mail_rejected", level: "critical", code: "auth:Unauthorized", step: "consent_request" }]);
     expectNoSecretsInConsole();
+  });
+
+  it.each([
+    [403, "Forbidden", "guardian_mail_rejected", "critical", "auth:Forbidden"],
+    [404, "NotFound", "guardian_mail_rejected", "critical", "rejected:NotFound"],
+    [429, "ResourceQuotaExceeded", "guardian_mail_rejected", "critical", "rejected:ResourceQuotaExceeded"],
+    [429, "ThrottlingExceeded", "guardian_mail_failed", "warn", "server"],
+    [413, "ContentTooLarge", "guardian_mail_rejected", "critical", "rejected:ContentTooLarge"],
+  ] as const)("NCP %i %s → 503, %s(%s, code %s), 알림·콘솔에 수신 주소 없음", async (status, errorCode, kind, level, code) => {
+    queue = [fail(status, errorCode)];
+    const res = await postRequest();
+    expect(res.status).toBe(503);
+    expect(sent).toHaveLength(1);
+    expect(alerts()).toEqual([{ kind, level, code, step: "consent_request" }]);
+    expectNoSecretsInConsole(SERVICE_ID);
   });
 
   it("승인 메일 실패 → 200 revokeAvailable false, critical guardian_receipt_failed(사용자 앞 4자)", async () => {
     expect((await postRequest()).status).toBe(201);
     const token = tokenFrom(sent[0], "consent");
-    queue = [fail(500, "77302")];
+    queue = [fail(500, "InternalServerError")];
     const decided = await request(h.app).post(`/api/guardian-consents/${token}/decision`).send({ decision: "approve", guardianNameConfirm: "김 보호" });
     expect(decided.status).toBe(200);
     expect(decided.body).toEqual({ state: "approved", revokeAvailable: false });
@@ -194,7 +211,7 @@ describe("보호자 동의 메일 — NCP 발송기 + 실제 라우터", () => {
     const before = { ...h.store.guardians()[0] };
 
     h.setNow(new Date(h.now().getTime() + 61_000));
-    queue = [fail(500, "77303")];
+    queue = [fail(500, "InternalServerError")];
     const failed = await postRequest({ guardianName: "이 보호", relation: "father", email: "other.parent@example.com" });
     expect(failed.status).toBe(503);
     expect(sent).toHaveLength(2);
@@ -229,8 +246,14 @@ describe("보호자 동의 메일 — NCP 발송기 + 실제 라우터", () => {
       ["network", () => Promise.reject(Object.assign(new TypeError(`fetch failed ${POISON}`), { cause: new Error(POISON) })), "guardian_mail_failed", "network"],
       ["timeout", () => Promise.reject(Object.assign(new Error(POISON, { cause: POISON }), { name: "TimeoutError" })), "guardian_mail_failed", "timeout"],
       ["invalid_response", () => new Response(JSON.stringify({ message: POISON }), { status: 200 }), "guardian_mail_failed", "invalid_response"],
-      ["rejected", () => new Response(JSON.stringify({ error: { errorCode: "77102", message: POISON } }), { status: 400 }), "guardian_mail_rejected", "rejected:77102"],
-      ["auth", () => new Response(JSON.stringify({ error: { errorCode: "77101", message: POISON } }), { status: 401 }), "guardian_mail_rejected", "auth:77101"],
+      [
+        "rejected",
+        () => new Response(JSON.stringify({ error: { errorCode: "InvalidParameter", message: POISON, detail: POISON, fieldErrors: { address: POISON } } }), { status: 400 }),
+        "guardian_mail_rejected",
+        "rejected:InvalidParameter",
+      ],
+      ["auth", () => new Response(JSON.stringify({ error: { errorCode: "Unauthorized", message: POISON } }), { status: 401 }), "guardian_mail_rejected", "auth:Unauthorized"],
+      ["auth(코드 자리에 비밀 키)", () => new Response(JSON.stringify({ error: { errorCode: SECRET_KEY, message: POISON } }), { status: 403 }), "guardian_mail_rejected", "auth"],
     ];
 
     it.each(cases)("동의 요청 %s → 503, 응답·콘솔·알림에 비밀 없음", async (_label, respond, alertKind, code) => {

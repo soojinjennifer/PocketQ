@@ -318,7 +318,9 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
           secretKey: env.ncpSecretKey,
           senderAddress: env.ncpMailSenderAddress,
           senderName: env.ncpMailSenderName,
-          apiUrl: env.ncpMailApiUrl,
+          serviceId: env.ncpMailServiceId,
+          apiBaseUrl: env.ncpMailApiBaseUrl,
+          legacyApiUrl: env.ncpMailLegacyApiUrl,
         },
       },
       // 설정 오류는 이유 코드만 운영 알림으로 남긴다(키 값 없음). 이 상태면 보호자 동의 요청은 503이다.

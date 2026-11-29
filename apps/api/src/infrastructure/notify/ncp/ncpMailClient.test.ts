@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,10 +9,14 @@ import { evaluateNcpMailerConfig, type NcpMailerConfig } from "./ncpMailerConfig
 const ACCESS = "TESTACCESSKEY0000001";
 const SECRET = "TESTSECRETKEY000000000000000000001";
 const TO = "guardian.parent@example.com";
+const SERVICE_ID = "ncp:mail:kr:123456789012:main";
+const PATH = `/mail/v2/services/${SERVICE_ID}/requests`;
+/** OpenSSL로 따로 계산(ncpSignature.test.ts known-answer 3과 같은 입력). */
+const SIGNATURE = "zQ53fjOQuLrdNFi3i3rK62Fr4wAwzf3TpG9fZ/cGJo4=";
 const BODY_SECRET_LINK = "https://pocketq.test/guardian-consent/TOKEN_RAW_VALUE_bbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 function config(): NcpMailerConfig {
-  const result = evaluateNcpMailerConfig({ accessKey: ACCESS, secretKey: SECRET, senderAddress: "no-reply@groundmoyo.com", senderName: "", apiUrl: "" });
+  const result = evaluateNcpMailerConfig({ accessKey: ACCESS, secretKey: SECRET, senderAddress: "no-reply@groundmoyo.com", senderName: "", serviceId: SERVICE_ID, apiBaseUrl: "", legacyApiUrl: "" });
   if (!result.ok) throw new Error("config");
   return result.config;
 }
@@ -53,47 +58,80 @@ async function sendCatching(fetchImpl: NcpFetch, timeoutMs?: number): Promise<Nc
 }
 
 describe("NCP 메일 클라이언트", () => {
-  it("POST 발송 URL, 문서 헤더(ms 타임스탬프·키·서명 v2), 정보성 본문, 수신자 이름 없음", async () => {
-    const { fetchImpl, calls } = fakeFetch(() => json(201, { requestId: "20261129000000000001", count: 1 }));
+  it("POST SENS 메일 v2 URL(serviceId 인코딩 없음), 문서 헤더(ms 타임스탬프·키·서명 v2 — 서명 경로 = 요청 경로), 정보성 본문, 수신자 TO·이름 없음", async () => {
+    const { fetchImpl, calls } = fakeFetch(() => json(202, { requestId: "20261130000000000001", requestCount: 1, createDateTime: "2026-11-30T12:00:00.000" }));
     const client = createNcpMailClient({ config: config(), fetchImpl, nowMs: () => 1700000000000 });
-    await expect(client.send({ to: TO, title: "[수풀잉] 제목", body: "<p>본문</p>" })).resolves.toEqual({ requestId: "20261129000000000001", count: 1 });
+    await expect(client.send({ to: TO, title: "[수풀잉] 제목", body: "<p>본문</p>" })).resolves.toEqual({ requestId: "20261130000000000001", count: 1 });
 
     expect(calls).toHaveLength(1);
     const [call] = calls;
-    expect(call?.url).toBe("https://mail.apigw.ntruss.com/api/v1/mails");
+    expect(call?.url).toBe(`https://sens.apigw.ntruss.com${PATH}`);
+    expect(call?.url).toBe("https://sens.apigw.ntruss.com/mail/v2/services/ncp:mail:kr:123456789012:main/requests");
     expect(call?.init.method).toBe("POST");
     expect(call?.init.headers).toEqual({
       "Content-Type": "application/json",
       "x-ncp-apigw-timestamp": "1700000000000",
       "x-ncp-iam-access-key": ACCESS,
-      // ncpSignature.test.ts known-answer 1과 같은 입력(OpenSSL로 따로 계산)
-      "x-ncp-apigw-signature-v2": "EnfXidtj9q9mYEfl6iin2aNOmzZIGChbgKZEAznpS+I=",
+      "x-ncp-apigw-signature-v2": SIGNATURE,
     });
+    // 서명을 요청 URL의 경로로 직접 다시 계산해 비교한다(구현의 signaturePath를 쓰지 않음).
+    const urlPath = (call?.url ?? "").slice("https://sens.apigw.ntruss.com".length);
+    const recomputed = createHmac("sha256", SECRET).update(`POST ${urlPath}\n1700000000000\n${ACCESS}`, "utf8").digest("base64");
+    expect((call?.init.headers as Record<string, string>)["x-ncp-apigw-signature-v2"]).toBe(recomputed);
     expect(call?.init.signal).toBeInstanceOf(AbortSignal);
     expect(call?.init.redirect).toBe("error");
-    expect(JSON.parse(call?.init.body as string)).toEqual({
+    const payload = JSON.parse(call?.init.body as string) as Record<string, unknown>;
+    expect(payload).toEqual({
       senderAddress: "no-reply@groundmoyo.com",
       senderName: "수풀잉",
       title: "[수풀잉] 제목",
       body: "<p>본문</p>",
-      recipients: [{ address: TO, type: "R" }],
+      recipients: [{ address: TO, type: "TO" }],
       individual: true,
       advertising: false,
     });
+    expect(call?.init.body as string).not.toContain('"R"');
   });
 
   it.each([
-    [500, { error: { errorCode: "77303", message: "internal" } }, "server", true, "77303"],
-    [500, { error: { errorCode: "77302" } }, "server", true, "77302"],
-    [503, "not json", "server", true, null],
-    [500, { error: { errorCode: "77301" } }, "rejected", false, "77301"],
-    [400, { error: { errorCode: "77101", message: "auth" } }, "auth", false, "77101"],
+    [{ requestId: "REQ-A", requestCount: 3 }, 3],
+    [{ requestId: "REQ-A" }, 0],
+    [{ requestId: "REQ-A", requestCount: "1" }, 0],
+    [{ requestId: "REQ-A", requestCount: 1.5 }, 0],
+    [{ requestId: "REQ-A", count: 7 }, 0],
+  ])("202 %j → count %i(requestCount 정수만)", async (body, count) => {
+    const { fetchImpl } = fakeFetch(() => json(202, body));
+    const client = createNcpMailClient({ config: config(), fetchImpl, nowMs: () => 1 });
+    await expect(client.send({ to: TO, title: "t", body: "b" })).resolves.toEqual({ requestId: "REQ-A", count });
+  });
+
+  it("202 외 2xx도 requestId가 있으면 성공", async () => {
+    const { fetchImpl } = fakeFetch(() => json(200, { requestId: "REQ-B", requestCount: 1 }));
+    const client = createNcpMailClient({ config: config(), fetchImpl, nowMs: () => 1 });
+    await expect(client.send({ to: TO, title: "t", body: "b" })).resolves.toEqual({ requestId: "REQ-B", count: 1 });
+  });
+
+  // 문서 오류 표 8개 코드(D7) + 코드 없는 상태별 기본 분류
+  it.each([
+    [400, { error: { errorCode: "InvalidParameter", message: `bad ${TO}`, fieldErrors: { "recipients[0].address": TO } } }, "rejected", false, "InvalidParameter"],
+    [401, { error: { errorCode: "Unauthorized", message: "auth" } }, "auth", false, "Unauthorized"],
+    [403, { error: { errorCode: "Forbidden", message: "no permission for serviceId" } }, "auth", false, "Forbidden"],
+    [404, { error: { errorCode: "NotFound" } }, "rejected", false, "NotFound"],
+    [413, { error: { errorCode: "ContentTooLarge" } }, "rejected", false, "ContentTooLarge"],
+    [429, { error: { errorCode: "ResourceQuotaExceeded", detail: "monthly" } }, "rejected", false, "ResourceQuotaExceeded"],
+    [429, { error: { errorCode: "ThrottlingExceeded" } }, "server", true, "ThrottlingExceeded"],
+    [500, { error: { errorCode: "InternalServerError", message: "internal" } }, "server", true, "InternalServerError"],
     [401, {}, "auth", false, null],
-    [403, { error: { errorCode: "77202" } }, "auth", false, "77202"],
-    [403, { error: { errorCode: "77201" } }, "auth", false, "77201"],
-    [400, { error: { errorCode: "77102", message: `bad ${TO}` } }, "rejected", false, "77102"],
-    [404, { errorCode: 77103 }, "rejected", false, "77103"],
-    [415, { code: "not-a-number-code" }, "rejected", false, null],
+    [403, "not json", "auth", false, null],
+    [404, {}, "rejected", false, null],
+    [429, {}, "server", true, null],
+    [503, "not json", "server", true, null],
+    [502, { error: { errorCode: "BadGateway" } }, "server", true, "BadGateway"],
+    [400, { error: { errorCode: "Unauthorized" } }, "auth", false, "Unauthorized"],
+    [409, { error: { errorCode: "SomethingNew" } }, "rejected", false, "SomethingNew"],
+    [400, { error: { errorCode: 77102 } }, "rejected", false, "77102"],
+    [415, { error: { errorCode: "not-a-code" } }, "rejected", false, null],
+    [400, { errorCode: "InvalidParameter", code: "InvalidParameter" }, "rejected", false, null],
   ] as const)("%i %j → %s (retryable %s, code %s)", async (status, body, kind, retryable, code) => {
     const { fetchImpl } = fakeFetch(() => (typeof body === "string" ? new Response(body, { status }) : json(status, body)));
     const error = await sendCatching(fetchImpl);
@@ -113,25 +151,27 @@ describe("NCP 메일 클라이언트", () => {
   });
 
   it("2xx인데 requestId 없음·JSON 아님 → invalid_response(재시도 안 함 — 발송 여부 모름)", async () => {
-    for (const response of [json(200, { count: 1 }), new Response("<html>", { status: 200 }), new Response("", { status: 202 })]) {
+    for (const response of [json(202, { requestCount: 1 }), json(202, { requestId: "", requestCount: 1 }), new Response("<html>", { status: 200 }), new Response("", { status: 202 })]) {
       const error = await sendCatching(() => Promise.resolve(response));
       expect([error.kind, error.retryable]).toEqual(["invalid_response", false]);
     }
   });
 
   it("오류 메시지·로그에 키·서명·수신 주소·링크·응답 본문이 없고, 자동 재시도하지 않는다", async () => {
-    const { fetchImpl, calls } = fakeFetch(() => json(500, { error: { errorCode: "77303", message: `fail for ${TO} ${SECRET}` } }));
+    const { fetchImpl, calls } = fakeFetch(() =>
+      json(500, { error: { errorCode: "InternalServerError", message: `fail for ${TO} ${SECRET}`, detail: `detail ${TO}`, fieldErrors: { address: `field ${TO}` } } }),
+    );
     const error = await sendCatching(fetchImpl);
     expect(calls).toHaveLength(1);
     const surface = `${error.message} ${JSON.stringify(error)} ${logged.join("\n")}`;
-    for (const secret of [SECRET, ACCESS, TO, "TOKEN_RAW_VALUE", "EnfXidtj9q9mYEfl6iin2aNOmzZIGChbgKZEAznpS+I=", "fail for"]) {
+    for (const secret of [SECRET, ACCESS, TO, "TOKEN_RAW_VALUE", SIGNATURE, "fail for", "detail ", "field "]) {
       expect(surface).not.toContain(secret);
     }
   });
 
   describe("실패 경로 무누출(MEDIUM-1): 업체 응답·오류 원문에 비밀이 섞여도 오류 객체·콘솔에 남지 않는다", () => {
     const POISON = `${SECRET} ${ACCESS} ${TO} ${BODY_SECRET_LINK}`;
-    const SECRETS = [SECRET, ACCESS, TO, "guardian.parent", "TOKEN_RAW_VALUE", "guardian-consent/", "EnfXidtj9q9mYEfl6iin2aNOmzZIGChbgKZEAznpS+I="];
+    const SECRETS = [SECRET, ACCESS, TO, "guardian.parent", "TOKEN_RAW_VALUE", "guardian-consent/", SIGNATURE];
     const poisonedError = (name: string) => Object.assign(new Error(`upstream ${POISON}`, { cause: POISON }), { name });
 
     const cases: [string, NcpFetch, NcpMailError["kind"]][] = [
@@ -142,9 +182,13 @@ describe("NCP 메일 클라이언트", () => {
       ["network(본문 읽기 실패)", () => Promise.resolve({ ok: true, status: 200, text: () => Promise.reject(new Error(POISON)) } as unknown as Response), "network"],
       ["invalid_response(2xx 본문에 비밀)", () => Promise.resolve(json(200, { message: POISON, requestId: 7 })), "invalid_response"],
       ["invalid_response(2xx JSON 아님)", () => Promise.resolve(new Response(`<html>${POISON}`, { status: 200 })), "invalid_response"],
-      ["rejected(400 본문에 비밀)", () => Promise.resolve(json(400, { error: { errorCode: "77102", message: POISON, details: POISON } })), "rejected"],
-      ["rejected(코드가 비밀 문자열)", () => Promise.resolve(json(400, { errorCode: SECRET, code: TO })), "rejected"],
-      ["auth(401 본문에 비밀)", () => Promise.resolve(json(401, { error: { errorCode: "77101", message: POISON } })), "auth"],
+      ["rejected(400 message·detail·fieldErrors에 비밀)", () => Promise.resolve(json(400, { error: { errorCode: "InvalidParameter", message: POISON, detail: POISON, fieldErrors: { "recipients[0].address": POISON, [TO]: POISON } } })), "rejected"],
+      ["rejected(코드가 비밀 문자열 — 바깥 위치)", () => Promise.resolve(json(400, { errorCode: SECRET, code: TO })), "rejected"],
+      ["rejected(error.errorCode가 비밀 키)", () => Promise.resolve(json(400, { error: { errorCode: SECRET } })), "rejected"],
+      ["auth(error.errorCode가 Access Key)", () => Promise.resolve(json(403, { error: { errorCode: ACCESS } })), "auth"],
+      ["rejected(error.errorCode가 수신 주소)", () => Promise.resolve(json(400, { error: { errorCode: TO } })), "rejected"],
+      ["auth(401 본문에 비밀)", () => Promise.resolve(json(401, { error: { errorCode: "Unauthorized", message: POISON } })), "auth"],
+      ["server(429 빈도 제한 본문에 비밀)", () => Promise.resolve(json(429, { error: { errorCode: "ThrottlingExceeded", message: POISON } })), "server"],
       ["server(500 JSON 아님)", () => Promise.resolve(new Response(POISON, { status: 500 })), "server"],
     ];
 
@@ -159,9 +203,13 @@ describe("NCP 메일 클라이언트", () => {
       }
     });
 
-    it("code는 숫자 오류 코드만 남는다", async () => {
-      const error = await sendCatching(() => Promise.resolve(json(400, { errorCode: SECRET })));
-      expect(error.code).toBeNull();
+    it("code는 error.errorCode의 영문/숫자 코드만 남고, 키와 겹치거나 형식이 다르면 버린다", async () => {
+      expect((await sendCatching(() => Promise.resolve(json(400, { errorCode: SECRET })))).code).toBeNull();
+      expect((await sendCatching(() => Promise.resolve(json(400, { error: { errorCode: SECRET } })))).code).toBeNull();
+      expect((await sendCatching(() => Promise.resolve(json(400, { error: { errorCode: SECRET.slice(0, 20) } })))).code).toBeNull();
+      expect((await sendCatching(() => Promise.resolve(json(400, { error: { errorCode: TO } })))).code).toBeNull();
+      expect((await sendCatching(() => Promise.resolve(json(400, { error: { errorCode: "Invalid Parameter" } })))).code).toBeNull();
+      expect((await sendCatching(() => Promise.resolve(json(400, { error: { errorCode: "InvalidParameter" } })))).code).toBe("InvalidParameter");
     });
   });
 
@@ -169,23 +217,24 @@ describe("NCP 메일 클라이언트", () => {
     const hits: { url: string; headers: IncomingMessage["headers"] }[] = [];
     const server = createServer((req, res) => {
       hits.push({ url: req.url ?? "", headers: req.headers });
-      if (req.url === "/api/v1/mails") {
+      if (req.url === PATH) {
         res.writeHead(307, { Location: "/leak" });
         res.end();
         return;
       }
       res.writeHead(201, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ requestId: "LEAKED", count: 1 }));
+      res.end(JSON.stringify({ requestId: "LEAKED", requestCount: 1 }));
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const { port } = server.address() as AddressInfo;
-      const local: NcpMailerConfig = { ...config(), apiUrl: `http://127.0.0.1:${port}/api/v1/mails` };
+      const local: NcpMailerConfig = { ...config(), requestUrl: `http://127.0.0.1:${port}${PATH}` };
       const client = createNcpMailClient({ config: local, nowMs: () => 1700000000000 });
       const error = await client.send({ to: TO, title: "제목", body: BODY_SECRET_LINK }).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(NcpMailError);
       expect((error as NcpMailError).kind).toBe("network");
-      expect(hits.map((hit) => hit.url)).toEqual(["/api/v1/mails"]);
+      // 실제 fetch도 serviceId의 콜론을 인코딩하지 않고 그대로 보낸다(서명 경로와 같은 문자열).
+      expect(hits.map((hit) => hit.url)).toEqual([PATH]);
       const surface = errorSurface(error);
       for (const secret of [SECRET, ACCESS, TO, "TOKEN_RAW_VALUE", "/leak"]) {
         expect(surface).not.toContain(secret);

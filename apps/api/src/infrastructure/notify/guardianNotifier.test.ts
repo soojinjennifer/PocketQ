@@ -19,7 +19,9 @@ const NCP_INPUT = {
   secretKey: "TEST_SECRET_KEY_VALUE",
   senderAddress: "no-reply@groundmoyo.com",
   senderName: "",
-  apiUrl: "",
+  serviceId: "ncp:mail:kr:123456789012:main",
+  apiBaseUrl: "",
+  legacyApiUrl: "",
 };
 
 let dir: string;
@@ -84,27 +86,57 @@ describe("guardianNotifier (Q-O5)", () => {
     expect(warned).not.toContain("TEST_ACCESS_KEY_VALUE");
   });
 
+  it.each([
+    [{ serviceId: "" }, "service_id_missing"],
+    [{ serviceId: "mail-11112222-3333" }, "service_id_invalid"],
+    [{ legacyApiUrl: "https://mail.apigw.ntruss.com/api/v1/mails" }, "api_url_legacy"],
+    [{ apiBaseUrl: "https://sens.apigw.ntruss.com/mail/v2" }, "api_url_invalid"],
+  ] as const)("ncp(운영): %j → Disabled + 이유 %s만(값 없음), 발송 시도 없음", async (patch, reason) => {
+    const reasons: string[] = [];
+    let fetched = 0;
+    const notifier = resolveGuardianNotifier(
+      { nodeEnv: "production", guardianNotifier: "ncp", ncp: { ...NCP_INPUT, ...patch } },
+      {
+        onConfigInvalid: (r) => reasons.push(r),
+        fetchImpl: () => {
+          fetched += 1;
+          return Promise.resolve(new Response("{}", { status: 202 }));
+        },
+      },
+    );
+    expect(notifier).toBeInstanceOf(DisabledGuardianNotifier);
+    expect(notifier.available).toBe(false);
+    expect(reasons).toEqual([reason]);
+    await expect(notifier.sendConsentRequest({ to: "p@example.com", studentNickname: null, link: "x", expiresAt: new Date() })).rejects.toThrow();
+    expect(fetched).toBe(0);
+    const warned = JSON.stringify(vi.mocked(console.warn).mock.calls);
+    expect(warned).toContain(reason);
+    for (const value of ["123456789012", "11112222", "mail.apigw.ntruss.com", "/mail/v2", NCP_INPUT.secretKey, NCP_INPUT.accessKey]) {
+      expect(warned).not.toContain(value);
+    }
+  });
+
   it("ncp 발송기: 동의 요청은 문안대로 보내고 콘솔은 마스킹, 실패는 GuardianNotifierSendError(kind·retryable)", async () => {
     const bodies: Record<string, unknown>[] = [];
-    let status = 201;
+    let status = 202;
     const fetchImpl: NcpFetch = (_url, init) => {
       bodies.push(JSON.parse(init.body as string) as Record<string, unknown>);
-      return Promise.resolve(new Response(JSON.stringify(status < 300 ? { requestId: "REQ-1", count: 1 } : { error: { errorCode: "77101" } }), { status }));
+      return Promise.resolve(new Response(JSON.stringify(status < 300 ? { requestId: "REQ-1", requestCount: 1 } : { error: { errorCode: "Unauthorized" } }), { status }));
     };
     const notifier = resolveGuardianNotifier({ nodeEnv: "production", guardianNotifier: "ncp", ncp: NCP_INPUT }, { fetchImpl, nowMs: () => 1 });
     const link = "https://pocketq.test/guardian-consent/TOKEN_RAW_VALUE_ccccccccccccccccccccccccccccc";
     await notifier.sendConsentRequest({ to: "parent@example.com", studentNickname: "학생", link, expiresAt: new Date("2027-01-17T05:00:00Z") });
-    expect(bodies[0]).toMatchObject({ title: "[수풀잉] 자녀의 구독 결제 동의 요청", recipients: [{ address: "parent@example.com", type: "R" }], advertising: false });
+    expect(bodies[0]).toMatchObject({ title: "[수풀잉] 자녀의 구독 결제 동의 요청", recipients: [{ address: "parent@example.com", type: "TO" }], advertising: false });
     expect(String(bodies[0]?.["body"])).toContain(link);
     const logged = JSON.stringify(vi.mocked(console.info).mock.calls);
     expect(logged).toContain("pa****@example.com");
     expect(logged).not.toContain("parent@example.com");
     expect(logged).not.toContain("TOKEN_RAW_VALUE");
 
-    status = 400;
+    status = 401;
     const error = await notifier.sendDecisionReceipt({ to: "parent@example.com", decision: "declined" }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(GuardianNotifierSendError);
-    expect(error).toMatchObject({ kind: "auth", retryable: false, code: "77101" });
+    expect(error).toMatchObject({ kind: "auth", retryable: false, code: "Unauthorized" });
   });
 
   describe("ncp 발송기 실패 무누출(MEDIUM-1)", () => {
@@ -128,8 +160,13 @@ describe("guardianNotifier (Q-O5)", () => {
       ["network", () => Promise.reject(Object.assign(new TypeError(`fetch failed ${POISON}`), { cause: new Error(POISON) })), "network"],
       ["timeout", () => Promise.reject(Object.assign(new Error(POISON, { cause: POISON }), { name: "TimeoutError" })), "timeout"],
       ["invalid_response", () => Promise.resolve(new Response(JSON.stringify({ message: POISON }), { status: 200 })), "invalid_response"],
-      ["rejected", () => Promise.resolve(new Response(JSON.stringify({ error: { errorCode: "77102", message: POISON } }), { status: 400 })), "rejected"],
-      ["auth", () => Promise.resolve(new Response(JSON.stringify({ error: { errorCode: "77101", message: POISON } }), { status: 401 })), "auth"],
+      [
+        "rejected",
+        () => Promise.resolve(new Response(JSON.stringify({ error: { errorCode: "InvalidParameter", message: POISON, detail: POISON, fieldErrors: { address: POISON } } }), { status: 400 })),
+        "rejected",
+      ],
+      ["auth", () => Promise.resolve(new Response(JSON.stringify({ error: { errorCode: "Unauthorized", message: POISON } }), { status: 401 })), "auth"],
+      ["throttled", () => Promise.resolve(new Response(JSON.stringify({ error: { errorCode: "ThrottlingExceeded", message: POISON } }), { status: 429 })), "server"],
       ["server", () => Promise.resolve(new Response(POISON, { status: 500 })), "server"],
     ];
 
@@ -161,12 +198,12 @@ describe("guardianNotifier (Q-O5)", () => {
       expect(out.join("\n")).toBe("");
     });
 
-    it("NcpMailError의 code는 그대로 옮기되(숫자 코드) 다른 필드는 옮기지 않는다", async () => {
-      const client: NcpMailClient = { send: () => Promise.reject(new NcpMailError("auth", false, 401, "77101")) };
+    it("NcpMailError의 code는 그대로 옮기되(영문 오류 코드) 다른 필드는 옮기지 않는다", async () => {
+      const client: NcpMailClient = { send: () => Promise.reject(new NcpMailError("auth", false, 401, "Unauthorized")) };
       const error = await new NcpOutboundMailerGuardianNotifier(client).sendDecisionReceipt({ to: TO, decision: "declined" }).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(GuardianNotifierSendError);
       expect(Object.keys(error as object).sort()).toEqual(["code", "kind", "name", "retryable"]);
-      expect(error).toMatchObject({ kind: "auth", retryable: false, code: "77101" });
+      expect(error).toMatchObject({ kind: "auth", retryable: false, code: "Unauthorized" });
     });
   });
 });

@@ -101,7 +101,7 @@ export const env = {
   /** successUrl·failUrl·보호자 링크를 만들 웹 origin(예: https://pocketq.groundmoyo.com, 끝 슬래시 없음). */
   billingWebOrigin: process.env["BILLING_WEB_ORIGIN"] ?? "",
   /**
-   * 보호자 동의 발송기. "ncp"(NAVER Cloud Outbound Mailer, 아래 NCP_* 필요), "dev-outbox"(NODE_ENV≠production일 때만)
+   * 보호자 동의 발송기. "ncp"(NAVER Cloud SENS 메일 v2 — 옛 Cloud Outbound Mailer 통합, 아래 NCP_* 필요), "dev-outbox"(NODE_ENV≠production일 때만)
    * 또는 비움(= 발송 불가, 503). 운영 "ncp"는 개인정보처리방침 위탁 항목 시행 뒤에만 켠다(docs/DEPLOYMENT.md).
    */
   guardianNotifier: process.env["GUARDIAN_NOTIFIER"] ?? "",
@@ -113,8 +113,12 @@ export const env = {
   ncpMailSenderAddress: process.env["NCP_MAIL_SENDER_ADDRESS"] ?? "",
   /** 발신자 이름. 비우면 "수풀잉"(69바이트 이하). */
   ncpMailSenderName: process.env["NCP_MAIL_SENDER_NAME"] ?? "",
-  /** 발송 API URL. 비우면 https://mail.apigw.ntruss.com/api/v1/mails. https가 아니면 ncp 발송을 끈다. */
-  ncpMailApiUrl: process.env["NCP_MAIL_API_URL"] ?? "",
+  /** SENS 콘솔 프로젝트의 메일 serviceId(`ncp:mail:kr:<숫자>:main` 형식, 비밀 아님). 비우거나 형식이 틀리면 ncp 발송을 끈다. */
+  ncpMailServiceId: process.env["NCP_MAIL_SERVICE_ID"] ?? "",
+  /** SENS API 기준 주소(호스트만). 비우면 https://sens.apigw.ntruss.com. https가 아니거나 경로·쿼리가 붙으면 ncp 발송을 끈다. */
+  ncpMailApiBaseUrl: process.env["NCP_MAIL_API_BASE_URL"] ?? "",
+  /** 옛 `NCP_MAIL_API_URL`(Cloud Outbound Mailer 발송 URL). 쓰지 않는다 — 값이 남아 있으면 ncp 발송을 끈다(api_url_legacy). */
+  ncpMailLegacyApiUrl: process.env["NCP_MAIL_API_URL"] ?? "",
   /** 정수일 때만 `app.set("trust proxy", n)`(F8). 비우면 설정하지 않는다(기존 동작). */
   trustProxyHops: readOptionalNonNegativeInt(process.env["TRUST_PROXY_HOPS"]),
   /**

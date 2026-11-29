@@ -784,13 +784,21 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - M1: 미확정 `revoke_now`가 갱신 뒤 반영되면 `billing_apply_refund`(같은 마이그레이션)·in-memory store가 구독을 `refunded`로 바꾸지 않고 `none`으로 낮춤(`error_code = REVOKE_PAST_PERIOD_DOWNGRADED`, `[billing-alert] refund_revoke_downgraded` critical). 이 가드는 SQL 적용 뒤에만 동작 — API 배포 직후 적용. 사전 검사 판정 순서를 RPC와 맞춤(같은 키 existing·not_refundable 먼저). 런북 `docs/DEPLOYMENT.md` 갱신, 검증 SQL V4 추가.
 - M2: 구 RPC 스텁 테스트(사전 검사가 RPC 0회로 409). L1: 웹 `STALE_CODES`에 `cancel_not_undoable`.
 
-### 3.47 보호자 동의 메일 — NAVER Cloud Outbound Mailer(Q19) (2026-11-29, 미커밋)
+### 3.47 보호자 동의 메일 — NAVER Cloud Outbound Mailer(Q19) (2026-11-29, 미커밋 — 발송 API는 §3.48에서 SENS 메일 v2로 대체)
 
 - 계획 `.omc/plans/guardian_mail_ncp.md`(오너 결정 D1~D8), API 사실 `.omc/research/ncp_outbound_mailer_facts.md`. 새 의존성 없음(내장 fetch·crypto).
 - 신규 `apps/api/src/infrastructure/notify/ncp/{ncpMailerConfig,ncpSignature,ncpMailClient}.ts`, `infrastructure/notify/guardianMailTemplates.ts`. `guardianNotifier.ts`에 `NcpOutboundMailerGuardianNotifier`·`GuardianNotifierSendError`·resolve `ncp` 분기(설정 오류 → Disabled + `guardian_notifier_config_invalid`).
 - env `GUARDIAN_NOTIFIER=ncp`, `NCP_ACCESS_KEY`, `NCP_SECRET_KEY`, `NCP_MAIL_SENDER_ADDRESS`, `NCP_MAIL_SENDER_NAME`(기본 수풀잉), `NCP_MAIL_API_URL`(https만). 운영 알림 4종 추가(`guardian_notifier_config_invalid`·`guardian_mail_rejected`·`guardian_receipt_failed` critical, `guardian_mail_failed` warn·10분 집계).
 - D3: 재발송·정보 수정은 발송 성공 뒤에만 새 토큰·정보 저장(서버 순서 변경만, 마이그레이션 없음). 처음 요청은 행을 먼저 만든 뒤 발송(학생당 pending 1건 확보 — 실패해도 그 토큰은 아무에게도 가지 않음).
 - 오너 할 일: NCP 가입·상품 신청·서브 계정 키, `groundmoyo.com` SPF/DKIM/DMARC, 테스트 발송, **개인정보처리방침 위탁 항목 시행 뒤에만 운영 `GUARDIAN_NOTIFIER=ncp`**(`docs/DEPLOYMENT.md` "보호자 동의 메일(NCP) 적용").
+
+### 3.48 보호자 동의 메일 — SENS 메일 v2 API로 전환 (2026-11-30, 미커밋)
+
+- NCP가 2026-09-17 Cloud Outbound Mailer를 SENS로 통합 — 옛 API(`mail.apigw.ntruss.com/api/v1/mails`)는 통합 전 이관 프로젝트만 허용이라 신규 가입은 `POST https://sens.apigw.ntruss.com/mail/v2/services/{serviceId}/requests`로 보낸다. 계획 `.omc/plans/guardian_mail_sens_v2.md`(D1~D9), 사실 `.omc/research/ncp_outbound_mailer_facts.md`(옛 API 절은 "대체됨" 표시). 새 의존성·마이그레이션 없음.
+- `ncpMailerConfig.ts`: 새 필수 env `NCP_MAIL_SERVICE_ID`(형식 `ncp:mail:<리전>:<숫자>:<이름>`, 이유 `service_id_missing`·`service_id_invalid`), `NCP_MAIL_API_URL` → `NCP_MAIL_API_BASE_URL`(호스트만, 기본 `https://sens.apigw.ntruss.com`, 경로·쿼리·http면 `api_url_invalid`), 옛 `NCP_MAIL_API_URL`이 남아 있으면 `api_url_legacy`로 닫힘. 경로의 serviceId는 인코딩하지 않고 요청 URL·서명에 같은 문자열.
+- `ncpMailClient.ts`: 수신자 `type: "TO"`, 성공 202 `{requestId, requestCount}`(`requestCount` → `count`), 오류는 `error.errorCode` 영문 코드만 남김(message·detail·fieldErrors 버림, 키와 겹치는 코드도 버림). 분류: Unauthorized/401·Forbidden/403 auth, NotFound/404·ResourceQuotaExceeded·그 밖 4xx rejected, ThrottlingExceeded/429·5xx server(재시도 가능 표시만 — 자동 재시도 없음). 옛 77xxx 표 제거. 타임아웃 10초·`redirect: "error"` 유지.
+- 문서: `docs/DEPLOYMENT.md` NCP 절(SENS, 진행 상태 표, serviceId 찾는 곳, `NCP_SENS_MANAGER`/`Execute/sendMessage`, DNS 완료, 401/403 점검 순서), `.env.example`, L1_BILLING Q19·처리 위탁 한 줄.
+- 오너 상태: NCP 사업자 가입·`groundmoyo.com` 도메인 인증(SPF `include:email.ncloud.com` 하이웍스와 합침, DKIM `ncpcompubkr._domainkey`, DMARC `p=none`) **완료(2026-11-30)**. 남은 일: 서브 계정 정책·키, SENS 콘솔에서 serviceId 확인, 로컬 env·본인 주소 테스트 발송(401이 계속되면 serviceId 인코딩 문제일 수 있음 — 개발자에게), 처리방침 위탁 행 시행, Render env + `GUARDIAN_NOTIFIER=ncp`.
 
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 

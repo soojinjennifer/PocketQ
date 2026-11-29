@@ -7,10 +7,10 @@ import { createNcpMailClient, NcpMailError, type NcpFetch, type NcpMailClient, t
 import { evaluateNcpMailerConfig, type NcpMailerConfigInput, type NcpMailerConfigInvalidReason } from "./ncp/ncpMailerConfig";
 
 /**
- * 보호자 동의 안내 발송기(L1_BILLING §4.5, 오너 결정 Q-O5). 메일 업체는 Q19 결정대로 NAVER Cloud Outbound Mailer(2026-11-29).
+ * 보호자 동의 안내 발송기(L1_BILLING §4.5, 오너 결정 Q-O5). 메일 업체는 Q19 결정대로 NAVER Cloud(2026-11-29) — Cloud Outbound Mailer가 2026-09-17 SENS로 통합돼 SENS 메일 v2 API로 보낸다(2026-11-30).
  *
  * - DisabledGuardianNotifier(운영 기본): `available = false` → `POST /api/billing/guardian-consents`가 503 `guardian_notifier_unavailable`.
- * - NcpOutboundMailerGuardianNotifier: `GUARDIAN_NOTIFIER=ncp`이고 NCP 설정(키·발신 주소)이 유효할 때. 설정이 틀리면 Disabled +
+ * - NcpOutboundMailerGuardianNotifier: `GUARDIAN_NOTIFIER=ncp`이고 NCP 설정(키·발신 주소·serviceId)이 유효할 때. 설정이 틀리면 Disabled +
  *   `onConfigInvalid(이유 코드)`(키 값은 남기지 않는다). 발송 실패는 GuardianNotifierSendError(kind·retryable)로 던진다.
  * - DevOutboxGuardianNotifier: `NODE_ENV !== "production"`이고 `GUARDIAN_NOTIFIER=dev-outbox`일 때만. 링크 원문은
  *   `apps/api/.dev-outbox/guardian-links.jsonl`(gitignore, 권한 0600)에만 쓴다. 콘솔에는 마스킹한 수신자만 남긴다.
@@ -133,7 +133,7 @@ export interface ResolveGuardianNotifierOptions {
   nowMs?: () => number;
 }
 
-const EMPTY_NCP_INPUT: NcpMailerConfigInput = { accessKey: "", secretKey: "", senderAddress: "", senderName: "", apiUrl: "" };
+const EMPTY_NCP_INPUT: NcpMailerConfigInput = { accessKey: "", secretKey: "", senderAddress: "", senderName: "", serviceId: "", apiBaseUrl: "", legacyApiUrl: "" };
 
 export function resolveGuardianNotifier(
   { nodeEnv, guardianNotifier, ncp }: ResolveGuardianNotifierInput,
