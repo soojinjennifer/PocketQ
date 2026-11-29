@@ -6,7 +6,7 @@
 | 상위 PRD | [`docs/PRD_WHYMATH.md`](../PRD_WHYMATH.md) §4.13 결제·구독 (BILL) |
 | 요구사항 ID | `BILL-*` (L0 §4.13에 정의, 이 문서는 상세 명세) |
 | 상태 | 초안 — plan-agent 검증 완료(2026-10-28). 오너 결정 반영(2026-10-28): Q4·Q9·Q11·Q12·Q13, 무료 체험 7일(약관 v1.1). 오너 결정 반영(2026-11-23): **Q20 재결정(유료 시작 12/30 00:00)**, Basic 월 27,000원, Q15(운영 DB `profiles` 적용 확인), **Apple 인앱결제 범위 포함(BILL-13, §6A)**. 오너 결정 반영(2026-11-28): **Q14(스케줄러 = 유료 인스턴스 + Render Cron Job)**, 결제 Phase 3 분할·일정(§8·§9). 남은 결정: Q1, **Q2 환불 정책(12/11까지)**, Q10, Q16, Q17, Q19, Q21~Q27. 검증 결과: [`L1_BILLING_REVIEW.md`](L1_BILLING_REVIEW.md) (2026-10-28 기준 기록) |
-| 문서 버전 | v1.1 (2026-11-28, Phase 3-1 구현 반영, 오너 승인) — 변경: §8 구독 조회·tick·관리자 환불 인증·공통 규칙·오류 코드 추가, §9 Phase 3을 3-1/3-2/3-3으로 분할, 3A 서버 완료일 12/18 → 12/23, 일정표 보강, Q14 결정. 이전: v1.0 (초안, 2026-10-27) |
+| 문서 버전 | v1.2 (2026-11-29, Phase 3A·3-2 구현 반영, 오너 승인) — 변경: §6A Apple 심사 계정 예외·REFUND 해석·Apple 테이블/컬럼, §6.1 웹훅·취소 멱등키를 토스 문서 사실로 확정, §6.5 미확정 환불 재전송·일일 대조, §8 웹훅 서명 필수·3A/3-2 엔드포인트, §9 3A 범위·3-2 완료 기준. 이전: v1.1 (2026-11-28, Phase 3-1 구현 반영, 구독 조회·tick·관리자 환불 인증·Phase 3 분할), v1.0 (초안, 2026-10-27) |
 | 작성일 | 2026-10-27 |
 | 대상 | plan-agent → design-agent → development-agent → stage-qa-agent |
 | 결제 대행 | 웹: 토스페이먼츠 카드 자동결제(빌링). iPad/iOS 앱: Apple 인앱결제(StoreKit 2 자동 갱신 구독, 2026-11-23 추가, §6A) |
@@ -285,6 +285,7 @@ free_access_end   = max(trial_end, open_promo_end)
 - 보호자가 "동의하지 않습니다"를 고르거나 링크가 만료되면 학생은 결제할 수 없고 무료 이용 종료 후 `expired` 상태가 된다. 학생은 동의를 다시 요청할 수 있다.
 - 보호자는 동의 완료 안내에 있는 링크로 언제든 동의를 철회할 수 있다. 철회하면 구독을 해지 예약(`cancel_scheduled`)으로 바꾸고, 이미 결제한 기간은 끝까지 이용한다.
 - Apple 구독은 수풀잉 서버가 해지하거나 다음 결제를 멈출 수 없다. 철회하면 철회를 기록하고, 보호자 철회 완료 화면과 학생 화면에 App Store 구독 해지 방법을 안내한다. 철회 뒤에도 Apple 갱신이 일어나면 운영 알림을 보내고 Apple 환불 요청 방법을 안내한다. 이 처리의 적정성은 Q24에서 법률 검토를 받는다.
+- App Store에서 결제한 만 19세 미만 사용자도 웹에서 보호자 동의를 요청할 수 있다(기기 설정 재구독 등으로 동의 없이 구독된 경우의 사후 동의).
 - 보호자 동의를 받고 맺은 계약은 미성년자라는 이유로 취소할 수 없다는 점(민법 제5조)을 보호자 동의 화면에 안내한다. 동의 없이 결제가 이뤄지는 경로가 없어야 한다.
 - 19세 이상 자기 신고가 사실과 다를 수 있다. 신고 값과 시각을 남기고, 보호자가 미동의 결제를 알려오면 환불 정책(Q2)에 따라 처리한다.
 - 보호자 연락처는 동의 요청·동의 기록·철회 안내에만 쓴다. 마케팅이나 다른 안내에 쓰지 않는다.
@@ -410,10 +411,10 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 |---|---|---|
 | 카드 등록창 | SDK v2 `payment.requestBillingAuth` (method: 카드, `customerKey` 필요) | successUrl / failUrl은 서버가 정한 고정 경로 |
 | 빌링키 발급 | `POST /v1/billing/authorizations/issue` `{ authKey, customerKey }` | 시크릿 키 Basic 인증, 서버에서만 호출 |
-| 빌링 결제 | `POST /v1/billing/{billingKey}` `{ customerKey, amount, orderId, orderName }` | `Idempotency-Key` 헤더에 `orderId` 기반 값 사용(최대 300자, 유효 15일 — 확인 필요). `orderId`는 6~64자 영문·숫자·`-`·`_` |
+| 빌링 결제 | `POST /v1/billing/{billingKey}` `{ customerKey, amount, orderId, orderName }` | `Idempotency-Key` 헤더에 `orderId` 기반 값 사용(최대 300자, 유효 15일(토스 문서 확인)). `orderId`는 6~64자 영문·숫자·`-`·`_` |
 | 결제 조회 | `GET /v1/payments/orders/{orderId}` | 응답 유실·대사용 |
-| 결제 취소 | `POST /v1/payments/{paymentKey}/cancel` `{ cancelReason, cancelAmount? }` | 환불용 |
-| 웹훅 | 결제 상태 변경 이벤트, 빌링키 삭제 이벤트(`BILLING_DELETED`, 확인 필요) | 서명 제공 여부 확인 필요. 수신 시 조회 API로 재확인 후 반영(웹훅 본문만 믿지 않음). 빌링키 삭제 이벤트를 받으면 `billing_methods.status = 'deleted'`, 다음 갱신 전 카드 변경 안내 |
+| 결제 취소 | `POST /v1/payments/{paymentKey}/cancel` `{ cancelReason, cancelAmount? }` | 환불용. `Idempotency-Key` = 환불 요청 키(토스: 모든 POST 지원, 15일 유효, 같은 키 재요청은 첫 응답 재생, 처리 중이면 409 `IDEMPOTENT_REQUEST_PROCESSING`). 같은 키 재전송 때는 처음 저장한 금액·사유를 그대로 보낸다(같은 키·다른 body 동작은 문서에 없음) |
+| 웹훅 | 빌링키 삭제 이벤트 `BILLING_DELETED`(data `billingKey`, `reason`)만 처리한다. 자동결제 승인·취소에는 웹훅이 오지 않는다(토스 문서) — 승인·취소 결과는 API 응답·조회·일일 대조로 확정한다 | 수신 `POST /api/billing/webhook`. **서명 필수**: `HMAC_SHA256(보안 키, 원문 + ":" + transmission-time)`이 `tosspayments-webhook-signature`의 `v1:` 값 중 하나와 같아야 하고, 전송 시각이 5분 넘게 차이 나면 거부. 키 해석(문자열/hex)은 테스트 MID 실수신으로 확정한다. 중복 제거는 `eventId`(없으면 본문 해시). 빌링키는 무작위 IV로 암호화돼 있어 **빌링키 지문**(HMAC, 암호화 키에서 파생)으로 카드를 찾아 `billing_methods.status = 'deleted'`. 구독 상태는 바꾸지 않고(다음 갱신이 카드 없음 → past_due) 사용 중 카드였으면 운영 알림과 구독 화면 안내(문구는 §4 화면 결정). 그 밖의 이벤트는 저장만 한다. 수신 후 10초 안 200(토스는 실패 시 7회 재전송) |
 
 ### 6.2 customerKey
 - 서버가 사용자별로 **무작위 값(UUID v4)**을 만든다. 이메일·전화번호·user_id를 그대로 쓰지 않는다. Apple `appAccountToken`이 UUID 형식만 받으므로 UUID v4로 고정한다(2026-11-23).
@@ -448,8 +449,11 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 | 사용자가 결제 버튼 연타 | 버튼 비활성 + 서버에서 사용자별 진행 중 주문이 있으면 그 주문을 반환(새 주문 생성 안 함) |
 | 브라우저가 successUrl로 두 번 돌아옴 | `authKey` 처리 결과를 저장해 두고 두 번째 요청은 같은 결과 반환 |
 | 웹훅과 동기 응답이 동시에 도착 | 주문 상태 전이를 조건부 UPDATE(`WHERE status = 'pending'`)로 처리해 한 번만 반영 |
+| 환불(취소) 요청 후 응답 유실·5xx·409·429 | 환불을 `unknown`으로 두고 **같은 Idempotency-Key로 처음 저장한 금액·사유를 다시 보낸다**(생성 2분 뒤부터, 결과를 못 받으면 10분 → 30분 → 2시간 → 6시간 → 24시간 간격). 4xx 확정 거절이면 먼저 조회(이미 취소면 완료, 아니면 실패). 같은 5xx가 3회 이어지면 조회해서 취소가 없으면 실패 + 운영 알림(이 경우에만 새 키로 재요청). 생성 14일 뒤(멱등키 유효 15일 안)에는 다시 보내지 않고 조회만 해서 반영이 없으면 실패 + 운영 알림. 진행 중 환불은 주문별 잠금이라 같은 주문의 새 환불은 거절한다 |
+| 토스 쪽 취소가 우리 기록보다 많음(콘솔 취소·늦게 반영된 요청) | 일일 대조가 토스 취소 합계와 주문 취소액을 비교해 **주문만** 맞춘다(구독·권한은 바꾸지 않음, 운영 알림). 같은 금액의 실패 처리된 환불이 있으면 그 기록을 완료로 맞춘다 |
 
-- 대사 작업 기본안: 10분마다 `pending`/`unknown` 상태로 5분 이상 지난 주문을 조회. 하루 1회 전일 결제 전체를 토스 내역과 대조.
+- 대사 작업: 10분마다 `pending`/`unknown` 상태로 5분 이상 지난 주문을 조회하고 미확정 환불을 위 규칙으로 다시 보낸다.
+- 일일 전체 대조: KST 04:30 이후 하루 1회, 전일 KST 하루(밀렸으면 최대 7일)를 본다. 토스 거래 조회(`GET /v1/transactions`)는 **대상 찾기**에만 쓰고 판정은 개별 결제 조회(`GET /v1/payments/orders/{orderId}`)로 한다. 판정: 토스에만 있는 주문·DB만 결제된 주문·금액 불일치·취소액 불일치·환불 장부 불일치는 운영 알림, DB 미반영 승인은 기존 복구, 토스 쪽 추가 취소는 주문 반영. 결과는 매일 보고서로 남긴다(불일치 0건도 기록). 시간 예산을 넘기거나 토스가 429를 주면 30분 뒤 이어서 한다.
 
 ---
 
@@ -466,6 +470,9 @@ next_billing_at   = period_end - 1일 = D' 00:00 KST          (이 시각부터 
 - App Store 소개 혜택(무료 체험)은 설정하지 않는다. 무료 체험은 서버의 7일 체험(§3.2)만 쓴다. 가족 공유도 켜지 않는다.
 - Apple 결제 개시는 iOS 앱이 App Store 승인을 받는 시점이며, 웹 유료 시작(12/30)과 묶지 않는다. 그 전에는 `billing_settings.apple_iap_enabled = false`로 Apple 구매 자격 확인을 막는다.
 - 약관 v1.2·개정 처리방침 시행 전에는 Apple 구매 자격 확인도 막는다(BILL-12).
+- 예외(App 심사): 서버 설정 `APPLE_SANDBOX_ALLOWED_USER_IDS`에 등록한 계정(심사·데모 계정)은 위 두 조건(`apple_iap_enabled`, 약관 시행일)을 건너뛰고 구매 자격 확인을 받는다.
+  약관·환불 정책 버전 값은 있어야 하며, 이 계정도 **Sandbox 거래에만** 이용 권한이 생긴다(Q26). 허용 목록 밖 계정의 Sandbox 거래는 저장만 하고 권한을 주지 않는다.
+  `apple_iap_enabled`는 구매 자격 확인에만 쓰고, 이미 Apple이 청구한 거래의 반영·알림 처리는 서버 스위치(`APPLE_IAP_SERVER_ENABLED`)만 본다.
 
 ### 6A.2 처리 순서 (첫 구매)
 
@@ -517,7 +524,8 @@ iOS 앱                        수풀잉 서버                            Apple
 | `DID_FAIL_TO_RENEW`(유예 없음, 결제 재시도 중) | `past_due` | 그대로(`expiresDate`가 지나 권한 없음) | 화면에 "App Store 결제 수단을 확인해 주세요" |
 | `GRACE_PERIOD_EXPIRED` | `past_due` | 그대로(유예 종료 시각이 지나 권한 없음) | Apple 재시도는 계속될 수 있다 |
 | `EXPIRED`(모든 하위 유형) | `expired` | 그대로 | |
-| `REFUND` | `refunded` | 환불 시각(`revocationDate`) | 즉시 권한 회수. 해당 거래 상태를 환불로 기록 |
+| `REFUND`(현재 이용 기간 거래) | `refunded` | 환불 시각(`revocationDate`) | 즉시 권한 회수. 해당 거래 상태를 환불로 기록 |
+| `REFUND`(지난 기간 거래) | 변경 없음(다시 조회한 상태 — 보통 Active) | 그대로 | 해당 거래만 환불로 기록(결제내역 "환불"). 현재 기간 권한은 유지 |
 | `REFUND_REVERSED` | 다시 조회한 상태 | 다시 조회한 `expiresDate` | 환불 취소 |
 | `REVOKE` | `expired` | `revocationDate` | 가족 공유를 쓰지 않으므로 예외 상황. 운영 알림 |
 | `PRICE_INCREASE` | 변경 없음 | 그대로 | 기록. 만 19세 미만은 새 가격으로 보호자 재동의 필요(§4.5) |
@@ -525,6 +533,8 @@ iOS 앱                        수풀잉 서버                            Apple
 
 - `past_due`는 Apple 구독에서 "Apple이 결제를 재시도하는 중"을 뜻한다. 토스와 달리 `period_end`가 지나도 바로 `expired`가 되지 않고 Apple의 `EXPIRED` 알림을 기다린다. 이 동안 진행 중 구독으로 남으므로 토스 구독 신청은 `409 subscription_exists_other_provider`다. 화면은 "App Store에서 결제 수단을 확인하거나 구독을 해지해 주세요"를 보여준다.
 - 알림 순서가 뒤바뀌어도 결과가 같도록, 알림 본문이 아니라 매번 다시 조회한 최신 상태로 덮어쓴다. 같은 `notificationUUID`는 한 번만 처리한다.
+- 표의 "변경" 열은 정상적인 경우의 기대값이다. 다시 조회한 Apple 상태(1 Active·2 Expired·3 Billing Retry·4 Grace·5 Revoked)가 기준이며, 알림 유형과 결과가 다르면 조회 결과를 따르고 운영 알림을 남긴다.
+  더 이른 시각에 서명된 조회 결과는 반영하지 않는다(늦게 도착한 오래된 상태로 되돌아가지 않는다).
 - 알림 엔드포인트는 서명 검증·저장 후 바로 200을 돌려준다. 처리에 실패해도 저장된 알림을 대사 작업이 다시 처리한다. 서명 검증에 실패하면 상태를 바꾸지 않는다.
 - 대사: 하루 1회 진행 중인 Apple 구독 전체의 상태를 다시 조회하고, Apple 알림 이력 조회 API로 놓친 알림을 채운다.
 - `POST /api/billing/cancel`·`cancel/undo`·`card/change/*`를 Apple 구독자가 호출하면 `409 managed_by_app_store`를 반환한다(`retry`는 §6A.3의 `subscription_exists_other_provider`).
@@ -587,13 +597,21 @@ iOS 앱                        수풀잉 서버                            Apple
 | current_period_end | timestamptz | |
 | next_billing_at | timestamptz | 토스만. 해지 예약 시 null. Apple은 항상 null(Apple이 갱신) |
 | cancel_requested_at | timestamptz | |
+| cancel_source | text | `user` / `guardian_revoked` / `card_deleted` / `admin` / `app_store`(App Store에서 자동 갱신 끔) |
 | billing_method_id | uuid FK null | 토스만 |
 | apple_original_transaction_id | text UNIQUE null | Apple 구독 식별자. 한 번 연결되면 다른 사용자로 바꾸지 않는다 |
 | apple_product_id | text null | |
 | apple_environment | text null | `Production` / `Sandbox` |
 | apple_auto_renew | boolean null | Apple 자동 갱신 상태 |
+| apple_synced_signed_at | timestamptz | 반영한 재조회 결과의 서명 시각(이보다 이른 결과는 반영하지 않음) |
+| apple_status_code | smallint | App Store 구독 상태 1~5 |
+| apple_grace_expires_at | timestamptz | 결제 유예 종료(Q27 켰을 때) |
+| apple_last_transaction_id | text | 마지막으로 반영한 거래 |
+| attention | text | 운영 확인 표시: `minor_without_guardian`(만 19세 미만, 승인 동의 없이 Apple 구독 — 권한은 주고 안내·알림, §6A.3) / `other_provider_conflict` |
 | created_at / updated_at | timestamptz | |
 | 제약 | | 사용자당 `status IN ('incomplete','active','cancel_scheduled','past_due')` 구독 1개 (부분 고유 인덱스, **결제사를 통틀어** 1개). `provider = 'apple'`이면 `apple_original_transaction_id` NOT NULL, `provider = 'toss'`이면 `billing_anchor_day` NOT NULL(첫 결제 승인 후) |
+
+- Apple 행은 `apple_original_transaction_id`·`provider`를 바꿀 수 없고, `user_id`는 계정 삭제(null)로만 바뀐다(DB 트리거).
 
 **billing_methods**
 | 컬럼 | 타입 | 설명 |
@@ -646,6 +664,8 @@ iOS 앱                        수풀잉 서버                            Apple
 | age_declared_at | timestamptz | |
 | guardian_consent_id | uuid FK null | 만 19세 미만이면 필수. `guardian_consents` 참조 |
 | provider | text | `toss` / `apple`. 어느 결제 화면에서 동의했는지 |
+| shown_display_price | text | Apple: StoreKit `displayPrice`(보여 준 가격 문자열) |
+| apple_product_id | text | Apple 동의면 필수 |
 
 **guardian_consents** (신규, §4.5)
 | 컬럼 | 타입 | 설명 |
@@ -664,6 +684,18 @@ iOS 앱                        수풀잉 서버                            Apple
 | created_at | timestamptz | |
 | 제약 | | 학생당 `pending` 1건(부분 고유 인덱스). 같은 조건의 `approved`가 있으면 재사용 |
 
+**apple_subscription_bindings** (신규, 3A, §6A.3)
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| original_transaction_id | text PK | Apple `originalTransactionId` |
+| user_id | uuid FK(`on delete set null`) | 처음 연결된 사용자. **다른 사용자로 바꿀 수 없다**(DB 트리거). 계정 삭제로 null이 되면 다시 연결하지 않는다 |
+| app_account_token | uuid | 연결 시 거래의 값 |
+| environment | text | `Production` / `Sandbox`(바꿀 수 없음) |
+| bound_via | text | `transaction` / `notification` / `reconcile` |
+| bound_at | timestamptz | |
+
+- 결제사 충돌로 구독 행을 만들지 못해도 연결은 남긴다(같은 otid를 다른 계정이 가져가지 못하게).
+
 **apple_transactions** (신규, 2026-11-23, §6A)
 | 컬럼 | 타입 | 설명 |
 |---|---|---|
@@ -673,12 +705,19 @@ iOS 앱                        수풀잉 서버                            Apple
 | user_id / subscription_id | uuid FK | |
 | product_id | text | |
 | purchase_date / expires_date | timestamptz | 이 거래로 산 이용 기간 |
-| price / currency | int / text | 거래 정보에 있을 때 저장(결제내역 표시용) |
+| price / currency | int / text | 통화 기본 단위 정수(KRW면 원). Apple `price`(1/1000 단위)를 1000으로 나눠 저장. 원래 값은 raw_payload |
 | environment | text | `Production` / `Sandbox` |
 | revocation_date / revocation_reason | timestamptz / text | 환불·취소 |
 | app_account_token | uuid | 거래에 실린 값(`profiles.customer_key`와 대조) |
 | raw_payload | jsonb | 검증·디코딩한 거래 정보 |
+| status | text | `paid` / `refunded` / `revoked`(가족 공유 철회) |
+| signed_date | timestamptz | 이 정보의 Apple 서명 시각. 더 늦게 서명된 정보만 덮어쓴다 |
+| transaction_reason / web_order_line_item_id / in_app_ownership_type | text | Apple 거래 정보 |
+| entitlement_note | text | 권한에 반영되지 않은 이유: `sandbox_not_allowed` / `other_provider_conflict` / `other_apple_subscription` / `owned_by_other_user` / `unbound`. 반영되면 null |
 | created_at | timestamptz | |
+| updated_at | timestamptz | |
+
+- 권한에 반영되지 않은 거래도 결제 사실이므로 결제내역에 보인다.
 
 **apple_notifications** (신규, 2026-11-23, §6A.4)
 | 컬럼 | 타입 | 설명 |
@@ -689,13 +728,16 @@ iOS 앱                        수풀잉 서버                            Apple
 | original_transaction_id | text | |
 | environment | text | |
 | signed_date / received_at / processed_at | timestamptz | |
-| status | text | `received` / `processed` / `failed` / `ignored` |
+| status | text | `received` / `processing` / `processed` / `failed` / `ignored` |
+| attempts / last_error / next_attempt_at / locked_until | int / text / timestamptz / timestamptz | 처리 잠금(TTL)·재시도(10분×2^(n−1), 상한 24시간, 최대 8회) |
+| source | text | `webhook` / `history`(알림 이력 대사) / `test` |
+| outcome | text | 처리 결과 요약 |
 | raw_payload | jsonb | 서명 검증 후 디코딩한 본문 |
 
 - **계정 삭제와 결제 기록 (Q12 결정)**: 결제 테이블(`subscriptions`, `billing_methods`, `payment_orders`, `payment_attempts`, `subscription_consents`, `guardian_consents`, `apple_transactions`)의 `user_id` FK는 `on delete set null`이다. 계정을 삭제하면 학습 기록은 지금처럼 지우고, 결제·동의 기록은 사용자와 연결을 끊은 채 법정 보관 기간(전자상거래법상 대금결제·계약 기록 5년)까지 분리 보관한 뒤 파기한다. 빌링키는 계정 삭제 즉시 토스에서 삭제 요청하고 DB에서도 지운다. Apple 구독은 수풀잉이 해지할 수 없으므로, 진행 중인 Apple 구독이 있으면 계정 삭제 전에 App Store에서 해지하라고 안내한다.
 
 ### 7.2 RLS·권한
-- `profiles`를 뺀 결제 테이블(`billing_settings`, `plans`, `subscriptions`, `billing_methods`, `payment_orders`, `payment_attempts`, `subscription_consents`, `guardian_consents`, `apple_transactions`, `apple_notifications`)은 `anon`/`authenticated` 역할에 SELECT/INSERT/UPDATE/DELETE 정책을 두지 않는다(=전부 거부).
+- `profiles`를 뺀 결제 테이블(`billing_settings`, `plans`, `subscriptions`, `billing_methods`, `payment_orders`, `payment_attempts`, `subscription_consents`, `guardian_consents`, `apple_transactions`, `apple_notifications`, `apple_subscription_bindings`, 그리고 3단계에서 추가한 `billing_checkout_sessions`, `billing_job_leases`, `payment_refunds`, `toss_webhook_events`, `billing_reconcile_reports`)은 `anon`/`authenticated` 역할에 SELECT/INSERT/UPDATE/DELETE 정책을 두지 않는다(=전부 거부).
 - 프론트엔드에서 Supabase 클라이언트로 위 테이블을 직접 읽는 코드가 있으면 서버 API로 바꾼다.
 - `profiles.plan`은 권한 판정에 쓰지 않는다. 판정은 `getEntitlement`만 한다. `profiles`의 본인 SELECT 정책으로 `customer_key`가 본인에게 보이는 것은 허용한다(빌링키가 아니며 카드 등록창 호출에 쓰는 값).
 
@@ -735,10 +777,12 @@ iOS 앱                        수풀잉 서버                            Apple
 | `POST /api/billing/cancel` | 해지 예약(`active`·`past_due`, 이미 예약이면 멱등). 이용 가능 마지막 날과 안내 문구를 반환 | 사용자 |
 | `POST /api/billing/cancel/undo` | 해지 예약 취소 (기존 이어풀기 `/problems/:problemId/resume`와 이름이 겹치지 않게 함). 기간 안에서만, 미성년이면 같은 조건의 승인 동의가 있어야 한다(`403 guardian_consent_required`). 결제 시각이 이미 지났으면 즉시 갱신을 1건 시도한다 | 사용자 |
 | `GET /api/billing/payments` | 결제내역(커서 페이지네이션 `cursor`·`limit` 1~50, 기본 20). 날짜·이용 기간·금액·상태(완료/실패/취소/환불)·영수증 링크. 진행 중 주문은 제외 | 사용자 |
-| `POST /api/billing/webhook` | 토스 웹훅 수신 → 본문은 신호로만 쓰고 결제 조회 API로 재확인한 결과만 반영 | 공개(서명 미보장, 아래 참고) |
+| `POST /api/billing/webhook` | 토스 웹훅 수신(`BILLING_DELETED`만 처리). 서명 검증 필수 | 공개(토스 서명) |
 | `POST /internal/billing/tick` | 정기 작업 일괄 실행(대사 → 만료 스윕 → 갱신). 스케줄러가 10분마다 호출. 작업 잠금(lease)으로 중복 호출이 무해하다 | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
 | `POST /internal/billing/run-renewals` | 정기 결제 작업(`tick`의 갱신 단계만) | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
 | `POST /internal/billing/reconcile` | 대사 작업(`tick`의 대사 단계만) | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
+| `GET /internal/billing/renewal-preview` | 갱신 미리보기(읽기 전용, 기본 72시간·최대 14일). claim과 같은 조건의 예상 결과, 사용자 id는 앞 4자만 | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
+| `GET /internal/billing/reconcile-report` | 일일 전체 대조 보고서 요약(최근 7일 또는 하루) | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
 | `POST /admin/billing/refund` | 환불(결제 취소 + 권한 조정). 금액(없으면 남은 전액)·`entitlementAction`(`revoke_now`\|`keep_until_period_end`)·`idempotencyKey`를 관리자가 정한다. 정책 의존 계산은 Q2 확정 뒤 3-3 | 관리자(`X-Admin-Token` 헤더 **및** 관리자 Supabase JWT `Authorization: Bearer` **및** 사용자 id 허용 목록) |
 | `POST /api/billing/age-declaration` | 만 19세 이상/미만 자기 신고 저장 | 사용자 |
 | `POST /api/billing/guardian-consents` | 보호자 정보 저장, 동의 요청 발송(재발송 포함) | 사용자 |
@@ -746,11 +790,12 @@ iOS 앱                        수풀잉 서버                            Apple
 | `GET /api/guardian-consents/:token` | 보호자 동의 화면 데이터(결제 조건, 학생 닉네임·마스킹 이메일) | 토큰 |
 | `POST /api/guardian-consents/:token/decision` | 보호자 동의/거절 | 토큰 |
 | `POST /api/guardian-consents/:token/revoke` | 보호자 동의 철회 → 구독 해지 예약(Apple 구독은 철회 기록 + App Store 해지 안내, §4.5) | 토큰(철회용, 동의 완료 안내에 포함) |
-| `GET /api/billing/apple/purchase-eligibility` | Apple 구매 자격 확인(약관 시행, `apple_iap_enabled`, 다른 결제사 구독, 연령 신고·보호자 동의) → `productId`, `appAccountToken` 반환 (§6A.3) | 사용자 |
-| `POST /api/billing/apple/purchase-start` | 결제 전 동의 저장(`provider = 'apple'`), 자격 다시 확인 | 사용자 |
+| `GET /api/billing/apple/purchase-eligibility` | Apple 구매 자격 확인(약관 시행, `apple_iap_enabled`, 다른 결제사 구독, 연령 신고·보호자 동의) 요청: `productId`·`appAccountToken`(= customer_key)·약관 버전 → `productId`, `appAccountToken` 반환 (§6A.3) | 사용자 |
+| `POST /api/billing/apple/purchase-start` | 결제 전 동의 저장(`provider = 'apple'`, 보여 준 금액·displayPrice 기록), 자격 다시 확인 | 사용자 |
 | `POST /api/billing/apple/transactions` | 서명 거래 검증 → App Store Server API 재조회 → 저장·권한 반영. 첫 구매·미완료 거래·구매 복원 공통, `transactionId` 기준 멱등 | 사용자 |
 | `POST /api/billing/apple/notifications` | App Store Server Notifications V2 수신 → 서명 검증, `notificationUUID` 중복 제거, 재조회 결과만 반영 (§6A.4) | 공개(Apple 서명 JWS 검증) |
-| `POST /internal/billing/apple/reconcile` | Apple 구독 상태 재조회·놓친 알림 채우기 | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
+| `POST /internal/billing/apple/reconcile` | Apple 알림 재처리·일 1회 Apple 대사(`tick`의 Apple 단계만) | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
+| `POST /admin/billing/apple/test-notification`, `GET …/:token` | 샌드박스 알림 수신 확인용 테스트 알림 | 관리자(3중 인증) |
 
 공통 규칙
 - 요청 본문의 `amount`, `planId` 이외의 가격 정보는 무시한다. 금액은 항상 서버가 계산한다.
@@ -763,9 +808,10 @@ iOS 앱                        수풀잉 서버                            Apple
 - §3.4 표의 AI 호출 라우트 7개에 `requireEntitlement` 미들웨어를 붙인다.
 - 오류 응답은 기존 형식 `{ error: { code, message } }`을 따른다. 결제 관련 코드는 `ErrorCode`에 추가한다(`subscription_required` 등).
 - 사용자별 잠금은 기존 `rate-limiter`처럼 메모리로 하지 않고 DB(부분 고유 인덱스, advisory lock)로 한다. 서버 인스턴스가 늘거나 재시작돼도 유지되어야 한다.
-- 웹훅: 토스 결제 웹훅은 서명이 제공되지 않을 수 있다. 서명이나 IP 검증에 의존하지 않고, 받은 `orderId`/`paymentKey`로 결제 조회 API를 호출해 확인된 상태만 반영한다. 이 방식이면 위조 웹훅이 와도 상태가 바뀌지 않는다.
+- 웹훅: 토스 웹훅은 모든 이벤트에 서명 헤더가 있다(토스 문서). **서명이 맞지 않거나 전송 시각이 5분 넘게 차이 나면 401로 거부하고 저장하지 않는다.** 서명 키(`TOSS_WEBHOOK_SECRET`)가 없으면 웹훅은 닫힌다(503 — 토스가 재전송). 웹훅으로 바꾸는 상태는 `BILLING_DELETED`의 카드 상태(`deleted`)뿐이며 결제·주문 상태는 바꾸지 않는다(승인·취소는 웹훅이 오지 않는다). 서명 실패만 IP별로 세서 제한하고(정상 서명 요청은 막지 않음) 원문·billingKey는 로그에 남기지 않는다. 웹훅 수신 라우트는 원문 바이트로 서명을 검증해야 하므로 전역 JSON 파서보다 앞에 둔다.
 - 결제사 관련 오류 코드(2026-11-23 추가): `subscription_exists_other_provider`(409, 다른 결제사로 진행 중인 구독이 있음), `managed_by_app_store`(409, Apple 구독은 App Store에서 관리), `apple_transaction_invalid`(400, 서명·번들·상품 검증 실패), `apple_transaction_owned_by_other_user`(409), `apple_iap_disabled`(403, Apple 결제 개시 전).
 - 구독 관리 오류 코드(결제 Phase 3 추가): `subscription_not_found`(404, 관리할 토스 구독 없음), `not_cancellable`(409, incomplete·expired·refunded·기간 종료), `cancel_not_scheduled`(409), `period_ended`(409, 이용 기간 종료 — 해지 취소·카드 변경·재결제), `order_not_found`(404, 관리자 환불), `refund_exceeds_amount`(409), `refund_in_progress`(409), `admin_unauthorized`(401 토큰·설정 / 403 허용 목록), `internal_unavailable`(503, `CRON_SECRET` 미설정). `managed_by_app_store`는 Apple 구독의 해지·해지 취소·카드 변경에 적용한다.
+- 웹훅 오류 코드(3-2 추가): `webhook_unavailable`(503, 웹훅 서명 키 미설정), `webhook_signature_invalid`(401).
 - 토스 결제 엔드포인트(`checkout/start`·`checkout/confirm`·`retry`)도 Apple 구독이 진행 중이면 `409 subscription_exists_other_provider`를 반환한다.
 - 이 절의 엔드포인트는 `docs/API_SPEC.md`의 billing 절에도 같은 내용으로 적는다.
 
@@ -814,10 +860,11 @@ iOS 앱                        수풀잉 서버                            Apple
 #### Phase 3-2 (운영 투입 1/29)
 - 범위: **운영 갱신 스위치 켜기**(1/27~1/28 dry-run → 1/29 실제 청구, 첫 대상은 1/30 03:00), 토스 웹훅, 일 1회 전체 대조, 운영 알림 보강, 빌링키 삭제 웹훅 처리, 결제일 미처리 알림
 - 완료 기준
-  - [ ] 위조 웹훅(존재하지 않는 `orderId`, 조작한 상태)은 상태를 바꾸지 않음. 같은 이벤트 중복·순서 뒤바뀜에도 최종 상태 동일
+  - [ ] 서명이 틀리거나 5분 넘게 지난 웹훅은 401로 거부하고 저장·상태 변경 0. `BILLING_DELETED` 외 이벤트는 저장만(결제·주문 상태 불변). 같은 이벤트 중복·순서 뒤바뀜에도 최종 상태 동일. 위조 요청이 아무리 많아도 정상 서명 웹훅은 처리됨
   - [ ] 운영 dry-run 결과의 대상 구독 목록과 금액이 기대와 일치하고 청구는 0
-  - [ ] 결제일 24:00까지 처리되지 않은 구독이 운영 알림으로 나감
+  - [ ] 결제일 KST 12:00까지 결제가 반영되지 않은 구독이 운영 알림(critical, 결제일당 1회)으로 나감 — 24:00 이용 종료 전에 대응할 시간을 둔다
   - [ ] 일 1회 전체 대조의 불일치 0건이 지표로 남음
+  - [ ] 미확정 환불은 같은 키 재전송으로만 정리되고, 늦게 반영되는 부분 환불에도 과환불 0
 
 #### Phase 3-3 (Q2 결정 뒤)
 - 범위: 환불의 정책 의존부(금액 계산, 청약철회 기간, 사용자 환불 요청 화면이 있다면 그것). Q2(12/11) 결정 내용에 따른다. 청약철회 조항이 12/30부터 적용되면 3-1의 관리자 수동 환불로 대응한다
@@ -825,7 +872,7 @@ iOS 앱                        수풀잉 서버                            Apple
 ### Phase 3A. Apple 인앱결제 서버 연동 (Phase 3과 병행)
 - 일정: 3-1이 우선이라 서버 연동은 12/7~12/23에 진행한다(서버 완료 12/23).
 - 의존성: Apple 공식 서버 라이브러리 `@apple/app-store-server-library` 추가를 오너가 승인했다(2026-11-28). 3A 착수 때 추가한다.
-- 범위: 구매 자격 확인, 결제 전 동의 저장(`provider = 'apple'`), 서명 거래 검증(JWS)·App Store Server API 재조회, `POST /api/billing/apple/notifications`(Notifications V2), 상태 반영(§6A.4), Apple 대사, 결제사 간 중복 방지, 마이페이지 구독 관리의 Apple 표시 데이터(`GET /api/billing/status`·`payments`)
+- 범위: 구매 자격 확인, 결제 전 동의 저장(`provider = 'apple'`), 서명 거래 검증(JWS)·App Store Server API 재조회, `POST /api/billing/apple/notifications`(Notifications V2), 상태 반영(§6A.4), Apple 대사, 결제사 간 중복 방지, 마이페이지 구독 관리의 Apple 표시 데이터(`GET /api/billing/subscription`·`payments`. `GET /api/billing/status`는 결제사를 보지 않으므로 변경 없음)
 - 전제: App Store Connect의 유료 앱 계약·세금·계좌 정보, 자동 갱신 구독 상품(가격 등급 Q23), App Store Server API 키, 알림 URL(운영·샌드박스) 설정. 오너가 준비한다.
 - 서버 테스트: 서명 거래·알림 고정 데이터(fixture) 단위 테스트, App Store Server API의 테스트 알림 요청으로 샌드박스 알림 수신 확인. StoreKit으로 실제 샌드박스 구매·갱신·해지·환불을 끝까지 확인하는 것은 iOS 앱 빌드가 있어야 하므로 iOS 앱 트랙 QA에서 한다.
 - 완료 기준
