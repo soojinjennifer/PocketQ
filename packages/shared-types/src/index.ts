@@ -809,6 +809,7 @@ export interface BillingSubscriptionResponse {
   /**
    * 안내 코드(결제 3-2 W1). `card_deleted`: 토스 active·해지 예약 구독의 카드가 토스에서 삭제됐다(BILLING_DELETED) — 다음 결제가 실패한다.
    * 문구는 오너 확정 전(O-3)이라 서버는 코드만 준다(`notice`는 이 경우 바꾸지 않는다). 없으면 null 또는 생략.
+   * `apple_payment_failed`(2026-11-29): Apple 구독이 결제 실패로 끝났다(expired) — `notice`는 402·배너와 같은 Apple 결제 실패 문구.
    */
   noticeCode?: BillingSubscriptionNoticeCode | null;
   /** 최근 결제(최신순). 개수는 서버 상수(Figma 8A 실측 1건, DN-5). */
@@ -862,8 +863,11 @@ export interface AppleTickResult {
   daily: { synced: number; drift: number; failed: number; historyRecorded: number } | null;
 }
 
-/** 구독 관리 안내 코드(결제 3-2). 문구는 웹이 오너 확정 문구로 보여 준다(O-3). */
-export type BillingSubscriptionNoticeCode = "card_deleted";
+/**
+ * 구독 관리 안내 코드. `card_deleted`(결제 3-2): 문구는 웹이 오너 확정 문구로 보여 준다(O-3).
+ * `apple_payment_failed`(2026-11-29): 문구는 서버 `notice`, 웹은 Apple past_due 안내 형태(문구 + iPad 설정 경로)로 그린다.
+ */
+export type BillingSubscriptionNoticeCode = "card_deleted" | "apple_payment_failed";
 
 /** tick의 토스 일일 전체 대조 단계 결과(3-2 §3). 실행 조건이 아니면 null. */
 export interface TossDailyReconcileResult {

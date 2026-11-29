@@ -5,6 +5,7 @@ import {
   CARD_DELETED_CANCEL_SCHEDULED_MESSAGE,
   CARD_DELETED_MESSAGE,
   deriveManageView,
+  isApplePaymentFailedEnded,
   isCardDeleted,
   PAST_DUE_MESSAGE,
   RETRY_BUSY_LABEL,
@@ -192,6 +193,20 @@ describe("deriveManageView", () => {
       expect(view.paymentsFootnote).toBe("영수증은 Apple 구매 내역에서 확인할 수 있어요.");
     }
     expect(ready(sub({ ...APPLE, status: "expired", notice: "서버 문구" })).notice).toEqual({ kind: "ended", message: "서버 문구" });
+  });
+
+  it("apple_ended + noticeCode apple_payment_failed(결제 실패 만료, 2026-11-29): Apple past_due 형태(서버 문구 + iPad 설정 경로)", () => {
+    const failed = sub({ ...APPLE, status: "expired", nextBillingDate: null, actions: NO_ACTIONS, notice: "서버 Apple 결제 실패 문구", noticeCode: "apple_payment_failed" });
+    expect(isApplePaymentFailedEnded(failed)).toBe(true);
+    const view = ready(failed);
+    expect(view.status).toBe("apple_ended");
+    expect(view.notice).toEqual({ kind: "applePastDue", message: "서버 Apple 결제 실패 문구" });
+    expect(view.buttons.map((b) => b.id)).toEqual(["resubscribe"]);
+    // 코드가 없으면(해지·환불 만료, 이전 서버) 기존대로 — 서버 문구가 있을 때만 ended.
+    expect(isApplePaymentFailedEnded(sub({ ...APPLE, status: "expired", noticeCode: null }))).toBe(false);
+    expect(ready(sub({ ...APPLE, status: "refunded", notice: null, noticeCode: null })).notice).toBeNull();
+    // 코드만 있고 문구가 없으면 안내하지 않는다(웹은 새 문구를 만들지 않는다).
+    expect(ready(sub({ ...APPLE, status: "expired", notice: null, noticeCode: "apple_payment_failed" })).notice).toBeNull();
   });
 
   it("Apple incomplete·status null은 구독 신청으로", () => {

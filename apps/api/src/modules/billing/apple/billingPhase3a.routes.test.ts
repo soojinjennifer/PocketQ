@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signJws, SIGNERS, TEST_PRODUCT_ID, transactionPayload } from "../../../test-support/apple/appleJwsFixtures";
 import { kst } from "../../../test-support/billingFixtures";
 import { createHarness, TEST_ADMIN_TOKEN, TEST_CRON_SECRET, type Harness, type HarnessOptions } from "../../../test-support/billingPhase2Harness";
+import { APPLE_PAYMENT_FAILED_MESSAGE } from "../entitlement";
 import { NOTIFICATION_MAX_ATTEMPTS } from "./appleNotificationService";
 
 const getUserMock = vi.fn();
@@ -799,7 +800,37 @@ describe("기존 엔드포인트의 Apple 분기(§4.6)", () => {
     h.apple.world.expire(otid);
     await send("EXPIRED", otid);
     view = (await request(h.app).get("/api/billing/subscription").set(auth("tok-a"))).body;
-    expect(view).toMatchObject({ status: "expired", notice: null, actions: { manageInAppStore: false } });
+    // 자동 갱신을 끈(해지) 뒤 끝난 만료라 사유는 canceled — 안내 없음(3A A6). 결제 실패 만료만 안내가 붙는다(2026-11-29, 아래 테스트).
+    expect(view).toMatchObject({ status: "expired", notice: null, noticeCode: null, actions: { manageInAppStore: false } });
+  });
+
+  it("GET /subscription: 결제 실패로 끝난 Apple 만료는 402·배너와 같은 Apple 결제 실패 문구와 noticeCode apple_payment_failed(2026-11-29 오너 결정)", async () => {
+    const { otid } = await buy();
+    const end = new Date(NOW.getTime() + 31 * DAY);
+    h.setNow(new Date(end.getTime() + 60_000));
+    h.apple.world.billingRetry(otid);
+    await send("DID_FAIL_TO_RENEW", otid);
+    h.apple.world.expire(otid);
+    // 결제 재시도 끝에 만료(자동 갱신은 켜진 채) — `decideExpiredReason`이 payment_failed로 판정하는 Apple 조건(fake의 expire는 자동 갱신을 끈다).
+    h.apple.world.setAutoRenew(otid, 1);
+    await send("EXPIRED", otid);
+    const view = (await request(h.app).get("/api/billing/subscription").set(auth("tok-a"))).body;
+    expect(view).toMatchObject({
+      provider: "apple",
+      status: "expired",
+      notice: APPLE_PAYMENT_FAILED_MESSAGE,
+      noticeCode: "apple_payment_failed",
+      actions: { manageInAppStore: false },
+    });
+  });
+
+  it("GET /subscription: 환불로 끝난 Apple 구독은 안내·noticeCode 없음(3A A6 유지)", async () => {
+    const { otid } = await buy();
+    h.setNow(new Date(NOW.getTime() + DAY));
+    h.apple.world.refund(otid, h.now());
+    await send("REFUND", otid);
+    const view = (await request(h.app).get("/api/billing/subscription").set(auth("tok-a"))).body;
+    expect(view).toMatchObject({ provider: "apple", status: "refunded", notice: null, noticeCode: null });
   });
 
   it("자동 갱신 끔(autoRenew false)인 active는 다음 갱신일이 없다", async () => {

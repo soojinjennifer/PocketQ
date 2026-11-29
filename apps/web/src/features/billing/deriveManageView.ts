@@ -41,7 +41,7 @@ export interface ManageButton {
 }
 
 /**
- * 플랜 카드 안내 상자. pastDue·ended는 문구 한 개, apple은 8D 고정 3문단, applePastDue는 문구 + iPad 설정 경로(3A W1),
+ * 플랜 카드 안내 상자. pastDue·ended는 문구 한 개, apple은 8D 고정 3문단, applePastDue는 문구 + iPad 설정 경로(3A W1, Apple 결제 실패 만료도 같은 형태),
  * guardian은 미성년 Apple 구독자 보호자 동의 안내(3A W4, Apple 안내 상자 위에 따로 그린다).
  * cardDeleted는 토스 등록 카드가 삭제된 active·해지 예약 구독 안내(3-2 W1) — 웹 상수 문구, 서버 `notice`로 대체하지 않는다.
  */
@@ -166,6 +166,11 @@ function statusKind(sub: BillingSubscriptionResponse): ManageStatusKind | null {
  */
 export function isCardDeleted(sub: BillingSubscriptionResponse): boolean {
   return sub.noticeCode === "card_deleted" || sub.cardStatus === "deleted";
+}
+
+/** Apple 구독이 결제 실패로 끝났는지(서버 `noticeCode: "apple_payment_failed"`, 2026-11-29). 문자열 비교 대신 서버 코드로 판정한다. */
+export function isApplePaymentFailedEnded(sub: BillingSubscriptionResponse): boolean {
+  return sub.noticeCode === "apple_payment_failed";
 }
 
 /** "신한 ****1234". 카드가 없거나 삭제됐으면 null(행 생략, DN-7). */
@@ -299,7 +304,9 @@ function notice(kind: ManageStatusKind, sub: BillingSubscriptionResponse): Manag
       return { kind: "applePastDue", message: sub.notice ?? APPLE_PAST_DUE_MESSAGE };
     case "apple_ended":
       // L1에 Apple 만료·환불 전용 문구가 없다 — 서버 문구가 있을 때만(DN-21과 같은 원칙).
-      return sub.notice ? { kind: "ended", message: sub.notice } : null;
+      // 결제 실패 만료(서버 `noticeCode: "apple_payment_failed"`, 2026-11-29 오너 결정)는 Apple past_due와 같은 형태(서버 문구 + iPad 설정 경로).
+      if (!sub.notice) return null;
+      return isApplePaymentFailedEnded(sub) ? { kind: "applePastDue", message: sub.notice } : { kind: "ended", message: sub.notice };
     // 카드 삭제 안내는 웹 상수 — 해지 예약의 서버 해지 문구(`sub.notice`)가 덮지 않는다(3-2 design §1.1).
     case "toss_active":
       return isCardDeleted(sub) ? { kind: "cardDeleted", message: CARD_DELETED_MESSAGE } : null;

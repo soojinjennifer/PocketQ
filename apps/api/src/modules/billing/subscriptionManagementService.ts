@@ -1,4 +1,6 @@
 import type {
+  BillingExpiredReason,
+  BillingSubscriptionNoticeCode,
   BillingSubscriptionResponse,
   CancelSubscriptionResponse,
   GuardianConsentStatus,
@@ -54,12 +56,12 @@ function monthDayOfLastDay(periodEnd: Date): string {
 }
 
 /**
- * 끝난 토스 구독(expired·refunded)의 사유별 안내(V-5b). Apple 만료·환불은 기존대로 안내 없음(3A A6). 402·`/status` 배너와 같은 문구(`expiredMessageFor`)를 쓴다.
- * 이 화면은 구독 자체를 설명하므로 체험 비교(freeAccessEnd)는 하지 않는다 — trial_ended가 나오지 않는다.
+ * 끝난 구독(expired·refunded)의 만료 사유(V-5b). 402·`/status` 배너와 같은 판정(`decideExpiredReason`)을 쓴다.
+ * 이 화면은 구독 자체를 설명하므로 체험 비교(freeAccessEnd)는 하지 않는다 — trial_ended가 나오지 않는다. 끝나지 않은 구독은 null.
  */
-export function endedSubscriptionNotice(sub: ManagedSubscription): string | null {
+function endedSubscriptionReason(sub: ManagedSubscription): BillingExpiredReason | null {
   if (sub.status !== "expired" && sub.status !== "refunded") return null;
-  const reason = decideExpiredReason({
+  return decideExpiredReason({
     freeAccessEnd: null,
     last: {
       provider: sub.provider,
@@ -72,7 +74,24 @@ export function endedSubscriptionNotice(sub: ManagedSubscription): string | null
       appleAutoRenew: sub.appleAutoRenew,
     },
   });
+}
+
+/**
+ * 끝난 구독(expired·refunded)의 사유별 안내(V-5b). 402·`/status` 배너와 같은 문구(`expiredMessageFor`)를 쓴다.
+ * 토스는 모든 사유, Apple은 결제 실패(`APPLE_PAYMENT_FAILED_MESSAGE`)일 때만 안내한다 — Apple 해지·환불·종료는 기존대로 안내 없음(3A A6, 2026-11-29 오너 결정).
+ */
+export function endedSubscriptionNotice(sub: ManagedSubscription): string | null {
+  const reason = endedSubscriptionReason(sub);
+  if (reason === null) return null;
+  if (sub.provider === "apple" && reason !== "payment_failed") return null;
   return expiredMessageFor(reason, sub.provider);
+}
+
+/** 서버 안내 코드(3-2 W1 `card_deleted`, 2026-11-29 `apple_payment_failed`). 문구는 `notice`, 코드는 웹 분기용. */
+function subscriptionNoticeCode(sub: ManagedSubscription, cardDeleted: boolean): BillingSubscriptionNoticeCode | null {
+  if (cardDeleted) return "card_deleted";
+  if (sub.provider === "apple" && endedSubscriptionReason(sub) === "payment_failed") return "apple_payment_failed";
+  return null;
 }
 
 function cancelMessage(periodEnd: Date): string {
@@ -151,9 +170,10 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
     const appleOpen = isApple && (sub.status === "active" || cancelScheduled || pastDue);
     let notice: string | null = null;
     if (isApple) {
-      // 3A(A6): Apple 상태별 안내. 만료·환불은 안내 없음(진행 중 구독이 아니다 — V-5b 범위 밖, 기존 유지).
+      // 3A(A6): Apple 상태별 안내. 끝난 구독은 결제 실패 만료만 402·배너와 같은 문구(2026-11-29 오너 결정), 해지·환불 만료는 안내 없음(기존 유지).
       if (pastDue) notice = "App Store에서 결제 수단을 확인하거나 구독을 해지해 주세요.";
       else if (appleOpen) notice = "App Store에서 결제한 구독이에요. 결제 수단 변경·해지는 App Store에서 할 수 있어요.";
+      else notice = endedSubscriptionNotice(sub);
     } else if (sub.status === "expired" || sub.status === "refunded") {
       // V-5b: 토스 끝난 구독은 사유별 문구(이전: 웹이 해지·만료에도 결제 실패 문구를 썼다).
       notice = endedSubscriptionNotice(sub);
@@ -195,7 +215,8 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
       notice,
       // 3-2 W1: 토스 active·해지 예약 구독의 카드가 토스에서 삭제됨(BILLING_DELETED). 문구는 웹(오너 확정, O-3)이 정한다 — 서버는 코드만.
       // 이때도 actions.changeCard는 tossOpen && config.ok로 열려 있다(오너 결정 B2).
-      noticeCode: isToss && inPeriod && (sub.status === "active" || cancelScheduled) && method?.status === "deleted" ? "card_deleted" : null,
+      // 2026-11-29: Apple 결제 실패로 끝난 구독은 "apple_payment_failed"(웹이 Apple past_due와 같은 안내 + iPad 설정 경로를 그린다).
+      noticeCode: subscriptionNoticeCode(sub, isToss && inPeriod && (sub.status === "active" || cancelScheduled) && method?.status === "deleted"),
       recentPayments,
     };
   }

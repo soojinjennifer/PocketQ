@@ -343,6 +343,26 @@ describe("결제 3A — 구독 관리 Apple 하위 상태(/billing/manage, W1·W
     },
   );
 
+  it("apple_ended 결제 실패 만료(noticeCode apple_payment_failed, 2026-11-29): 서버 문구 + iPad 설정 경로 + '구독 다시 시작하기'", async () => {
+    vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(
+      subscriptionOf({
+        ...APPLE_BASE,
+        status: "expired",
+        nextBillingDate: null,
+        actions: NO_ACTIONS,
+        notice: "App Store 결제가 완료되지 않아 Basic 이용이 멈췄어요. 결제 수단을 확인해 주세요.",
+        noticeCode: "apple_payment_failed",
+      }),
+    );
+    renderApp(["/billing/manage"]);
+    const plan = await planCard();
+    expect(within(plan).getByText("이용 종료", { selector: "dd" })).toBeInTheDocument();
+    expect(plan).toHaveTextContent("App Store 결제가 완료되지 않아 Basic 이용이 멈췄어요. 결제 수단을 확인해 주세요.");
+    expect(plan).toHaveTextContent("웹에서는 iPad 설정 > Apple 계정 > 구독에서 관리할 수 있어요.");
+    expect(plan).not.toHaveTextContent("카드를 확인해 주세요");
+    expect(within(plan).getAllByRole("button").map((b) => b.textContent)).toEqual(["구독 다시 시작하기"]);
+  });
+
   it("버튼 없는 Apple 화면에서 모달(router state)을 닫으면 초점은 플랜 카드 제목(tabIndex=-1)", async () => {
     vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(APPLE_ACTIVE);
     const router = createMemoryRouter(routeConfig, {

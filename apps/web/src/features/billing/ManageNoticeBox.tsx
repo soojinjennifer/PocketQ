@@ -31,7 +31,7 @@ export function PastDueNotice({ message }: { message: string }) {
 /** 8D 3문단째와 같은 iPad 설정 경로(L1 §4.4 "웹: 같은 문구와 iPad 설정 경로 안내"). */
 const APPLE_SETTINGS_PATH_LINE = APPLE_NOTICE_LINES[2];
 
-/** Apple past_due 안내(3A W1) — 서버 문구(없으면 L1 `:526`) + iPad 설정 경로. 토스 카드 문구는 쓰지 않는다. */
+/** Apple past_due·결제 실패 만료 안내(3A W1, 2026-11-29) — 서버 문구(past_due는 없으면 L1 `:526`) + iPad 설정 경로. 토스 카드 문구는 쓰지 않는다. */
 export function ApplePastDueNotice({ message }: { message: string }) {
   return (
     <NoticeBox>

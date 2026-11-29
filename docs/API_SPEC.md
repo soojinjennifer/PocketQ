@@ -313,8 +313,8 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 | `pastDue` | `{ failedAt, message } \| null` | `past_due`일 때만. `message`는 마지막 실패 시도의 사유 |
 | `guardian` | `{ status, decidedAt, nameMasked } \| null` | 미성년 신고자만. 동의 이력이 없으면 `{ status: "none", decidedAt: null, nameMasked: null }` |
 | `actions` | `{ cancel, undoCancel, changeCard, retry, manageInAppStore }` | 아래 표 |
-| `notice` | string \| null | 서버 문구(해지 예약 "M월 D일까지 이용할 수 있고, 이후 결제는 진행되지 않아요.", past_due, Apple 안내). 토스 `expired`·`refunded`는 V-5b 사유별 문구(402 표의 refunded·canceled·payment_failed·ended — 이 화면은 구독 자체를 설명하므로 `trial_ended`는 나오지 않는다). Apple `expired`·`refunded`는 null(기존 유지) |
-| `noticeCode` | `"card_deleted"` \| null(3-2, 생략 가능) | 토스 `active`·`cancel_scheduled`이고 기간 안인데 카드(`cardStatus`)가 `deleted`(토스 `BILLING_DELETED` 웹훅)일 때 `"card_deleted"`. **문구는 웹이 정한다**(오너 O-3) — 서버는 코드만 주고 `notice`는 바꾸지 않는다. 이때도 `actions.changeCard`는 true다(오너 결정 B2) |
+| `notice` | string \| null | 서버 문구(해지 예약 "M월 D일까지 이용할 수 있고, 이후 결제는 진행되지 않아요.", past_due, Apple 안내). 토스 `expired`·`refunded`는 V-5b 사유별 문구(402 표의 refunded·canceled·payment_failed·ended — 이 화면은 구독 자체를 설명하므로 `trial_ended`는 나오지 않는다). Apple `expired`·`refunded`는 만료 사유가 `payment_failed`(결제 재시도 끝 만료 — `decideExpiredReason`)일 때만 402와 같은 Apple 결제 실패 문구("App Store 결제가 완료되지 않아 Basic 이용이 멈췄어요. 결제 수단을 확인해 주세요.", 2026-11-29 오너 결정), 해지·환불·종료 만료는 null(3A A6 유지) |
+| `noticeCode` | `"card_deleted"` \| `"apple_payment_failed"` \| null(3-2, 생략 가능) | 토스 `active`·`cancel_scheduled`이고 기간 안인데 카드(`cardStatus`)가 `deleted`(토스 `BILLING_DELETED` 웹훅)일 때 `"card_deleted"`. **문구는 웹이 정한다**(오너 O-3) — 서버는 코드만 주고 `notice`는 바꾸지 않는다. 이때도 `actions.changeCard`는 true다(오너 결정 B2). `"apple_payment_failed"`(2026-11-29): Apple `expired`·`refunded`이고 만료 사유가 `payment_failed`일 때 — 문구는 `notice`(Apple 결제 실패 문구), 웹은 Apple past_due와 같은 안내(문구 + iPad 설정 경로)로 그린다. 그 밖은 null |
 | `recentPayments` | `PaymentItem[]` | 최근 결제 최신순. 개수는 서버 상수 1건(Figma 8A 실측) |
 
 `actions`(모두 서버가 판정한다):

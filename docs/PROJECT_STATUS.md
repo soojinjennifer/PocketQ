@@ -776,7 +776,7 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 
 - 구독 관리 만료·환불 버튼(`deriveManageView` `resubscribe`·`appleResubscribe`) 라벨을 "구독 다시 시작하기"로 통일(L1 §4.1 `:191`). past_due의 "카드 변경 후 결제하기"는 그대로.
 - `NoticeBanner`: `action` 래퍼 `basis-full sm:basis-auto` + `justify-end` — 좁은 폭에서 CTA가 본문 아래 줄로 내려간다. 사용처는 `BillingNoticeBanner`(마이페이지)뿐.
-- 보류: Apple 결제 실패로 끝난 구독(`apple_ended`)에 iPad 설정 경로 안내 — 현재 `GET /api/billing/subscription`은 Apple 만료·환불에 `notice: null`이고 `appleAutoRenew`·만료 사유 필드가 없어(`pastDue`도 null) 웹이 결제 실패 만료와 해지 만료를 구분할 수 없다. 서버가 사유(코드 또는 Apple 결제 실패 문구)를 주도록 바꾸는 결정이 필요하다.
+- ~~보류~~ **완료(2026-11-29 오너 결정, 미커밋)**: Apple 결제 실패로 끝난 구독(`apple_ended`)에 iPad 설정 경로 안내. 서버 `GET /api/billing/subscription`이 Apple 만료 사유가 `payment_failed`(`decideExpiredReason` 재사용)일 때만 `notice` = `APPLE_PAYMENT_FAILED_MESSAGE`(402·배너와 같은 문구) + `noticeCode: "apple_payment_failed"`(shared-types `BillingSubscriptionNoticeCode` 확장)를 준다. Apple 해지·환불·종료 만료는 기존대로 `notice`·`noticeCode` null(3A A6). 웹 `deriveManageView` `apple_ended`는 코드(`isApplePaymentFailedEnded`)로 판정해 기존 `applePastDue` 안내(`ApplePastDueNotice` — 서버 문구 + iPad 설정 경로 줄)로 그린다. 새 문구·새 컴포넌트 없음.
 
 ### 3.46 결제 3-3 — 관리자 수동 환불 가드·런북 + stage-qa 후속(M1·M2·L1) (2026-11-29, 미커밋)
 
