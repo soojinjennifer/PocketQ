@@ -1,6 +1,5 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import { EXPIRED_NOTICE_MESSAGE } from "../modules/billing/entitlement";
-import { entitlementService, type EntitlementService } from "../modules/billing/getEntitlement";
+import { entitlementService, type AiAccess, type EntitlementService } from "../modules/billing/getEntitlement";
 import { AppError } from "../shared/errors/AppError";
 import { getRequestUser } from "../shared/lib/request-user";
 
@@ -8,7 +7,7 @@ import { getRequestUser } from "../shared/lib/request-user";
  * AI를 호출하는 라우트의 이용 권한 게이트(L1_BILLING §3.4). `authenticate` 바로 뒤, 업로드·검증·SSE 헤더보다 앞에 둔다 —
  * SSE 라우트(solve·resume)도 스트림을 열기 전에 JSON 402를 돌려준다.
  *
- * - 권한 없음(expired) → 402 `subscription_required`
+ * - 권한 없음(expired) → 402 `subscription_required`. message는 사유별 문구, `details: { reason }`(V-5 — 웹은 분기하지 않는다)
  * - 판정 조회 실패(DB 일시 오류, 체험 시각을 알 수 없음 등) → **허용** + console.error(오너 결정 O2)
  */
 export function createRequireEntitlement(service: EntitlementService): RequestHandler {
@@ -18,16 +17,16 @@ export function createRequireEntitlement(service: EntitlementService): RequestHa
       next(new AppError("unauthorized", "인증이 필요합니다.", 401));
       return;
     }
-    let allowed: boolean;
+    let access: AiAccess;
     try {
-      allowed = await service.canUseAi(user);
+      access = await service.checkAiAccess(user);
     } catch (error) {
       console.error("[requireEntitlement] 이용 권한 판정 실패 — 요청을 허용합니다", error);
       next();
       return;
     }
-    if (!allowed) {
-      next(new AppError("subscription_required", EXPIRED_NOTICE_MESSAGE, 402));
+    if (!access.allowed) {
+      next(new AppError("subscription_required", access.message, 402, { reason: access.reason }));
       return;
     }
     next();

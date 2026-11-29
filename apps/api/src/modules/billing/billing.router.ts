@@ -8,7 +8,7 @@ import type { CheckoutAvailability } from "./checkoutAvailability";
 import { entitlementService, type EntitlementResult, type EntitlementService } from "./getEntitlement";
 
 export function toBillingStatusResponse(result: EntitlementResult, checkoutAvailable = false): BillingStatusResponse {
-  const { decision, settings, trialEndsAt, notice, now } = result;
+  const { decision, settings, trialEndsAt, notice, now, expiredReason } = result;
   const subscription = decision.activeSubscription;
   return {
     entitlement: decision.state,
@@ -27,6 +27,8 @@ export function toBillingStatusResponse(result: EntitlementResult, checkoutAvail
         : null,
     serverNow: now.toISOString(),
     checkoutAvailable,
+    // V-5: expired일 때만 사유(선택 필드). 그 밖에는 키를 넣지 않는다(기존 응답 모양 유지).
+    ...(decision.state === "expired" && expiredReason ? { expiredReason } : {}),
   };
 }
 

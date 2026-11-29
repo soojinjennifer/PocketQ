@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BillingProvider, SubscriptionStatus } from "shared-types";
 import { DEFAULT_BILLING_SETTINGS, type BillingSettings } from "../../modules/billing/billingSettings";
-import type { SubscriptionSnapshot } from "../../modules/billing/entitlement";
+import type { LastPaidSubscriptionSnapshot, SubscriptionSnapshot } from "../../modules/billing/entitlement";
 import { getSupabaseServerClient } from "../supabase/client";
 
 /**
@@ -11,18 +11,23 @@ import { getSupabaseServerClient } from "../supabase/client";
  *   초기값과 같음)을 쓰고 경고를 1회만 남긴다. 일시 오류면 직전 값(없으면 기본값)을 쓰고 console.error.
  * - `getTrialEndsAt`: `profiles.trial_ends_at`(기존 컬럼만 읽는다 — 백필 전에도 동작). 행·테이블이 없으면 null.
  * - `getOpenSubscriptions`: 권한을 줄 수 있는 상태(active·cancel_scheduled·past_due)의 구독. 테이블이 없으면 [].
+ * - `getLastPaidSubscription`(V-5): expired 사유용 마지막 유료 구독 1행(current_period_end 최신, null 행 제외). 없거나 스키마가 없으면 null.
  * 테이블 없음/컬럼 없음(PGRST205·42P01·PGRST204·42703) 외의 오류는 던진다 — 호출 측(requireEntitlement)이 허용 + 로그로 흡수한다(O2).
  */
 export interface BillingRepository {
   getSettings(): Promise<BillingSettings>;
   getTrialEndsAt(userId: string): Promise<Date | null>;
   getOpenSubscriptions(userId: string): Promise<SubscriptionSnapshot[]>;
+  /** expired 사유 판정용(V-5). 판정 결과가 expired일 때만 부른다. */
+  getLastPaidSubscription(userId: string): Promise<LastPaidSubscriptionSnapshot | null>;
 }
 
 export const BILLING_SETTINGS_TTL_MS = 60_000;
 
 const MISSING_SCHEMA_CODES: ReadonlySet<string> = new Set(["PGRST205", "42P01", "PGRST204", "42703"]);
 const ENTITLING_STATUSES: readonly SubscriptionStatus[] = ["active", "cancel_scheduled", "past_due"];
+/** 한 번이라도 결제가 된 구독 상태(incomplete 제외, V-5). */
+const PAID_STATUSES: readonly SubscriptionStatus[] = ["active", "cancel_scheduled", "past_due", "expired", "refunded"];
 const SUBSCRIPTION_STATUSES: readonly SubscriptionStatus[] = [
   "incomplete",
   "active",
@@ -176,6 +181,42 @@ export function createBillingRepository(
       }
       return snapshots;
     },
+
+    async getLastPaidSubscription(userId) {
+      const { data, error } = await getClient()
+        .from("subscriptions")
+        .select(
+          "provider,status,current_period_start,current_period_end,cancel_source,last_renewal_failed_at,refunded_at,apple_auto_renew",
+        )
+        .eq("user_id", userId)
+        .in("status", [...PAID_STATUSES])
+        // nulls last: 기간 끝이 있는 행이 하나라도 있으면 그 행이 먼저 온다. 첫 행이 null이면 기간 있는 유료 구독이 없다.
+        .order("current_period_end", { ascending: false, nullsFirst: false })
+        .limit(1);
+      if (error) {
+        if (isMissingSchemaError(error)) return null;
+        throw error;
+      }
+      const rows = Array.isArray(data) ? (data as Record<string, unknown>[]) : [];
+      const row = rows[0];
+      if (!row) return null;
+      const provider = row["provider"];
+      const status = row["status"];
+      const currentPeriodEnd = toDate(row["current_period_end"]);
+      if (!isProvider(provider) || !isSubscriptionStatus(status) || !currentPeriodEnd) return null;
+      const cancelSource = row["cancel_source"];
+      const appleAutoRenew = row["apple_auto_renew"];
+      return {
+        provider,
+        status,
+        currentPeriodStart: toDate(row["current_period_start"]),
+        currentPeriodEnd,
+        cancelSource: typeof cancelSource === "string" && cancelSource !== "" ? cancelSource : null,
+        lastRenewalFailedAt: toDate(row["last_renewal_failed_at"]),
+        refundedAt: toDate(row["refunded_at"]),
+        appleAutoRenew: typeof appleAutoRenew === "boolean" ? appleAutoRenew : null,
+      };
+    },
   };
 }
 
@@ -206,5 +247,8 @@ export const billingRepository: BillingRepository = {
   },
   getOpenSubscriptions(userId) {
     return databaseActive ? getDefaultRepository().getOpenSubscriptions(userId) : Promise.resolve([]);
+  },
+  getLastPaidSubscription(userId) {
+    return databaseActive ? getDefaultRepository().getLastPaidSubscription(userId) : Promise.resolve(null);
   },
 };

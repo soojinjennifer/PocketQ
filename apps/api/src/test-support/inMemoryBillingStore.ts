@@ -1812,6 +1812,25 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         .filter((s) => s.userId === userId && ENTITLING.includes(s.status))
         .map((s) => ({ provider: s.provider, status: s.status, currentPeriodEnd: s.currentPeriodEnd }));
     },
+    async getLastPaidSubscription(userId) {
+      await tick();
+      let last: SubscriptionRow | null = null;
+      for (const s of subscriptions) {
+        if (s.userId !== userId || s.status === "incomplete" || !s.currentPeriodEnd) continue;
+        if (!last?.currentPeriodEnd || s.currentPeriodEnd.getTime() > last.currentPeriodEnd.getTime()) last = s;
+      }
+      if (!last) return null;
+      return {
+        provider: last.provider,
+        status: last.status,
+        currentPeriodStart: last.currentPeriodStart,
+        currentPeriodEnd: last.currentPeriodEnd,
+        cancelSource: last.cancelSource,
+        lastRenewalFailedAt: last.lastRenewalFailedAt,
+        refundedAt: last.refundedAt,
+        appleAutoRenew: last.appleAutoRenew ?? null,
+      };
+    },
   };
 
   return {

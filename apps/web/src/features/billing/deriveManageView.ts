@@ -287,9 +287,10 @@ function notice(kind: ManageStatusKind, sub: BillingSubscriptionResponse): Manag
       // 서버 문구가 있으면 서버 문구(기간 끝 날짜 포함) 우선, 없으면 L1 §4.1 문구.
       return { kind: "pastDue", message: sub.notice ?? PAST_DUE_MESSAGE };
     case "toss_ended":
-      // 만료는 L1 §4.1 "갱신 실패·만료" 문구. 환불은 L1 문구가 없어 결제 실패 문구를 쓰지 않는다 — 서버 문구가 있을 때만(오너 확인, DN-21).
-      if (sub.status === "refunded") return sub.notice ? { kind: "ended", message: sub.notice } : null;
-      return { kind: "ended", message: PAST_DUE_MESSAGE };
+      // V-5b: 서버 사유별 문구(해지·결제 실패·환불·종료)를 우선 쓴다. 없을 때(이전 서버)만 만료는 L1 §4.1 "갱신 실패·만료" 문구,
+      // 환불은 결제 실패 문구를 쓰지 않고 안내 없음(오너 확인, DN-21).
+      if (sub.notice) return { kind: "ended", message: sub.notice };
+      return sub.status === "refunded" ? null : { kind: "ended", message: PAST_DUE_MESSAGE };
     case "apple_active":
     case "apple_cancel_scheduled":
       return { kind: "apple" };

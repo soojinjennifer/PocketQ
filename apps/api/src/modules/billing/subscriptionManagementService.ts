@@ -10,6 +10,7 @@ import type { GuardianConsentRepository } from "../../infrastructure/persistence
 import { AppError } from "../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../shared/types/auth-user";
 import type { CheckoutAvailability, CheckoutConfigResult } from "./checkoutAvailability";
+import { decideExpiredReason, expiredMessageFor } from "./entitlement";
 import type { ExpiryService } from "./expiryService";
 import { formatKstMonthDay } from "./kstTime";
 import { maskName } from "./maskers";
@@ -48,6 +49,28 @@ export interface SubscriptionManagementService {
 
 function monthDayOfLastDay(periodEnd: Date): string {
   return formatKstMonthDay(new Date(periodEnd.getTime() - 1));
+}
+
+/**
+ * 끝난 토스 구독(expired·refunded)의 사유별 안내(V-5b). Apple 만료·환불은 기존대로 안내 없음(3A A6). 402·`/status` 배너와 같은 문구(`expiredMessageFor`)를 쓴다.
+ * 이 화면은 구독 자체를 설명하므로 체험 비교(freeAccessEnd)는 하지 않는다 — trial_ended가 나오지 않는다.
+ */
+export function endedSubscriptionNotice(sub: ManagedSubscription): string | null {
+  if (sub.status !== "expired" && sub.status !== "refunded") return null;
+  const reason = decideExpiredReason({
+    freeAccessEnd: null,
+    last: {
+      provider: sub.provider,
+      status: sub.status,
+      currentPeriodStart: sub.currentPeriodStart,
+      currentPeriodEnd: sub.currentPeriodEnd,
+      cancelSource: sub.cancelSource,
+      lastRenewalFailedAt: sub.lastRenewalFailedAt,
+      refundedAt: null,
+      appleAutoRenew: sub.appleAutoRenew,
+    },
+  });
+  return expiredMessageFor(reason, sub.provider);
 }
 
 function cancelMessage(periodEnd: Date): string {
@@ -125,9 +148,12 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
     const appleOpen = isApple && (sub.status === "active" || cancelScheduled || pastDue);
     let notice: string | null = null;
     if (isApple) {
-      // 3A(A6): Apple 상태별 안내. 만료·환불은 안내 없음(진행 중 구독이 아니다).
+      // 3A(A6): Apple 상태별 안내. 만료·환불은 안내 없음(진행 중 구독이 아니다 — V-5b 범위 밖, 기존 유지).
       if (pastDue) notice = "App Store에서 결제 수단을 확인하거나 구독을 해지해 주세요.";
       else if (appleOpen) notice = "App Store에서 결제한 구독이에요. 결제 수단 변경·해지는 App Store에서 할 수 있어요.";
+    } else if (sub.status === "expired" || sub.status === "refunded") {
+      // V-5b: 토스 끝난 구독은 사유별 문구(이전: 웹이 해지·만료에도 결제 실패 문구를 썼다).
+      notice = endedSubscriptionNotice(sub);
     } else if (cancelScheduled && end && inPeriod) notice = cancelMessage(end);
     else if (pastDue && end && inPeriod) notice = `결제가 완료되지 않았어요. 카드를 확인하거나 변경해 주세요. ${monthDayOfLastDay(end)}까지 이용할 수 있어요.`;
 

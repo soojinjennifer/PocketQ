@@ -219,7 +219,11 @@ describe("③ 결제일 01:00 해지 → 03:00 청구 0 → 다음 날 00:00 만
     const swept = await tick();
     expect(swept.body.expired).toBe(1);
     expect(h.store.subscriptions()[0]?.status).toBe("expired");
-    expect((await status()).body.canUseAi).toBe(false);
+    const expiredStatus = (await status()).body;
+    expect(expiredStatus.canUseAi).toBe(false);
+    // V-5: 해지 후 만료 — 사유별 문구(배너·402와 같다), 구독 관리 화면도 같은 문구(V-5b).
+    expect(expiredStatus).toMatchObject({ expiredReason: "canceled", notice: { kind: "expired", message: "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요." } });
+    expect((await getSubscription()).body).toMatchObject({ status: "expired", notice: "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요." });
     expect((await request(h.app).post("/api/billing/cancel").set(auth("tok-adult"))).status).toBe(404);
   });
 });
@@ -243,7 +247,13 @@ describe("④ 갱신 거절 → past_due → 24:00까지 이용 → 만료 → �
     h.setNow(kst("2027-02-15T23:59"));
     expect((await status()).body.canUseAi).toBe(true);
     h.setNow(kst("2027-02-16T00:00"));
-    expect((await status()).body.canUseAi).toBe(false);
+    const lapsed = (await status()).body;
+    expect(lapsed.canUseAi).toBe(false);
+    // V-5: 갱신 실패로 끝남 — 결제 실패 문구(만료 처리 전 past_due·처리 후 expired 모두).
+    const failed = "결제가 완료되지 않아 Basic 이용이 멈췄어요. 카드를 확인해 주세요.";
+    expect(lapsed).toMatchObject({ expiredReason: "payment_failed", notice: { kind: "expired", message: failed } });
+    expect((await getSubscription()).body).toMatchObject({ status: "expired", notice: failed });
+    expect((await status()).body.expiredReason).toBe("payment_failed");
 
     // tick 없이도 start가 지연 만료로 통과한다(G6)
     h.setNow(kst("2027-02-20T11:00"));
@@ -726,7 +736,12 @@ describe("⑫ 관리자 수동 환불(DQ-6)", () => {
     const again = await refund(body);
     expect(again.body).toMatchObject({ status: "done", refundId: res.body.refundId });
     expect(h.toss.calls.cancel).toHaveLength(1);
-    expect((await status()).body.canUseAi).toBe(false);
+    const refundedStatus = (await status()).body;
+    expect(refundedStatus.canUseAi).toBe(false);
+    // V-5: 환불 — 배너·구독 관리(3-3 D6과 같은 문구).
+    const refundedMessage = "환불이 처리되어 Basic 이용이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.";
+    expect(refundedStatus).toMatchObject({ expiredReason: "refunded", notice: { kind: "expired", message: refundedMessage } });
+    expect((await getSubscription()).body).toMatchObject({ status: "refunded", notice: refundedMessage });
     const payments = await request(h.app).get("/api/billing/payments").set(auth("tok-adult"));
     expect(payments.body.items[0]).toMatchObject({ status: "refunded", statusLabel: "환불" });
     expect(consoleOutput.join("\n")).toContain("[billing-admin]");

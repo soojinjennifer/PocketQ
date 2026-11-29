@@ -1,4 +1,4 @@
-import type { BillingNoticeKind, BillingProvider, EntitlementState, SubscriptionStatus } from "shared-types";
+import type { BillingExpiredReason, BillingNoticeKind, BillingProvider, EntitlementState, SubscriptionStatus } from "shared-types";
 import type { BillingSettings } from "./billingSettings";
 import { formatKstHourMinute, formatKstMonthDay, isKstMidnight, kstDayNumber } from "./kstTime";
 
@@ -67,8 +67,85 @@ export function decideEntitlement({ now, settings, trialEndsAt, subscriptions }:
   return { state: "expired", canUseAi: false, freeAccessEnd, activeSubscription: null };
 }
 
-/** 무료 이용 종료 안내 문구(402 응답 메시지와 같다). */
-export const EXPIRED_NOTICE_MESSAGE = "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요.";
+/**
+ * 사유를 정할 때 보는 마지막 유료 구독(V-5). status in (active·cancel_scheduled·past_due·expired·refunded) 중
+ * current_period_end가 가장 늦은 1행. 해지 출처(cancel_source)는 문자열 그대로 둔다(있는지만 본다).
+ */
+export interface LastPaidSubscriptionSnapshot {
+  provider: BillingProvider;
+  status: SubscriptionStatus;
+  currentPeriodStart: Date | null;
+  currentPeriodEnd: Date | null;
+  cancelSource: string | null;
+  lastRenewalFailedAt: Date | null;
+  refundedAt: Date | null;
+  /** Apple 자동 갱신 켬/끔. 토스·모름은 null. */
+  appleAutoRenew: boolean | null;
+}
+
+/**
+ * expired 사유(V-5, 오너 결정 D-3). 판정(`decideEntitlement`)과 별개인 순수 함수 — 이미 expired로 판정된 뒤에만 부른다.
+ * 1. 결제 이력 없음 → trial_ended
+ * 2. 무료 이용 종료(freeAccessEnd)가 구독 종료 시각(환불이면 refundedAt ?? currentPeriodEnd)보다 늦음 → trial_ended
+ * 3. refunded → refunded
+ * 4. 해지 출처가 있거나 cancel_scheduled → canceled
+ * 5. 토스: past_due 또는 이번 기간 안 갱신 실패(lastRenewalFailedAt ≥ currentPeriodStart) → payment_failed
+ *    Apple: past_due 또는 expired인데 자동 갱신이 꺼지지 않음 → payment_failed, 자동 갱신 꺼짐 → canceled
+ * 6. 그 밖 → ended
+ */
+export function decideExpiredReason(input: {
+  freeAccessEnd: Date | null;
+  last: LastPaidSubscriptionSnapshot | null;
+}): BillingExpiredReason {
+  const { freeAccessEnd, last } = input;
+  if (!last) return "trial_ended";
+  const subscriptionEnd = last.status === "refunded" ? (last.refundedAt ?? last.currentPeriodEnd) : last.currentPeriodEnd;
+  if (freeAccessEnd && subscriptionEnd && freeAccessEnd.getTime() > subscriptionEnd.getTime()) return "trial_ended";
+  if (last.status === "refunded") return "refunded";
+  if (last.cancelSource !== null || last.status === "cancel_scheduled") return "canceled";
+  if (last.provider === "toss") {
+    if (last.status === "past_due") return "payment_failed";
+    if (
+      last.lastRenewalFailedAt &&
+      last.currentPeriodStart &&
+      last.lastRenewalFailedAt.getTime() >= last.currentPeriodStart.getTime()
+    ) {
+      return "payment_failed";
+    }
+    return "ended";
+  }
+  if (last.status === "past_due") return "payment_failed";
+  if (last.status === "expired" && last.appleAutoRenew !== false) return "payment_failed";
+  if (last.appleAutoRenew === false) return "canceled";
+  return "ended";
+}
+
+/** 사유별 종료 문구(V-5 오너 결정, L1 §4.1). 402 message·`/status` notice·구독 관리 notice가 같은 값을 쓴다. */
+export const EXPIRED_MESSAGES: Readonly<Record<BillingExpiredReason, string>> = {
+  trial_ended: "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요.",
+  payment_failed: "결제가 완료되지 않아 Basic 이용이 멈췄어요. 카드를 확인해 주세요.",
+  canceled: "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.",
+  refunded: "환불이 처리되어 Basic 이용이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.",
+  ended: "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.",
+};
+
+/** Apple 결제 실패 문구(카드가 없다 — 토스 문구 대신). */
+export const APPLE_PAYMENT_FAILED_MESSAGE = "App Store 결제가 완료되지 않아 Basic 이용이 멈췄어요. 결제 수단을 확인해 주세요.";
+
+/** 사유 + 결제사 → 문구. Apple payment_failed만 Apple 문구, 나머지는 결제사와 무관하다. */
+export function expiredMessageFor(reason: BillingExpiredReason, provider: BillingProvider | null): string {
+  if (reason === "payment_failed" && provider === "apple") return APPLE_PAYMENT_FAILED_MESSAGE;
+  return EXPIRED_MESSAGES[reason];
+}
+
+/** 무료 이용 종료 안내 문구(호환용 — trial_ended 문구와 같다). */
+export const EXPIRED_NOTICE_MESSAGE = EXPIRED_MESSAGES.trial_ended;
+
+/** expired 사유와 그 사유를 만든 구독의 결제사(없으면 null). */
+export interface ExpiredDetail {
+  reason: BillingExpiredReason;
+  provider: BillingProvider | null;
+}
 
 export interface BillingNotice {
   kind: BillingNoticeKind;
@@ -83,7 +160,7 @@ function endTimeLabel(end: Date): string {
 /**
  * 화면 안내 문구(L1 §4.1 + 오너 결정 O9).
  * - basic_active → 없음
- * - expired → 종료 문구
+ * - expired → 사유별 종료 문구(V-5, `expiredMessageFor`). 사유가 없으면 trial_ended 문구
  * - 유료 전환 스위치가 꺼져 있고 무료 운영 기간이 지났으면 → 없음(곧 끝날 것이 없다)
  * - 무료 이용 종료를 만든 쪽의 문구: 무료 운영 종료가 같거나 더 늦으면 무료 운영 문구, 체험 종료가 더 늦으면 체험 문구
  *   - 무료 운영: "오픈 기념 무료 이용 중 · {M}월 {D}일까지"(open_promo_end − 1ms의 KST 날짜)
@@ -94,10 +171,14 @@ export function buildBillingNotice(input: {
   settings: BillingSettings;
   decision: EntitlementDecision;
   trialEndsAt: Date | null;
+  /** expired 사유(V-5). 없으면 trial_ended 문구. kind는 사유와 무관하게 "expired"다. */
+  expired?: ExpiredDetail | null;
 }): BillingNotice | null {
-  const { now, settings, decision, trialEndsAt } = input;
+  const { now, settings, decision, trialEndsAt, expired } = input;
   if (decision.state === "basic_active") return null;
-  if (decision.state === "expired") return { kind: "expired", message: EXPIRED_NOTICE_MESSAGE };
+  if (decision.state === "expired") {
+    return { kind: "expired", message: expired ? expiredMessageFor(expired.reason, expired.provider) : EXPIRED_NOTICE_MESSAGE };
+  }
 
   const promoEnd = settings.openPromoEndAt;
   const promoOver = now.getTime() >= promoEnd.getTime();

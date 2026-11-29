@@ -135,7 +135,16 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 | `POST /api/problems/:problemId/chat` |
 | `POST /api/problems/:problemId/suggestions` |
 
-- 권한 없음(`expired`): `402` + `{ "error": { "code": "subscription_required", "message": "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요." } }`. AI 어댑터를 부르지 않는다.
+- 권한 없음(`expired`): `402` + `{ "error": { "code": "subscription_required", "message": "<사유별 문구>", "details": { "reason": "<사유>" } } }`. AI 어댑터를 부르지 않는다. 판정(`expired`)은 바뀌지 않으며, expired일 때만 마지막 유료 구독(status in `active`·`cancel_scheduled`·`past_due`·`expired`·`refunded`, `current_period_end` 최신 1행)을 1회 더 읽어 사유를 정한다(V-5, `decideExpiredReason`). 같은 문구가 `GET /api/billing/status`의 `notice.message`에도 쓰인다. 웹은 `details.reason`으로 분기하지 않는다(결제 유도 팝업 부제는 Figma 고정 문구).
+
+  | `details.reason` | 조건(위에서부터 먼저 맞는 것) | `message` |
+  |---|---|---|
+  | `trial_ended` | 결제 이력 없음, 또는 무료 이용 종료(`freeAccessEnd`)가 구독 종료 시각(환불이면 `refunded_at ?? current_period_end`)보다 늦음 | 무료 체험이 종료되었어요. Basic으로 학습을 이어가세요. |
+  | `refunded` | 마지막 구독이 `refunded` | 환불이 처리되어 Basic 이용이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요. |
+  | `canceled` | `cancel_source` 있음(user·app_store·admin·card_deleted·guardian_revoked) 또는 `cancel_scheduled`, Apple 자동 갱신 꺼짐 | Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요. |
+  | `payment_failed`(토스) | `past_due`, 또는 `last_renewal_failed_at ≥ current_period_start` | 결제가 완료되지 않아 Basic 이용이 멈췄어요. 카드를 확인해 주세요. |
+  | `payment_failed`(Apple) | `past_due`, 또는 `expired`이고 자동 갱신이 꺼지지 않음 | App Store 결제가 완료되지 않아 Basic 이용이 멈췄어요. 결제 수단을 확인해 주세요. |
+  | `ended` | 그 밖, 또는 사유 조회 실패(차단 유지 + 서버 로그, 오너 결정 D-4) | Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요. |
 - 판정 조회가 실패하면(DB 일시 오류 등) **허용**하고 서버 로그만 남긴다(오너 결정 O2). 결제 테이블이 아직 없으면 코드 기본값(유료 전환 off)으로 판정한다.
 - 무료 운영 중(`paid_mode_enabled = false` 또는 `[open_promo_start_at, open_promo_end_at)` 안)이면 사용자 행을 읽지 않고 바로 허용한다.
 - 허용(게이트 없음): `GET /api/problems`, `GET /api/problems/:problemId`, `POST /api/problems/:problemId/reopen`, `POST /api/problems/bulk-delete`, `DELETE /api/account/unconsented`, `GET /api/billing/status`.
@@ -156,8 +165,9 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 | `notice` | `{ kind: "open_promo" \| "trial" \| "expired", message }` \| null | 화면 안내 문구(서버가 KST로 만든다, L1 §4.1). Basic 구독 중·유료 전환 off이고 무료 운영 기간이 지났으면 null |
 | `subscription` | `{ provider: "toss" \| "apple", status, currentPeriodEnd }` \| null | `basic_active`를 만든 구독 |
 | `serverNow` | ISO string | 판정 기준 시각 |
+| `expiredReason` | `"trial_ended" \| "payment_failed" \| "canceled" \| "refunded" \| "ended"`(선택) | V-5. `expired`일 때만 넣는다(그 밖에는 키 없음). `notice.kind`는 사유와 무관하게 `"expired"`이고 `notice.message`가 사유별 문구(위 402 표). 웹은 분기하지 않는다 |
 
-- 판정 조회 실패 시 `500 internal_error`(웹은 배너만 숨긴다).
+- 판정 조회 실패 시 `500 internal_error`(웹은 배너만 숨긴다). 사유 조회만 실패하면 `200` + `expiredReason: "ended"`(중립 문구).
 - `billing_settings`는 서버가 60초 캐시한다 — `paid_mode_enabled` 등을 바꾸면 늦어도 60초 뒤 반영된다.
 
 ---
@@ -303,7 +313,7 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 | `pastDue` | `{ failedAt, message } \| null` | `past_due`일 때만. `message`는 마지막 실패 시도의 사유 |
 | `guardian` | `{ status, decidedAt, nameMasked } \| null` | 미성년 신고자만. 동의 이력이 없으면 `{ status: "none", decidedAt: null, nameMasked: null }` |
 | `actions` | `{ cancel, undoCancel, changeCard, retry, manageInAppStore }` | 아래 표 |
-| `notice` | string \| null | 서버 문구(해지 예약 "M월 D일까지 이용할 수 있고, 이후 결제는 진행되지 않아요.", past_due, Apple 안내) |
+| `notice` | string \| null | 서버 문구(해지 예약 "M월 D일까지 이용할 수 있고, 이후 결제는 진행되지 않아요.", past_due, Apple 안내). 토스 `expired`·`refunded`는 V-5b 사유별 문구(402 표의 refunded·canceled·payment_failed·ended — 이 화면은 구독 자체를 설명하므로 `trial_ended`는 나오지 않는다). Apple `expired`·`refunded`는 null(기존 유지) |
 | `noticeCode` | `"card_deleted"` \| null(3-2, 생략 가능) | 토스 `active`·`cancel_scheduled`이고 기간 안인데 카드(`cardStatus`)가 `deleted`(토스 `BILLING_DELETED` 웹훅)일 때 `"card_deleted"`. **문구는 웹이 정한다**(오너 O-3) — 서버는 코드만 주고 `notice`는 바꾸지 않는다. 이때도 `actions.changeCard`는 true다(오너 결정 B2) |
 | `recentPayments` | `PaymentItem[]` | 최근 결제 최신순. 개수는 서버 상수 1건(Figma 8A 실측) |
 

@@ -92,15 +92,21 @@ describe("deriveManageView", () => {
     expect(view.buttons.map((b) => b.id)).toEqual(["resubscribe"]);
   });
 
+  it("expired: 서버 사유별 문구가 있으면 그 문구(V-5b — 해지 만료에 결제 실패 문구를 쓰지 않는다)", () => {
+    const canceled = "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.";
+    const view = ready(sub({ status: "expired", actions: NO_ACTIONS, notice: canceled }));
+    expect(view.notice).toEqual({ kind: "ended", message: canceled });
+    expect(JSON.stringify(view)).not.toContain(PAST_DUE_MESSAGE);
+    expect(view.buttons.map((b) => b.id)).toEqual(["resubscribe"]);
+  });
+
   it("refunded: 이용 종료, 결제 실패 문구는 쓰지 않음(서버 문구가 있을 때만 안내)", () => {
     const view = ready(sub({ status: "refunded", actions: NO_ACTIONS }));
     expect(view.planRows).toEqual([{ label: "현재 플랜", value: "이용 종료" }]);
     expect(view.notice).toBeNull();
     expect(view.buttons.map((b) => b.id)).toEqual(["resubscribe"]);
-    expect(ready(sub({ status: "refunded", notice: "환불이 완료되었어요." })).notice).toEqual({
-      kind: "ended",
-      message: "환불이 완료되었어요.",
-    });
+    const refunded = "환불이 처리되어 Basic 이용이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.";
+    expect(ready(sub({ status: "refunded", notice: refunded })).notice).toEqual({ kind: "ended", message: refunded });
   });
 
   it("카드 삭제·카드 정보 없음은 등록 카드 행 생략", () => {

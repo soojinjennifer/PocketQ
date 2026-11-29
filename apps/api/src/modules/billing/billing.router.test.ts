@@ -31,6 +31,7 @@ function repo(overrides: Partial<BillingRepository>): BillingRepository {
     getSettings: () => Promise.resolve(PAID_SETTINGS),
     getTrialEndsAt: () => Promise.resolve(null),
     getOpenSubscriptions: () => Promise.resolve([]),
+    getLastPaidSubscription: () => Promise.resolve(null),
     ...overrides,
   };
 }
@@ -47,7 +48,7 @@ beforeEach(() => {
 describe("GET /api/billing/status", () => {
   it("인증이 없으면 401", async () => {
     const getEntitlement = vi.fn();
-    const res = await request(app({ getEntitlement, canUseAi: vi.fn() })).get("/api/billing/status");
+    const res = await request(app({ getEntitlement, canUseAi: vi.fn(), checkAiAccess: vi.fn() })).get("/api/billing/status");
     expect(res.status).toBe(401);
     expect(getEntitlement).not.toHaveBeenCalled();
   });
@@ -83,6 +84,68 @@ describe("GET /api/billing/status", () => {
     expect(res.body.entitlement).toBe("expired");
     expect(res.body.canUseAi).toBe(false);
     expect(res.body.notice).toEqual({ kind: "expired", message: "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요." });
+    expect(res.body.expiredReason).toBe("trial_ended");
+  });
+
+  it.each([
+    [
+      "payment_failed(toss)",
+      { provider: "toss", status: "past_due" },
+      "payment_failed",
+      "결제가 완료되지 않아 Basic 이용이 멈췄어요. 카드를 확인해 주세요.",
+    ],
+    [
+      "payment_failed(apple)",
+      { provider: "apple", status: "expired", appleAutoRenew: true },
+      "payment_failed",
+      "App Store 결제가 완료되지 않아 Basic 이용이 멈췄어요. 결제 수단을 확인해 주세요.",
+    ],
+    ["canceled", { provider: "toss", status: "expired", cancelSource: "user" }, "canceled", "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요."],
+    [
+      "refunded",
+      { provider: "toss", status: "refunded", refundedAt: kst("2026-12-31T00:00") },
+      "refunded",
+      "환불이 처리되어 Basic 이용이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.",
+    ],
+    ["ended", { provider: "toss", status: "expired" }, "ended", "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요."],
+  ] as const)("V-5 사유별 notice — %s (kind는 expired 유지)", async (_label, last, reason, message) => {
+    const service = createEntitlementService({
+      repo: repo({
+        getTrialEndsAt: () => Promise.resolve(kst("2026-10-31T00:00")),
+        getLastPaidSubscription: () =>
+          Promise.resolve({
+            currentPeriodStart: kst("2026-12-01T00:00"),
+            currentPeriodEnd: kst("2027-01-01T00:00"),
+            cancelSource: null,
+            lastRenewalFailedAt: null,
+            refundedAt: null,
+            appleAutoRenew: null,
+            ...last,
+          }),
+      }),
+      clock: () => kst("2027-01-10T00:00"),
+    });
+    const res = await request(app(service)).get("/api/billing/status").set(AUTH);
+    expect(res.status).toBe(200);
+    expect(res.body.entitlement).toBe("expired");
+    expect(res.body.notice).toEqual({ kind: "expired", message });
+    expect(res.body.expiredReason).toBe(reason);
+  });
+
+  it("V-5 사유 조회 실패 → 200, 중립 문구(ended)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const service = createEntitlementService({
+      repo: repo({
+        getTrialEndsAt: () => Promise.resolve(kst("2026-10-31T00:00")),
+        getLastPaidSubscription: () => Promise.reject(new Error("db down")),
+      }),
+      clock: () => kst("2027-01-10T00:00"),
+    });
+    const res = await request(app(service)).get("/api/billing/status").set(AUTH);
+    expect(res.status).toBe(200);
+    expect(res.body.canUseAi).toBe(false);
+    expect(res.body.notice).toEqual({ kind: "expired", message: "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요." });
+    expect(res.body.expiredReason).toBe("ended");
   });
 
   it("Basic 구독(Apple) 중이면 notice null, subscription 표시", async () => {

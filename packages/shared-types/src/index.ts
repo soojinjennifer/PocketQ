@@ -492,6 +492,12 @@ export type EntitlementState = "basic_active" | "open_promo" | "trial" | "expire
 /** 화면 안내 배너 종류(L1_BILLING §4.1). 무료 운영 안내 / 체험 남은 기간 / 무료 이용 종료. */
 export type BillingNoticeKind = "open_promo" | "trial" | "expired";
 
+/**
+ * 이용 권한이 없는(expired) 이유(V-5). 402 `details.reason`·`BillingStatusResponse.expiredReason`에 쓴다 — 판정(`entitlement`)은 바꾸지 않는다.
+ * trial_ended 무료 체험·운영 종료(결제 이력 없음 포함) / payment_failed 결제 실패 / canceled 해지 후 기간 종료 / refunded 환불 / ended 그 밖의 종료·사유 조회 실패.
+ */
+export type BillingExpiredReason = "trial_ended" | "payment_failed" | "canceled" | "refunded" | "ended";
+
 /** 구독을 결제한 곳. 웹은 토스페이먼츠, iOS 앱은 Apple 인앱결제. */
 export type BillingProvider = "toss" | "apple";
 
@@ -517,7 +523,10 @@ export interface BillingStatusResponse {
   notice: { kind: BillingNoticeKind; message: string } | null;
   /** 권한을 주는 구독(basic_active일 때). 없으면 null. */
   subscription: { provider: BillingProvider; status: SubscriptionStatus; currentPeriodEnd: string } | null;
-  serverNow: string;  /**
+  serverNow: string;
+  /** expired일 때 이유(V-5, 선택). 웹은 분기하지 않는다 — 문구는 `notice.message`. expired가 아니면 생략한다. */
+  expiredReason?: BillingExpiredReason;
+  /**
    * 웹에서 구독 신청(토스 결제)을 열 수 있는지(결제 Phase 2, Q-O1). false면 구독 신청 CTA·설정의 구독 신청 행을 그리지 않는다.
    * Phase 2 서버는 항상 채운다. Phase 1 응답과의 호환(웹 기존 픽스처)을 위해 타입은 선택으로 둔다 — 없으면 false로 본다.
    */

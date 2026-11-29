@@ -7,7 +7,8 @@ import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LLMAdapter } from "../../infrastructure/ai/adapter";
 import { kst, PAID_SETTINGS } from "../../test-support/billingFixtures";
-import type { SubscriptionSnapshot } from "./entitlement";
+import type { BillingExpiredReason } from "shared-types";
+import type { LastPaidSubscriptionSnapshot, SubscriptionSnapshot } from "./entitlement";
 
 const getUserMock = vi.fn();
 vi.mock("@supabase/supabase-js", () => ({
@@ -18,6 +19,7 @@ const repoMock = vi.hoisted(() => ({
   getSettings: vi.fn(),
   getTrialEndsAt: vi.fn(),
   getOpenSubscriptions: vi.fn(),
+  getLastPaidSubscription: vi.fn(),
 }));
 vi.mock("../../infrastructure/persistence/billingRepository", () => ({
   billingRepository: repoMock,
@@ -87,11 +89,17 @@ function signIn(): string {
   return id;
 }
 
-function scenario(opts: { now: string; trialEndsAt: string | null; subscriptions?: SubscriptionSnapshot[] }): void {
+function scenario(opts: {
+  now: string;
+  trialEndsAt: string | null;
+  subscriptions?: SubscriptionSnapshot[];
+  lastPaid?: LastPaidSubscriptionSnapshot | null;
+}): void {
   vi.setSystemTime(kst(opts.now));
   repoMock.getSettings.mockResolvedValue(PAID_SETTINGS);
   repoMock.getTrialEndsAt.mockResolvedValue(opts.trialEndsAt ? kst(opts.trialEndsAt) : null);
   repoMock.getOpenSubscriptions.mockResolvedValue(opts.subscriptions ?? []);
+  repoMock.getLastPaidSubscription.mockResolvedValue(opts.lastPaid ?? null);
 }
 
 const EXPIRED = { now: "2027-01-10T12:00", trialEndsAt: "2026-10-31T00:00" };
@@ -103,6 +111,7 @@ beforeEach(() => {
   repoMock.getSettings.mockReset();
   repoMock.getTrialEndsAt.mockReset();
   repoMock.getOpenSubscriptions.mockReset();
+  repoMock.getLastPaidSubscription.mockReset();
 });
 
 afterEach(() => {
@@ -119,9 +128,91 @@ describe("만료 사용자 — AI 라우트 7개 모두 402", () => {
     expect(res.status).toBe(402);
     expect(res.headers["content-type"]).toMatch(/^application\/json/);
     expect(res.body).toEqual({
-      error: { code: "subscription_required", message: "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요." },
+      error: {
+        code: "subscription_required",
+        message: "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요.",
+        details: { reason: "trial_ended" },
+      },
     });
     expect(calls).toEqual([]);
+  });
+});
+
+/** 무료 이용 종료(max(체험 10/31, 무료 운영 12/30)) 뒤에 끝난 유료 구독(12/1~1/1). 환불은 12/31 이후여야 구독 사유가 된다. */
+function lastPaid(overrides: Partial<LastPaidSubscriptionSnapshot>): LastPaidSubscriptionSnapshot {
+  return {
+    provider: "toss",
+    status: "expired",
+    currentPeriodStart: kst("2026-12-01T00:00"),
+    currentPeriodEnd: kst("2027-01-01T00:00"),
+    cancelSource: null,
+    lastRenewalFailedAt: null,
+    refundedAt: null,
+    appleAutoRenew: null,
+    ...overrides,
+  };
+}
+
+describe("V-5 만료 사유별 402 문구·details.reason", () => {
+  const cases: [BillingExpiredReason | "payment_failed(apple)", LastPaidSubscriptionSnapshot | null, string][] = [
+    ["trial_ended", null, "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요."],
+    [
+      "payment_failed",
+      lastPaid({ lastRenewalFailedAt: kst("2027-01-01T03:00") }),
+      "결제가 완료되지 않아 Basic 이용이 멈췄어요. 카드를 확인해 주세요.",
+    ],
+    [
+      "payment_failed(apple)",
+      lastPaid({ provider: "apple", appleAutoRenew: true }),
+      "App Store 결제가 완료되지 않아 Basic 이용이 멈췄어요. 결제 수단을 확인해 주세요.",
+    ],
+    ["canceled", lastPaid({ cancelSource: "user" }), "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요."],
+    [
+      "refunded",
+      lastPaid({ status: "refunded", refundedAt: kst("2026-12-31T00:00") }),
+      "환불이 처리되어 Basic 이용이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.",
+    ],
+    ["ended", lastPaid({}), "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요."],
+  ];
+  const [, solve] = AI_ROUTES[3] ?? [];
+  const [, recognize] = AI_ROUTES[0] ?? [];
+
+  it.each(cases)("%s", async (label, last, message) => {
+    const reason = label === "payment_failed(apple)" ? "payment_failed" : label;
+    for (const call of [solve, recognize]) {
+      if (!call) throw new Error("route missing");
+      signIn();
+      scenario({ ...EXPIRED, lastPaid: last });
+      const { adapter, calls } = recordingAdapter();
+      const res = await call(request(createApp(adapter, fakeCas())));
+      expect(res.status).toBe(402);
+      expect(res.body).toEqual({ error: { code: "subscription_required", message, details: { reason } } });
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("사유 조회가 실패해도 차단 유지 + 중립 문구(ended)", async () => {
+    signIn();
+    scenario(EXPIRED);
+    repoMock.getLastPaidSubscription.mockRejectedValue(new Error("db down"));
+    const { adapter, calls } = recordingAdapter();
+    const [, solveCall] = AI_ROUTES[3] ?? [];
+    if (!solveCall) throw new Error("route missing");
+    const res = await solveCall(request(createApp(adapter, fakeCas())));
+    expect(res.status).toBe(402);
+    expect(res.body.error.details).toEqual({ reason: "ended" });
+    expect(res.body.error.message).toBe("Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.");
+    expect(calls).toEqual([]);
+  });
+
+  it("허용 상태에서는 사유를 조회하지 않는다", async () => {
+    signIn();
+    scenario({ now: "2026-12-30T09:00", trialEndsAt: "2026-12-31T15:00" });
+    const [, solveCall] = AI_ROUTES[3] ?? [];
+    if (!solveCall) throw new Error("route missing");
+    const res = await solveCall(request(createApp(new FakeLLMAdapter(), fakeCas())));
+    expect(res.status).not.toBe(402);
+    expect(repoMock.getLastPaidSubscription).not.toHaveBeenCalled();
   });
 });
 

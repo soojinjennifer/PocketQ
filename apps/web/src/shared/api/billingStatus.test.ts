@@ -60,6 +60,18 @@ describe("fetchBillingStatus", () => {
     await expect(fetchBillingStatus()).rejects.toBeInstanceOf(ApiError);
   });
 
+  it("V-5 expired 사유 필드(expiredReason)가 있어도 그대로 받는다(notice.kind는 expired)", async () => {
+    const expired = {
+      ...BODY,
+      entitlement: "expired",
+      canUseAi: false,
+      notice: { kind: "expired", message: "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요." },
+      expiredReason: "canceled",
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, expired)));
+    await expect(fetchBillingStatus()).resolves.toEqual(expired);
+  });
+
   it("형식이 다르면 ApiError", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { ...BODY, notice: { kind: "other", message: "x" } })));
     await expect(fetchBillingStatus()).rejects.toBeInstanceOf(ApiError);
