@@ -756,7 +756,9 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - 계획 `.omc/plans/age_declaration_popup.md`(오너 결정 D-1·D-7, 디자인 사전 검토 결정 1~4). Figma `517:1208`(카드 `517:1209`).
 - `shared/ui/panel-dialog/PanelDialog`(공통 팝업 틀) 신설, `SubscriptionRequiredModal`을 이전(DOM 불변). 연령 공통 묶음 `ageDeclarationCopy`·`useAgeDeclarationForm`·`AgeDeclarationFields` → `AgeDeclarationStep`(DOM 불변)과 새 `AgeDeclarationDialog`가 공유.
 - `SubscriptionRequiredModal`: 미리보기 `blocker === "age_declaration_required"`면 CTA가 연령 팝업으로 단계 전환(경로 유지), 저장 성공 → `/billing/subscribe`. 그 밖은 바로 이동. Solve pages·서버 변경 없음.
-- `Button primary` disabled = `bg-bg-scrim text-bg-elevated`(반투명 제거, 앱 전체, COMPONENT_MAP D-4 해소). Figma id `489:265` → `517:1209`(문서·주석).
+- `Button primary` disabled = `bg-bg-scrim text-label-secondary`(반투명 제거, 앱 전체, COMPONENT_MAP D-4 해소). 글자색은 처음 흰색(`text-bg-elevated`)이었다가 오너 결정(2026-11-29)으로 회색 보조색 `label/secondary`로 변경(Figma `Button/Login` `35:22` Disable variant도 같은 변수). Figma id `489:265` → `517:1209`(문서·주석).
+- 비활성 primary 영향 화면 11곳: `LoginPage`, `RegisterPage`, `SignupConsentGate`, `GradeSetupPage`, `GuardianDecisionForm`, `GuardianRequestForm`, `CheckoutStep`, `RetryPaymentCard`, `PaymentResultView`, `AgeDeclarationFields`, `SubscriptionRequiredModal`.
+- 디자인 사후 검수 MEDIUM 해소: 저장 중 "다음"·X가 비활성이 되어 포커스가 body로 빠지던 문제 — 저장 실패(오류 표시) 뒤 `AgeDeclarationFields`가 "다음"으로 포커스를 되돌린다(페이지 연령 단계·팝업 공통). 단위 테스트 `AgeDeclarationDialog.test.tsx`(실패 → 포커스 복귀, 409 미성년→성인 서버 문구·이동 없음)·`AgeDeclarationStep.test.tsx`(실패 → 포커스 복귀).
 - 테스트: 단위(PanelDialog·AgeDeclarationDialog·모달 단계 전환·blocker별 바로 이동) + 통합 `apps/web/src/app/ageDeclarationPopup.integration.test.tsx`(상태 있는 가짜 미리보기, 6건).
 - 남은 과제: Solve 배경 `inert`(N-5), FIGMA_SCREEN_MAP 다른 id(`489:178`·`489:290`·504/507번대) 존재 재확인.
 

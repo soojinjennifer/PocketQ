@@ -39,7 +39,7 @@ describe("Button", () => {
     expect(button.className).not.toContain("bg-brand");
   });
 
-  it("primary variant가 disabled면 반투명 대신 회색 면(bg-bg-scrim)과 흰 글자(text-bg-elevated)를 적용한다", () => {
+  it("primary variant가 disabled면 반투명 대신 회색 면(bg-bg-scrim)과 회색 보조 글자(text-label-secondary)를 적용한다", () => {
     render(
       <Button variant="primary" disabled>
         확인
@@ -49,7 +49,9 @@ describe("Button", () => {
     const button = screen.getByRole("button", { name: "확인" });
     expect(button).toBeDisabled();
     expect(button.className).toContain("bg-bg-scrim");
-    expect(button.className).toContain("text-bg-elevated");
+    expect(button.className).toContain("text-label-secondary");
+    expect(button.className).not.toContain("text-bg-elevated");
+    expect(button.className).not.toContain("text-label-on-dark");
     expect(button.className).not.toContain("bg-brand");
     expect(button.className).not.toContain("opacity-50");
   });

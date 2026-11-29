@@ -99,6 +99,51 @@ describe("AgeDeclarationDialog", () => {
     expect(postAgeDeclaration).toHaveBeenCalledTimes(2);
   });
 
+  it("저장 실패 → 비활성으로 빠졌던 포커스가 다시 '다음'으로 돌아온다", async () => {
+    const pending = deferred<AgeDeclarationResponse>();
+    vi.mocked(postAgeDeclaration).mockReturnValue(pending.promise);
+    renderDialog();
+
+    fireEvent.click(screen.getByRole("radio", { name: /만 19세 이상이에요/ }));
+    const next = screen.getByRole("button", { name: "다음" });
+    next.focus();
+    fireEvent.click(next);
+    expect(next).toBeDisabled();
+    // 브라우저는 포커스된 버튼이 disabled가 되면 포커스를 body로 보낸다. jsdom은 이를 하지 않고
+    // disabled 요소의 blur()도 무시하므로, 잠깐 속성을 떼고 blur해 같은 상태를 재현한다.
+    next.removeAttribute("disabled");
+    next.blur();
+    next.setAttribute("disabled", "");
+    expect(document.body).toHaveFocus();
+
+    await act(async () => {
+      pending.reject(new ApiError("internal_error", "잠시 후 다시 시도해 주세요.", 500));
+      await pending.promise.catch(() => {});
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("잠시 후 다시 시도해 주세요.");
+    expect(next).not.toBeDisabled();
+    expect(next).toHaveFocus();
+  });
+
+  it("미성년 → 성인 재신고 409: 팝업 안에 서버 문구, 이동하지 않는다", async () => {
+    vi.mocked(postAgeDeclaration).mockRejectedValueOnce(
+      new ApiError("conflict", "만 19세 미만으로 신고한 계정은 다시 바꿀 수 없어요.", 409),
+    );
+    const { onDismiss } = renderDialog();
+
+    fireEvent.click(screen.getByRole("radio", { name: /만 19세 이상이에요/ }));
+    fireEvent.click(screen.getByRole("button", { name: "다음" }));
+
+    const dialog = screen.getByRole("dialog", { name: TITLE });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "만 19세 미만으로 신고한 계정은 다시 바꿀 수 없어요.",
+    );
+    expect(dialog).toContainElement(screen.getByRole("alert"));
+    expect(screen.queryByText("구독 신청 화면")).toBeNull();
+    expect(postAgeDeclaration).toHaveBeenCalledTimes(1);
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
   it("저장 중: X·Escape·선택·다음 비활성, 이중 제출 없음", async () => {
     const pending = deferred<AgeDeclarationResponse>();
     vi.mocked(postAgeDeclaration).mockReturnValue(pending.promise);

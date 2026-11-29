@@ -49,10 +49,11 @@ const COMPACT_PILL_VARIANTS: ReadonlySet<ButtonVariant> = new Set(["select", "lo
 const PILL_DISABLED_STYLE = "bg-icon-default text-bg-elevated";
 
 /**
- * Figma `Button/Login` 비활성(연령 확인 팝업 `517:1209` "다음") — `primary`만 회색 면 + 흰 글자(오너 결정 2026-11-29).
+ * Figma `Button/Login` 비활성(연령 확인 팝업 `517:1209` "다음") — `primary`만 회색 면(`bg/scrim`) + 회색 보조 글자(`label/secondary`)
+ * (오너 결정 2026-11-29 — 흰 글자에서 변경).
  * 반투명(`opacity-50`)을 쓰지 않는다.
  */
-const PRIMARY_DISABLED_STYLE = "bg-bg-scrim text-bg-elevated";
+const PRIMARY_DISABLED_STYLE = "bg-bg-scrim text-label-secondary";
 
 /** 포커스 키보드 사용자를 위한 공용 focus-visible 스타일. 브랜드 토큰(`--color-brand`)을 재사용한다. */
 const FOCUS_STYLE = "outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2";
@@ -71,7 +72,7 @@ const COMPACT_PILL_BASE_STYLE =
  * Figma `Button/Login`(fileKey `ltyPrCk8UT8DsB3tFuw7Sr`, node `35:22`)과 `Button/Pill`(node `35:31`)
  * 실측 스타일. 소셜 로그인/가입/이메일 제출 버튼과 `풀기`/`재촬영`/`사진 사용` 등 pill 버튼에서
  * 공용으로 사용한다. pill 계열은 `disabled`일 때 variant 색상 대신 Figma `Style=Disable` 스타일을,
- * `primary`는 `PRIMARY_DISABLED_STYLE`(회색 면 `bg-bg-scrim` + `text-bg-elevated`)을 적용한다.
+ * `primary`는 `PRIMARY_DISABLED_STYLE`(회색 면 `bg-bg-scrim` + `text-label-secondary`)을 적용한다.
  * 소셜(kakao/google) 버튼은 기존 `disabled:opacity-50`을 유지한다.
  *
  * `select`/`logout`(Figma `Button/Selct` `42:188`, `Button/Logout` `42:191`)은 마이페이지 프로필

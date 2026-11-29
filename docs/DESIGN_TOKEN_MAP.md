@@ -45,7 +45,7 @@
 | `kakao/label` | `#191919` | `--color-kakao-label` | 신규 |
 | `iConColor` | `#8a8a8e` | `--color-icon-default` | — |
 | `color-stroke-1` | `#d3dce4` | `--color-stroke-1` | 신규. 2026-09 design-agent 사후검수, Figma MCP `get_design_context`(체크박스 인스턴스 `I279:1113;279:839`, fileKey `ltyPrCk8UT8DsB3tFuw7Sr`, 마이페이지 체크박스 unchecked 보더) — 불투명 블루그레이, `--color-label-quaternary`(반투명 다크 그레이)와 다른 별도 톤 |
-| `bg/scrim` | `#d9d7d2` | `--color-bg-scrim` | 신규. 2026-09 design-agent 사후검수, Figma MCP `get_design_context`(`Button/Pill` 인스턴스 `279:930`, fileKey `ltyPrCk8UT8DsB3tFuw7Sr`, 마이페이지 "풀이 내역 지우기" 버튼 비활성 배경) — 앱 공용 pill 비활성 패턴(`--color-icon-default`)과 다른 이 화면 전용 값 |
+| `bg/scrim` (Figma 변수 `color/grey/84`) | `#d9d7d2` | `--color-bg-scrim` | 비활성 primary 버튼 배경(앱 전체). 최초 출처 2026-09 design-agent 사후검수, Figma MCP `get_design_context`(`Button/Pill` 인스턴스 `279:930`, fileKey `ltyPrCk8UT8DsB3tFuw7Sr`, 마이페이지 "풀이 내역 지우기" 버튼 비활성 배경). 2026-11-29 오너 결정으로 `Button primary` disabled 배경에 앱 전체 적용(`Button/Login` Disable variant, 연령 확인 `517:1209` "다음") — Figma `color/grey/84`(`#d9d7d2`)가 이 토큰에 대응한다. 비활성 글자는 `label/secondary`(`--color-label-secondary`, 클래스 `text-label-secondary`). pill 계열 비활성(`--color-icon-default`)과는 다른 값 |
 | (Popup 전용 ink, `label/primary`와 동일 베이스 `#232b38` 다른 알파) | `rgba(35,43,56,0.65)` | `--color-modal-subtitle` | 2026-08-01 `Popup/Register`·`Popup/Login`·`Popup/Emailcheck` 실측. `label-secondary`(`#3c3c43` 계열)와 베이스가 달라 별도 토큰 |
 | (Popup 전용 ink) | `rgba(35,43,56,0.12)` | `--color-modal-divider` | 위와 동일 출처, 팝업 내부 콘텐츠·버튼 영역 구분선 |
 | (Popup 전용 ink) | `rgba(35,43,56,0.14)` | `--color-modal-border` | 위와 동일 출처, 팝업 카드 외곽 보더 |
