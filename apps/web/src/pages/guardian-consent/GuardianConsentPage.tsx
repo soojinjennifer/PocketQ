@@ -9,7 +9,7 @@ import { PILL_TOUCH, TWO_COLUMN_EQUAL } from "../../shared/ui/page-shell/layoutS
 import { PublicPageShell } from "../../shared/ui/page-shell/PublicPageShell";
 
 /**
- * `/guardian-consent/:token`(로그인 없음, ViewportGuard 밖 — 휴대폰 허용, Q-O2). Figma `490:258`(동의), `490:308`/`490:329`(결과).
+ * `/guardian-consent/:token`(로그인 없음, ViewportGuard 밖 — 휴대폰 허용, Q-O2). Figma `490:264`(유력, 2026-11-29 재매핑)(동의), `507:3201`/`490:329`(결과).
  * 조립만 한다. 두 칸(결제 조건 → 동의) 그리드는 넓은 화면에서만 나란히, 휴대폰은 위아래.
  */
 export function GuardianConsentPage() {

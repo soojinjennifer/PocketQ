@@ -26,7 +26,7 @@ interface PenRailProps {
 }
 
 /**
- * Figma `Pen Rail`(node `42:159`) — `/solve/pencilcanvas`, `/solve/landscape` 좌측 필기 도구 레일.
+ * Figma `Pen Rail`(node `42:158`) — `/solve/pencilcanvas`, `/solve/landscape` 좌측 필기 도구 레일.
  * 펜/지우개는 `activeTool`과 비교해 활성 배경(`bg-fill-tint-brand`)을 표시하고 `onSelectTool`을 호출한다.
  * 순서(위→아래): 펜 → 지우개 → 구분선 → Undo → Redo → 구분선 → 전체삭제(오너 UX 결정 재구성 —
  * 이전엔 펜/지우개/구분선/새로고침(Undo)/구분선/취소(전체삭제)/구분선/사진 순서였고 카메라 진입

@@ -7,7 +7,7 @@ import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
 import { SettingsSection } from "../../shared/ui/settings-section/SettingsSection";
 
 /**
- * `/settings`(Figma `494:491`/`494:556`/`494:621` 요약부, Q-O10). 조립만 한다 — 구독·보호자 동의 섹션은 features/billing,
+ * `/settings`(Figma `494:491`/`507:2958`/`507:3368` 요약부, Q-O10). 조립만 한다 — 구독·보호자 동의 섹션은 features/billing,
  * 로그아웃은 features/auth(feature 간 직접 참조 금지 → 이 page에서 조합).
  * 결제 Phase 3-1의 구독 관리·결제 내역·카드 변경 행(BILL-10C/10D)도 `BillingSettingsSections`가 그린다(헤더는 2단계 그대로, DN-1).
  */

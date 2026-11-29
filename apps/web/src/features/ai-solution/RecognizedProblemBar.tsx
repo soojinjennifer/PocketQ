@@ -14,7 +14,7 @@ interface RecognizedProblemBarProps {
 }
 
 /**
- * Figma `RecognizedProblemBar`(`39:37~39:41`) — Result Panel Body 최상단, 인식된 문제 원문을
+ * Figma `RecognizedProblemBar`(`254:60`) — Result Panel Body 최상단, 인식된 문제 원문을
  * 보여주는 바. "인식됨" 배지는 비상호작용 표시 배지, "수정"은 텍스트 링크다.
  */
 export function RecognizedProblemBar({

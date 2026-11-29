@@ -14,7 +14,7 @@ interface GuardianDecisionFormProps {
   onDecide: (decision: "approve" | "decline", guardianNameConfirm: string) => void;
 }
 
-/** 미성년자 계약 안내 + 보호자 이름 재입력 + 동의/거절(Figma `490:258` 오른쪽, Q-O4). 페이지 h1은 결제 조건 카드 하나 — 여기는 h2. 이름을 입력해야 두 버튼이 켜진다. */
+/** 미성년자 계약 안내 + 보호자 이름 재입력 + 동의/거절(Figma `490:264`(유력, 2026-11-29 재매핑) 오른쪽, Q-O4). 페이지 h1은 결제 조건 카드 하나 — 여기는 h2. 이름을 입력해야 두 버튼이 켜진다. */
 export function GuardianDecisionForm({
   minorContractNotice,
   deciding,

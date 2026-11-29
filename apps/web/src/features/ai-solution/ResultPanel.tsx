@@ -44,7 +44,7 @@ interface ResultPanelProps {
 }
 
 /**
- * Figma `Result Panel`(`39:28~39:65`, `docs/COMPONENT_MAP.md` §2) — Header(제목/카테고리
+ * Figma `Result Panel`(`174:639`, 현행 `253:53`, `docs/COMPONENT_MAP.md` §2) — Header(제목/카테고리
  * 배지) + Body(인식된 문제 바 + 개념/풀이 카드 + 최종 답 + 후속 질문 콘텐츠) + Footer(후속 질문
  * 입력, 있을 때만) 3블록. Figma 원안에는 헤더에 "새 문제" 배지도 있지만, 하단 `ActionBar`(RESULT
  * 상태)에 이미 동작하는 "새 문제 풀기" 버튼이 있어 기능이 중복되고 이 배지는 `onClick`이 연결된 적

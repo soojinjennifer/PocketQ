@@ -7,8 +7,8 @@ import type { ReactNode } from "react";
  *  `"tint-red"`(신규, `Solve/Work Line` `248:53` 실측) — "막힌 지점" 판정 배지. `--color-accent-red`/
  *  `--color-fill-tint-red`(2026-09-05 추가 토큰) 사용. */
 type BadgeVariant = "tint-blue" | "tint-blue-flat" | "tint-green" | "tint-red" | "outline";
-/** `"pill"`(기본): 카테고리/"새 문제"(Figma `39:33`/`39:35`) — 완전 라운드, 13px/590.
- *  `"chip"`: "인식됨"(Figma `39:39`) — 사각 chip(`rounded-[6px]`), 11px/Regular.
+/** `"pill"`(기본): 카테고리/"새 문제"(Figma `253:67`) — 완전 라운드, 13px/590.
+ *  `"chip"`: "인식됨"(Figma `39:39` (확인 필요: `254:61` 또는 `310:1498`, 2026-11-29)) — 사각 chip(`rounded-[6px]`), 11px/Regular.
  *  `"tag"`(신규, Figma `174:618~625` 해시태그 pill): 완전 라운드, `px-[11px] py-[5px]`,
  *  12px/590(Caption 1 Semibold).
  *  `"footnote"`(신규, Figma `174:614` 제안 질문 pill): 완전 라운드, `px-[14px] py-[7px]`,

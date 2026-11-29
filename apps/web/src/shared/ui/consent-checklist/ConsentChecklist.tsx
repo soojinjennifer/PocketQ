@@ -16,7 +16,7 @@ interface ConsentChecklistProps<K extends string> {
   /** sr-only fieldset 이름(예: "가입 동의 (모두 필수)"). */
   legend: string;
   /**
-   * boxed(기본): 흰 카드 + 구분선(가입 동의 — 기존 DOM 그대로). plain: 배경·구분선 없는 행(구독 신청 `489:209`, 흰 카드 안).
+   * boxed(기본): 흰 카드 + 구분선(가입 동의 — 기존 DOM 그대로). plain: 배경·구분선 없는 행(구독 신청 `504:1377`, 흰 카드 안).
    */
   variant?: "boxed" | "plain";
   /** 제출 중에는 체크박스를 비활성화한다. 문서 링크는 계속 열 수 있다. */

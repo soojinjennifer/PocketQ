@@ -17,7 +17,7 @@ export type PaymentResultViewProps =
   | { kind: "failure"; title: string; message: string; actionLabel: string; onAction: () => void };
 
 /**
- * 결제 결과(L1 §4.1 표, Figma `490:364` 처리 중 / `490:384` 성공 / `490:411` 실패).
+ * 결제 결과(L1 §4.1 표, Figma `504:2654`(유력, 2026-11-29 재매핑) 처리 중 / `490:384` 성공 / `490:411` 실패).
  * - processing: 카드 루트 한 곳만 `role="status" aria-live="polite"`(재조회 때 다시 알리지 않는다), 비활성 버튼(D-8).
  * - success: 모달 "Basic 구독이 시작되었어요" → "문제 풀기".
  * - failure: 모달 + 서버 실패 문구 → 다시 시도. 아이콘은 기존 error(주황 "!") — Figma는 brand "!"(D-5), 취소 경로 없음(D-9).

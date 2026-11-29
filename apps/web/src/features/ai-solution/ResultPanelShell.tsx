@@ -20,7 +20,7 @@ interface ResultPanelShellProps {
  * 스트리밍 텍스트/Spinner)과 완료 후(`ResultPanel`) 콘텐츠가 이 셸 안에서 전환되며, 항상 같은
  * DOM 요소를 유지한다(오너 iPad 실사용 중 발견: 로딩 박스와 완료 후 Result Panel이 서로 다른
  * 위치·스타일에 각각 마운트되어 "다른 곳에서 갑자기 나타나는" 것처럼 보이던 문제 수정,
- * 2026-08-14). Figma(`38:21`/`39:28`)에는 애초에 "Result Panel이 없는 상태"가 정의돼 있지
+ * 2026-08-14). Figma(`38:21`/`174:639`)에는 애초에 "Result Panel이 없는 상태"가 정의돼 있지
  * 않다 — ProblemCard/ActionBar/Result Panel이 한 프레임에 항상 함께 배치돼 있으므로, 로딩
  * 단계부터 이 셸을 정식 Result Panel과 동일한 위치·폭·스타일로 노출한다.
  *

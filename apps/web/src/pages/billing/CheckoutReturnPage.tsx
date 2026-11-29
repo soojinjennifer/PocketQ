@@ -11,7 +11,7 @@ interface CheckoutReturnPageProps {
 }
 
 /**
- * `/billing/checkout/success|fail`(Figma `490:364` 처리 중 / `490:384` 성공 / `490:411` 실패). 조립만 한다 —
+ * `/billing/checkout/success|fail`(Figma `504:2654`(유력, 2026-11-29 재매핑) 처리 중 / `490:384` 성공 / `490:411` 실패). 조립만 한다 —
  * confirm 1회·processing 재확인은 `useCheckoutReturn`.
  */
 export function CheckoutReturnPage({ mode }: CheckoutReturnPageProps) {

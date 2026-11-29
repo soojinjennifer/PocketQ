@@ -32,7 +32,7 @@ export const INLINE_LINK_TOUCH = "inline-flex min-h-11 items-center -my-3";
 export const WIDE_CONTENT = "w-full max-w-[1040px]";
 
 /**
- * 같은 폭 두 칸(Figma 8A `Cards` 512 + 16 + 512, 보호자 동의 `490:258`). `lg`(1024) 미만은 1열 — DOM 순서가 읽기 순서다.
+ * 같은 폭 두 칸(Figma 8A `Cards` 512 + 16 + 512, 보호자 동의 `490:264`(유력, 2026-11-29 재매핑)). `lg`(1024) 미만은 1열 — DOM 순서가 읽기 순서다.
  * 카드 높이는 각자(`items-start`).
  */
 export const TWO_COLUMN_EQUAL = `grid ${WIDE_CONTENT} grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start`;

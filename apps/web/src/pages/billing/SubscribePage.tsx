@@ -11,7 +11,7 @@ import { LoadingMark } from "../../shared/ui/loading-mark/LoadingMark";
 import { AppPageShell } from "../../shared/ui/page-shell/AppPageShell";
 
 /**
- * `/billing/subscribe`(Figma `517:1209` 연령 / `489:178`·`489:219` 신청 / `489:290` 보호자 입력 / `489:328` 대기 / `491:553` 다른 결제사).
+ * `/billing/subscribe`(Figma `517:1209` 연령 / `504:968`·`504:1562` 신청 / `507:3062` 보호자 입력 / `489:328` 대기 / `491:553` 다른 결제사).
  * 조립만 한다 — `useSubscribeFlow().view`(서버 미리보기 판정)로 features/billing 컴포넌트를 고른다.
  */
 export function SubscribePage() {

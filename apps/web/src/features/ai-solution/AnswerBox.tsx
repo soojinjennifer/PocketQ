@@ -4,7 +4,7 @@ interface AnswerBoxProps {
   answerMd: string;
   /**
    * `"resume"`(신규, Figma `255:96` 이어풀기 최종 답 배너 실측) — `"default"`(V1.0 solve 결과,
-   * `39:50~39:51`)와 배경/모서리/그림자/텍스트 색상이 다르다. 기존 `"default"` 사용처(Result
+   * `39:50~39:51` 없는 노드 → `255:96` 유력, 2026-11-29 재매핑)와 배경/모서리/그림자/텍스트 색상이 다르다. 기존 `"default"` 사용처(Result
    * Panel/스트리밍 중간 표시)는 전혀 건드리지 않는다. @default "default"
    */
   tone?: "default" | "resume";
@@ -14,7 +14,7 @@ interface AnswerBoxProps {
  * Figma `AnswerBox` — "최종 답 · {answerMd}" 형태의 한 줄 강조 배너.
  * `answerMd`가 여러 줄/수식을 포함할 수 있어 한 줄에 억지로 맞추지 않고 자연스럽게 줄바꿈한다.
  *
- * 참고(수정 범위 아님, 기록만): 이 컴포넌트가 원래 인용하던 Figma 노드(`39:50`~`39:51`)는
+ * 참고(수정 범위 아님, 기록만): 이 컴포넌트가 원래 인용하던 Figma 노드(`39:50`~`39:51`, → `255:96` 유력, 2026-11-29 재매핑)는
  * design-agent 조회 결과 파일에 존재하지 않는 노드였다(`ActionBar`가 무효 노드를 인용했던 사례와
  * 동일 패턴, `docs/PROJECT_STATUS.md` 참고) — 이번 작업 범위가 아니라 노드 인용만 제거하고 실제
  * 수정은 하지 않는다.

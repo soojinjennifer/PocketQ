@@ -17,7 +17,7 @@ interface GuardianRevokeViewProps {
   flow: RevokeFlow;
 }
 
-/** 철회 화면 본문(Figma `490:343`). 철회 전 안내 카드 → (확인 모달) → 철회 완료. */
+/** 철회 화면 본문(Figma `490:349`). 철회 전 안내 카드 → (확인 모달) → 철회 완료. */
 export function GuardianRevokeView({ flow }: GuardianRevokeViewProps) {
   const titleId = useId();
   const { state } = flow;

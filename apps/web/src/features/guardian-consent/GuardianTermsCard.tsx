@@ -16,7 +16,7 @@ interface GuardianTermsCardProps {
   view: GuardianConsentView;
 }
 
-/** 보호자에게 보여 주는 결제 조건(Figma `490:258` 왼쪽, L1 §4.5 4단계). 모든 값은 서버 응답 그대로. 약관 버전은 화면에 없고 서버 기록만. 미성년자 계약 안내는 동의 카드(`GuardianDecisionForm`). */
+/** 보호자에게 보여 주는 결제 조건(Figma `490:264`(유력, 2026-11-29 재매핑) 왼쪽, L1 §4.5 4단계). 모든 값은 서버 응답 그대로. 약관 버전은 화면에 없고 서버 기록만. 미성년자 계약 안내는 동의 카드(`GuardianDecisionForm`). */
 export function GuardianTermsCard({ view }: GuardianTermsCardProps) {
   const titleId = useId();
   const student = [view.studentNickname, view.studentEmailMasked].filter(Boolean).join(" · ");

@@ -15,7 +15,7 @@ interface CheckoutStepProps {
   onStepChanged: () => void;
 }
 
-/** 구독 신청(Figma `489:178`/`489:219`) — 고지 + 동의 두 개 + "동의하고 카드 등록·결제하기". */
+/** 구독 신청(Figma `504:968`/`504:1562`) — 고지 + 동의 두 개 + "동의하고 카드 등록·결제하기". */
 export function CheckoutStep({ preview, onStepChanged }: CheckoutStepProps) {
   const titleId = useId();
   const hintId = useId();

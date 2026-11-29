@@ -7,7 +7,7 @@ interface BackLinkProps {
   label: string;
 }
 
-/** Figma `494:505` 뒤로 가기 링크(설정 화면 "마이페이지") — 15/20 Semibold secondary, 위아래 10px로 44px. */
+/** Figma `501:7796`(유력, 2026-11-29 재매핑, Figma에는 아이콘 있음) 뒤로 가기 링크(설정 화면 "마이페이지") — 15/20 Semibold secondary, 위아래 10px로 44px. */
 export function BackLink({ to, label }: BackLinkProps) {
   return (
     <Link

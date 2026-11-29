@@ -54,7 +54,7 @@ interface GuardianResultViewProps {
   action?: ReactNode;
 }
 
-/** 보호자 화면 결과(Figma `490:308` 완료 / `490:329` 거절 / `490:343` 철회, 만료·잘못된 링크). 카드 폭 560px까지. */
+/** 보호자 화면 결과(Figma `507:3201` 완료 / `490:329` 거절 / `490:349` 철회, 만료·잘못된 링크). 카드 폭 560px까지. */
 export function GuardianResultView({
   result,
   studentNickname = null,

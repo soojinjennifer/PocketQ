@@ -21,7 +21,7 @@ const ROWS: readonly ConsentChecklistRow<keyof CheckoutConsentState>[] = [
   },
 ];
 
-/** 구독 동의 두 항목(L1 §4.2) — 미리 체크하지 않는다. 표시부는 shared `ConsentChecklist` plain(Figma `489:209`). */
+/** 구독 동의 두 항목(L1 §4.2) — 미리 체크하지 않는다. 표시부는 shared `ConsentChecklist` plain(Figma `504:1377`). */
 export function CheckoutConsentList({
   value,
   onChange,

@@ -30,7 +30,7 @@ const LABEL_COLOR: Record<ResultCardKind, string> = {
 };
 
 /**
- * Figma `Result Card`(`39:42` concept / `39:46` steps variant, `docs/COMPONENT_MAP.md` §1) —
+ * Figma `Result Card`(`36:12` concept / `36:16` steps variant, 세트 `36:20`, `docs/COMPONENT_MAP.md` §1) —
  * 라벨(캡션, Figma 실측 Caption Semibold 12/16/590, purple/orange 강조색) + 선택적 제목(`title`,
  * 15px/20/590) + 본문 3단 구조. `Solution`(`conceptMd`/`solutionMd`)은 본문 텍스트뿐이라 이 두
  * 호출부는 `title`을 전달하지 않아 기존 2단 레이아웃 그대로 유지된다. `title`은 `Diagnosis.

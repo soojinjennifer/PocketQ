@@ -19,7 +19,7 @@ interface HistoryRowProps {
 }
 
 /**
- * Figma `4 · MyPage` History Row(컴포넌트 `36:2`, 목록 컨테이너 `40:67`) 실측 스타일.
+ * Figma `4 · MyPage` History Row(컴포넌트 `36:2`, 목록 컨테이너 `279:1112`(유력, 2026-11-29 재매핑)) 실측 스타일.
  * 높이 78px, `bg-bg-elevated` + 하단 separator, 좌측 Thumb(120×52, 아래 확대 근거 참고) + 문제 텍스트
  * 1줄 truncate + meta 행(개념 태그 chip + 날짜) + 우측 chevron 구성이다.
  *

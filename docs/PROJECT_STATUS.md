@@ -129,7 +129,7 @@ plan-agent(구조 분석) → development-agent(구현) → design-agent(Figma �
 
 ### 3.7 6단계 마무리 — Result Panel 정식 Figma UI + 리사이즈 + 스트리밍 폴리싱 (2026-08-14~15, 미커밋)
 
-§3.5에서 "최소 결과 표시"로 남겨뒀던 부분을 정식 Figma UI로 교체. plan-agent → design-agent(Figma `39:28~39:65`, `174:*` 컴포넌트 갤러리 실측) → development-agent(구현) → design-agent(사후검수) 사이클을 여러 라운드 반복.
+§3.5에서 "최소 결과 표시"로 남겨뒀던 부분을 정식 Figma UI로 교체. plan-agent → design-agent(Figma `39:28~39:65` (→ `174:639`, 현행 `253:53`, 2026-11-29 재매핑), `174:*` 컴포넌트 갤러리 실측) → development-agent(구현) → design-agent(사후검수) 사이클을 여러 라운드 반복.
 
 - **정식 Result Panel 구현**: `RecognizedProblemBar`, `ResultCard`(concept/steps 2 variant), `AnswerBox`, 공용 `Badge`(pill/chip/tag/footnote/outline 5개 size, tint-blue/tint-green/outline 3개 variant) 신규. KaTeX(`katex` 패키지 신규 설치, `shared/lib/katex/renderMathText.tsx`) — 실제 라이브 OpenAI 응답이 `\( \)`/`\[ \]` 구분자를 쓰는 것을 확인하고 그 형식에 맞춤, 변환 실패 시 원문 폴백.
 - **레이아웃 대전환**: 처음엔 ProblemCard와 같은 좌측 컬럼에 이어붙이는 방식이었다가 → design-agent가 Figma를 재실측해 "우측 420px 독립 도킹 패널"이 원안임을 확인 → 다시 실사용 중 "ProblemCard/ActionBar가 계속 왼쪽으로 밀려 있다" 지적 받고 재실측한 결과 Figma 자체가 **겹침을 z-index로 해결하는 구조**(예약 공간 없음)임을 확인 → 최종적으로 ProblemCard/ActionBar는 화면 전체 폭 기준 정상 중앙정렬, `ResultPanelShell`이 `z-20`으로 그 위에 얹혀 필요하면 겹치는 방식으로 정착(`SolveLandscapePage.tsx`).
@@ -280,14 +280,14 @@ Stage 3에서 발견된 저조한 승인률(§3.14 "결함 수정 후 결과가 
 
 1~2단계 구현 완료 후 오너가 3단계(`WorkLineEditor`)를 "임시값으로 우선 구현" 방향으로 승인해 development-agent가 3단계까지 진행했다(각 단계 게이트를 내가 직접 재검증 — typecheck/lint/test/build 전부 통과, 최종 361개 테스트). 이어서 CLAUDE.md 표준 절차대로 1~2단계에 대한 design-agent 사후검수를 진행한 결과 **P0(즉시 수정) FAIL 2건**이 나왔다.
 
-- **결함 원인**: development-agent가 (앞선 세션에서 이미 존재하던, 이번 세션이 만든 것이 아닌) 코드 주석의 Figma node-id(`38:48`/`127:452`)를 근거로 ActionBar 구조를 재해석했는데, 이 두 node-id는 Figma MCP로 조회하면 **파일에 존재하지 않는 노드**였다. `WorkLineList`도 코드 작성 시점(design-agent의 WORK-2/3 조회와 병행 진행)에는 `Solve/Work Line`(`248:53`) 실측값이 아직 `docs/COMPONENT_MAP.md`에 반영되기 전이라, 다른 근거(신뢰도 표시 개념)로 임의 설계됐다.
+- **결함 원인**: development-agent가 (앞선 세션에서 이미 존재하던, 이번 세션이 만든 것이 아닌) 코드 주석의 Figma node-id(`38:48`/`127:452`, → `260:101`, 2026-11-29 재매핑)를 근거로 ActionBar 구조를 재해석했는데, 이 두 node-id는 Figma MCP로 조회하면 **파일에 존재하지 않는 노드**였다. `WorkLineList`도 코드 작성 시점(design-agent의 WORK-2/3 조회와 병행 진행)에는 `Solve/Work Line`(`248:53`) 실측값이 아직 `docs/COMPONENT_MAP.md`에 반영되기 전이라, 다른 근거(신뢰도 표시 개념)로 임의 설계됐다.
 - **ActionBar 결함**: "독립 버튼 3개 + gap"이 아니라 실제로는 "세그먼트 컨트롤 1개"(컨테이너 `gap-[2px] p-[6px]` + divider 2개, 코드는 `gap-[10px] p-[10px]`로 임의 재해석)였다. 색상도 "고정 3색"이 아니라 "그 단계의 주 행동 1개만 `bg-brand-deep` 강조, 나머지는 배경 없는 텍스트"인데, 코드는 3개 버튼에 `pill-dark`/`pill-glass`/`pill-primary`를 단계 무관하게 고정 배정했고 강조색도 틀렸다(`--color-brand` vs 실제 `--color-brand-deep`). 그림자도 `Elevation/Tab Pill`(2겹, `NavTabBar`가 이미 쓰는 값)을 잘못 갖다 썼고 실제는 `Elevation/Floating Bar`(3겹+inset 2겹, `docs/DESIGN_SYSTEM.md` §4)였다.
 - **WorkLineList 결함**: 줄번호를 배지로 잘못 표현(실제는 순수 텍스트), 판정 배지 라벨이 "확인됨"(실제는 "확인")·크기가 안 맞음(`chip` 11px Regular vs 실제 999px pill `px-[8px] py-[2px]` 11px Semibold), 무엇보다 **Figma에 없는 "신뢰도 낮음"(`isLowConfidence`) 개념을 임의로 추가**했었다 — 이 심볼이 실제 표현하는 것은 "인식 신뢰도"가 아니라 "정답 판정(확인/막힌 지점)"이다.
 - **수정**: design-agent가 Figma MCP로 재조회한 정확한 실측값(node `256:405`/`249:69`/`260:92`/`260:101`, `248:53`)을 그대로 development-agent에게 프롬프트로 전달해(development-agent는 Figma MCP 접근 권한이 없음) `ActionBar.tsx`/`WorkLineList.tsx`(+테스트)를 전면 재작성, `ResumeModeBar.tsx`의 컨테이너 톤도 연쇄 반영, 페이지 2곳의 잘못된 node-id 주석도 정정. **신규 디자인 토큰 2개**(`--color-accent-red #c97b6e`/`--color-fill-tint-red rgba(201,123,110,0.2)`, 둘 다 Figma 실측값 근거, `docs/DESIGN_TOKEN_MAP.md` 갱신)와 **`Badge` 신규 variant/size**(`tint-red`/`judgment`)를 추가했다 — 임의 색상이 아니라 Figma 실측값이므로 `.claude/rules/frontend.md` §3.3 규칙 위반 아님.
 - **재검증**: 내가 직접 typecheck/lint/test(361개)/build를 재실행해 전부 통과 확인, 변경 파일(`ActionBar.tsx`/`WorkLineList.tsx`/`Badge.tsx`/`theme.css`/`tokens.css`)을 직접 읽어 프롬프트로 전달한 실측값과 일치하는지 대조 확인했다.
 - **교훈**: 코드 주석에 있는 Figma node-id를 그대로 신뢰하지 말고, 화면 구현 작업마다 design-agent가 실제로 조회한 실측값을 development-agent 프롬프트에 직접 명시해서 전달해야 한다(development-agent는 Figma MCP 접근 권한이 없어 스스로 검증 불가) — 이번 work-order 4단계 이후 착수 시에도 동일 원칙 적용 필요.
-- **재검수 결과(같은 날, 2회차 design-agent)**: 위 P0 수정 2건은 Figma MCP 재조회로 실제 일치를 확인(PASS). 다만 (a) `ActionBar.tsx` 세그먼트 텍스트가 `15px/20px`(근사 토큰)인데 실제 Figma 실측은 `14px/leading-normal`(P2), (b) 3단계 `WorkLineEditor.tsx`가 줄번호를 다시 `Badge`로 렌더링해 방금 고친 원칙을 재도입한 회귀(P1), (c) 편집 `<input>`이 `outline-none`만 있고 대체 포커스 스타일이 없는 접근성 결함(P1), (d) `WorkLineEditor.tsx`가 인용한 `RecognizedProblemBar`(Figma `39:39`)도 존재하지 않는 노드(P2, 인용만 정정 필요, 동작 변경 없음)를 추가로 발견 — development-agent에 즉시 수정 지시함.
-- **P1/P2 수정 완료 및 재검증(2026-09-05)**: `WorkLineEditor.tsx` 줄번호를 `WorkLineList.tsx`와 동일한 순수 텍스트 패턴(`<span className="text-label-tertiary w-[16px] shrink-0 text-[11px] font-bold">`)으로 교체(편집/비편집 두 상태 모두), 편집 `<input>`에 `focus-visible:ring-brand ring-2 ring-offset-2` 추가, 잘못된 `39:39` 노드 인용 문구 정정(동작 변경 없음). `ActionBar.tsx` 세그먼트 텍스트를 `text-[14px] leading-[normal]`로 정정. 내가 직접 diff를 읽고 typecheck/lint/test(361개)/build를 재검증해 전부 통과 확인 — 지시한 4개 항목 외 다른 파일은 손대지 않았음도 함께 확인. `RecognizedProblemBar` 라벨 불일치·`Badge` `chip` size 불일치·`elevatedCardStyle.ts` 중복 3건은 의도대로 이번 범위에서 제외되고 `docs/FRONTEND_IMPLEMENTATION_PLAN.md` §7에 백로그로 기록됨.
+- **재검수 결과(같은 날, 2회차 design-agent)**: 위 P0 수정 2건은 Figma MCP 재조회로 실제 일치를 확인(PASS). 다만 (a) `ActionBar.tsx` 세그먼트 텍스트가 `15px/20px`(근사 토큰)인데 실제 Figma 실측은 `14px/leading-normal`(P2), (b) 3단계 `WorkLineEditor.tsx`가 줄번호를 다시 `Badge`로 렌더링해 방금 고친 원칙을 재도입한 회귀(P1), (c) 편집 `<input>`이 `outline-none`만 있고 대체 포커스 스타일이 없는 접근성 결함(P1), (d) `WorkLineEditor.tsx`가 인용한 `RecognizedProblemBar`(Figma `39:39` (확인 필요: `254:61` 또는 `310:1498`, 2026-11-29))도 존재하지 않는 노드(P2, 인용만 정정 필요, 동작 변경 없음)를 추가로 발견 — development-agent에 즉시 수정 지시함.
+- **P1/P2 수정 완료 및 재검증(2026-09-05)**: `WorkLineEditor.tsx` 줄번호를 `WorkLineList.tsx`와 동일한 순수 텍스트 패턴(`<span className="text-label-tertiary w-[16px] shrink-0 text-[11px] font-bold">`)으로 교체(편집/비편집 두 상태 모두), 편집 `<input>`에 `focus-visible:ring-brand ring-2 ring-offset-2` 추가, 잘못된 `39:39` (확인 필요: `254:61` 또는 `310:1498`, 2026-11-29) 노드 인용 문구 정정(동작 변경 없음). `ActionBar.tsx` 세그먼트 텍스트를 `text-[14px] leading-[normal]`로 정정. 내가 직접 diff를 읽고 typecheck/lint/test(361개)/build를 재검증해 전부 통과 확인 — 지시한 4개 항목 외 다른 파일은 손대지 않았음도 함께 확인. `RecognizedProblemBar` 라벨 불일치·`Badge` `chip` size 불일치·`elevatedCardStyle.ts` 중복 3건은 의도대로 이번 범위에서 제외되고 `docs/FRONTEND_IMPLEMENTATION_PLAN.md` §7에 백로그로 기록됨.
 - **신규 발견 백로그(이번 범위 밖, 별도 처리 필요)**: `RecognizedProblemBar.tsx`의 배지 라벨이 "인식됨"인데 Figma 실측은 "인식된 문제"(기존 컴포넌트의 기존 결함, 이번 세션이 만든 것 아님); `shared/ui/badge/Badge.tsx`의 `chip` size가 `rounded-[6px]`/`font-normal`인데 실제 사용처(`254:61`) 실측은 `rounded-[8px]`/`font-[590]`(기존 부채); `elevatedCardStyle.ts`가 `features/ai-solution`과 `features/work-input`에 중복 존재(feature 간 직접 참조 금지 규칙 때문에 불가피했으나 `.claude/rules/frontend.md` §2 "3회 이상 반복 시 공통 컴포넌트로 분리" 기준 충족 — `shared/ui` 승격 검토 필요).
 
 ### 3.18 Solve v2.0 4단계(WORK/DIAG 백엔드 연동) — 4a-1 완료 (2026-09-05, 미커밋)
@@ -322,7 +322,7 @@ Stage 3에서 발견된 저조한 승인률(§3.14 "결함 수정 후 결과가 
   - 2차: 위 4건 PASS 확인, 그러나 새 P0 발견 — DIAG 결과 화면에 후속 질문(ChatFooter/제안 질문)이 전혀 없었음(`diagnose()`가 `fetchSuggestedQuestions` 미호출 + 페이지에 `ChatFooter` 자체가 없었음) → 수정.
   - 3차: ChatFooter mount는 PASS, 그러나 `hashtags={diagnosis.relatedConcepts}`가 Figma 실제 문구(고정 질문 카테고리 프리셋으로 추정)와 다르고 `DiagnosisCard`와 콘텐츠 중복 → `hashtags={[]}`로 교체, 코드에 "결정 필요" 주석 명시(정확한 프리셋 확정 전까지).
 - **stage-qa-agent 최종 검증**: **STAGE PASS**. 회귀 파일 전수(`WorkLineEditor`/`ResumeModeBar`/`ResumeResultCard`/`HandwritingCanvas`/`PenRail`/`ResultPanel`/`ResultPanelShell`/`useDrawingStrokes`/`stubCasVerification`/`ChatFooter`/api 라우터 전체/`docs/**`) diff 0 확인, `submitProblem`/`resumeFromHistory` byte 단위 무변경 확인, `problemInputFlow.test.tsx`(8재작성/3무변경)·`cameraFlow.test.tsx`(1재작성/3무변경) 정확히 일치 확인, WORK 캔버스 필기 유실 회귀 없음(재현 테스트로 직접 확인), `isBusy` 상호배제·"봐 주세요" 2단계 동작 정확성 확인. 게이트: typecheck/lint 전체, api 288개(무변경)/web 379개(371+8), build 성공.
-- **남은 "결정 필요" 항목(4건, 블로킹 아님, 전부 코드에 주석 명시)**: (1) DIAG Header 토픽 배지(`Diagnosis`에 대응 필드 없음), (2) ChatFooter 해시태그 pill 정확한 문구/데이터 모델, (3) WORK 캔버스 빈 상태 힌트(Figma `242:528`, 이번 범위 제외), (4) `ResumeModeBar`/`ResumeResultCard` 미마운트(RESUME 백엔드 없음, 의도적). 추가로 iPad 실기기(1194×834 가로/Split View) 렌더 미검증(코드/Figma 실측 대조만 수행) — 다음 실기기 테스트 시 확인 필요.
+- **남은 "결정 필요" 항목(4건, 블로킹 아님, 전부 코드에 주석 명시)**: (1) DIAG Header 토픽 배지(`Diagnosis`에 대응 필드 없음), (2) ChatFooter 해시태그 pill 정확한 문구/데이터 모델, (3) WORK 캔버스 빈 상태 힌트(Figma `242:528`, 이번 범위 제외 (→ `528:981`(사진 경로 `267:607`)·`528:984`(필기 경로 `365:1275`), 2026-11-29 재매핑)), (4) `ResumeModeBar`/`ResumeResultCard` 미마운트(RESUME 백엔드 없음, 의도적). 추가로 iPad 실기기(1194×834 가로/Split View) 렌더 미검증(코드/Figma 실측 대조만 수행) — 다음 실기기 테스트 시 확인 필요.
 - **다음**: work-order 5단계(RESUME 백엔드 연동) 이후 착수 여부 오너 확인 필요. 4b까지 전부 미커밋 상태.
 
 ### 3.21 Solve v2.0 4b 정정 — ActionBar 4-way 상태표 + 개념설명/관련개념 카드 + ResultPanel V2 (2026-09-06, 계획 승인, 미착수)
@@ -341,7 +341,7 @@ Stage 3에서 발견된 저조한 승인률(§3.14 "결함 수정 후 결과가 
 
 **추가 발견 — 캔버스 상단 "인식됨" 칩이 잘못된 컴포넌트를 재사용 중**: `SolvePencilcanvasPage.tsx`가 `/solve/landscape` 결과 패널 전용 컴포넌트(`RecognizedProblemBar`, 불투명 카드+"수정" 버튼)를 캔버스 상단(글래스 pill, 수정 버튼 없음, Figma `Solve/Recognized Chip` `250:56`)에 잘못 재사용하고 있었다.
 
-**추가 발견 — INPUT/WORK 캔버스 빈 상태 힌트, 로딩 마크 배치 모두 실측과 다르거나 미구현**: 로딩 마크는 카드로 감싸져 있는데 Figma는 배경 없는 순수 마크(투명, 화면 정중앙)이고, 두 캔버스의 빈 상태 안내 문구(Figma `260:454`/`242:528`)는 전혀 구현되지 않았다.
+**추가 발견 — INPUT/WORK 캔버스 빈 상태 힌트, 로딩 마크 배치 모두 실측과 다르거나 미구현**: 로딩 마크는 카드로 감싸져 있는데 Figma는 배경 없는 순수 마크(투명, 화면 정중앙)이고, 두 캔버스의 빈 상태 안내 문구(Figma `260:454`/`242:528` (→ `528:981`(사진 경로 `267:607`)·`528:984`(필기 경로 `365:1275`), 2026-11-29 재매핑))는 전혀 구현되지 않았다.
 
 **추가 발견(2차 조사) — "개념설명" 해시태그 + "관련개념" 카드**: 후속 질문 입력창 위 해시태그 pill은 `["#개념설명"(고정), 관련개념 태그(가변), "#비슷한 문제"(고정)]` 4-패턴인데(V1.0 old/V2 공통, 신규 스펙 아님), 지금까지 이 패턴이 정확히 구현된 적이 없었다. "개념설명" 선택 시 나타나는 "관련개념" 카드는 새 컴포넌트가 아니라 기존 `ResultCard`(`kind="concept"`) 재사용이면 되지만, **`Diagnosis` 타입에 개념 설명 본문 텍스트가 없어 백엔드 확장이 필요**하다는 것도 확인됐다(`relatedConcepts`는 이름만 있음).
 
@@ -401,7 +401,7 @@ plan-agent가 (1)(2) 구현 계획을 수립하며 신규로 발견한 점: `sub
 - 회귀/신규 테스트: `resumeProblem.test.ts`/`useResumeStream.test.tsx`(신규, FakeAdapter와 동일한 SSE 프레이밍으로 실제 스트리밍→상태 반영 검증), `ResumeModeBar.test.tsx`/`ResumeResultCard.test.tsx`/`AnswerBox.test.tsx`(변경사항 반영 갱신), `problemInputFlow.test.tsx`에 실제 라우터+`ProblemInputProvider` 통합 E2E 2건 추가(진단 성공→모드 선택→스트리밍→결과 카드 / `isMethodApplicable=false`→비활성+안내 문구). 기존 `diagnoseProblem` mock에 `identifiedMethod`/`isMethodApplicable`/`methodApplicabilityNote` 필드 보강(누락 시 `ownModeDisabled`가 항상 `true`가 되는 문제 수정).
 
 **백로그(이번 범위 아님, 기록만)**:
-- `AnswerBox.tsx`가 원래 인용하던 Figma 노드(`39:50`~`39:51`)가 design-agent 조회 결과 파일에 존재하지 않는 노드였다(`ActionBar`가 무효 노드를 인용했던 §3.17 사례와 동일 패턴) — 노드 인용만 제거했고 실제 동작/스타일 수정은 하지 않았다.
+- `AnswerBox.tsx`가 원래 인용하던 Figma 노드(`39:50`~`39:51`, → `255:96` 유력, 2026-11-29 재매핑)가 design-agent 조회 결과 파일에 존재하지 않는 노드였다(`ActionBar`가 무효 노드를 인용했던 §3.17 사례와 동일 패턴) — 노드 인용만 제거했고 실제 동작/스타일 수정은 하지 않았다.
 
 **stage-qa-agent 최종 회귀 테스트에서 HIGH 2건 발견 → 수정 → 재검증 STAGE PASS (2026-09-07)**:
 RESUME-1~3(생성/연속성/무엇을·왜 서술)은 실제 라이브 OpenAI 어댑터 직접 호출로 검증까지 통과했으나, RESUME-4/5(둘 다 PRD P0)에서 구체적 결함이 발견됐다.
@@ -760,7 +760,7 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - 비활성 primary 영향 화면 11곳: `LoginPage`, `RegisterPage`, `SignupConsentGate`, `GradeSetupPage`, `GuardianDecisionForm`, `GuardianRequestForm`, `CheckoutStep`, `RetryPaymentCard`, `PaymentResultView`, `AgeDeclarationFields`, `SubscriptionRequiredModal`.
 - 디자인 사후 검수 MEDIUM 해소: 저장 중 "다음"·X가 비활성이 되어 포커스가 body로 빠지던 문제 — 저장 실패(오류 표시) 뒤 `AgeDeclarationFields`가 "다음"으로 포커스를 되돌린다(페이지 연령 단계·팝업 공통). 단위 테스트 `AgeDeclarationDialog.test.tsx`(실패 → 포커스 복귀, 409 미성년→성인 서버 문구·이동 없음)·`AgeDeclarationStep.test.tsx`(실패 → 포커스 복귀).
 - 테스트: 단위(PanelDialog·AgeDeclarationDialog·모달 단계 전환·blocker별 바로 이동) + 통합 `apps/web/src/app/ageDeclarationPopup.integration.test.tsx`(상태 있는 가짜 미리보기, 6건).
-- 남은 과제: Solve 배경 `inert`(N-5), FIGMA_SCREEN_MAP 다른 id(`489:178`·`489:290`·504/507번대) 존재 재확인.
+- 남은 과제: Solve 배경 `inert`(N-5), FIGMA_SCREEN_MAP 다른 id(`489:178`·`489:290`·504/507번대) 존재 재확인 (→ `504:968`·`507:3062` 등, 2026-11-29 재매핑, `.omc/plans/figma_id_audit.md`).
 
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 

@@ -23,7 +23,7 @@ interface GuardianRequestFormProps {
   onCancel?: () => void;
 }
 
-/** 보호자 정보 입력(Figma `489:290` BILL-5A, L1 §4.5 2단계). 카드 하나 안에 모든 요소. 연락처는 이메일(Q19), 형식 오류는 칸을 떠난 뒤에. */
+/** 보호자 정보 입력(Figma `507:3062` BILL-5A, L1 §4.5 2단계). 카드 하나 안에 모든 요소. 연락처는 이메일(Q19), 형식 오류는 칸을 떠난 뒤에. */
 export function GuardianRequestForm({ onSubmit, onCancel }: GuardianRequestFormProps) {
   const titleId = useId();
   const relationLabelId = useId();

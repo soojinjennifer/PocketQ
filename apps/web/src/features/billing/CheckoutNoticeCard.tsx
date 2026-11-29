@@ -10,7 +10,7 @@ interface CheckoutNoticeCardProps {
 }
 
 /**
- * 구독 신청 결제 전 필수 고지(L1 §4.2, Figma `489:178`/`489:219`). 금액·결제 기준일·다음 결제일·환불 문구는 모두 서버 값 그대로(F13).
+ * 구독 신청 결제 전 필수 고지(L1 §4.2, Figma `504:968`/`504:1562`). 금액·결제 기준일·다음 결제일·환불 문구는 모두 서버 값 그대로(F13).
  * 무료 기간 소멸 고지(Q-O14)는 서버 문구가 있을 때만.
  */
 export function CheckoutNoticeCard({ preview }: CheckoutNoticeCardProps) {

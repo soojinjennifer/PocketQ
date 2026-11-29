@@ -15,7 +15,7 @@ interface ProblemCardProps {
   data: ProblemCardData;
 }
 
-/** Figma `Problem Card`(node `38:30`) — `/solve` 문제 입력 카드. */
+/** Figma `Problem Card`(node `250:53`) — `/solve` 문제 입력 카드. */
 export function ProblemCard({ data }: ProblemCardProps) {
   return (
     <div className="bg-bg-elevated flex min-h-[110px] w-full flex-col gap-3 rounded-[6px] p-5 drop-shadow-[0px_3px_0px_rgba(35,43,56,0.16),0px_10px_20px_rgba(35,43,56,0.14),0px_22px_40px_rgba(35,43,56,0.09)]">

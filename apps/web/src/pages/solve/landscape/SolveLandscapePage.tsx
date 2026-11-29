@@ -366,7 +366,7 @@ export function SolveLandscapePage() {
         </>
       )}
 
-      {/* Result Panel(39:28)은 화면 우측에 독립 도킹된 패널이다. design-agent가 Figma(`38:21`)를
+      {/* Result Panel(`174:639`)은 화면 우측에 독립 도킹된 패널이다. design-agent가 Figma(`38:21`)를
           재실측한 결과, Default 상태에서도 Action Bar 우측 끝이 Result Panel 좌측 끝과 10px
           겹치는 것으로 나타나(오너 명시 확인, 2026-08-14) — Figma 원안 자체가 "겹치지 않게 우측
           공간을 예약"하는 구조가 아니라 "겹쳐도 z-index로 위에 얹는" 구조다. 이에 따라 ActionBar는
@@ -460,7 +460,7 @@ export function SolveLandscapePage() {
             // `ResumeResultCard`)을 이 페이지가 직접 조립한다(오너 확정 §4b, RESUME 화면 연결은
             // 5단계 2차 — `docs/PROJECT_STATUS.md` §3.23).
             <>
-              {/* Figma 원안(`39:33`/`39:35`) 헤더에는 "새 문제" 배지도 있지만, 하단 `ActionBar`
+              {/* Figma 원안(`253:67`) 헤더에는 "새 문제" 배지도 있지만, 하단 `ActionBar`
                   (RESULT 상태)에 이미 동작하는 "새 문제 풀기" 버튼이 있어 기능이 중복되고 이 배지는
                   `onClick`이 연결된 적 없는 죽은 UI였다 — 오너 결정으로 삭제했다(Figma 편차, 2026-09,
                   `docs/COMPONENT_MAP.md` §2 참고). */}

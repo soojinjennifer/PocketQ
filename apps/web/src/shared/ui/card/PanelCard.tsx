@@ -22,7 +22,7 @@ const VARIANT_STYLES: Record<PanelCardVariant, string> = {
 };
 
 /**
- * 결제 화면 카드(Figma `494:491`·`489:178`, `radius/16`). 그림자 없음 — `ElevatedCard`(14px·p-4·그림자)와 다른 표면이다.
+ * 결제 화면 카드(Figma `494:491`·`504:968`, `radius/16`). 그림자 없음 — `ElevatedCard`(14px·p-4·그림자)와 다른 표면이다.
  * 폭은 부모가 `max-w-*`로 정한다.
  */
 export function PanelCard({

@@ -31,7 +31,7 @@ interface RecognizedChipProps {
 }
 
 /**
- * Figma 없음 — 결정 필요: Figma `267:612`(확장 인스턴스 오버라이드) 실측에는 Badge+Summary 텍스트만
+ * Figma 없음 — 결정 필요: Figma `310:1499`(확장 인스턴스 오버라이드) 실측에는 Badge+Summary 텍스트만
  * 있고 확장/축소 토글 아이콘 자체가 없다(오너가 트리거를 "칩 옆 별도 버튼"으로 결정했을 뿐, 그
  * 버튼의 시각 형태는 Figma에 정의돼 있지 않다). 이 chevron은 이 프로젝트에 대응하는 아이콘이 없어
  * 새로 그렸고, 굵기(`strokeWidth`)만 기존 스트로크 기반 아이콘인 `PenRail.tsx`의 `EraseGlyph`(1.35)와
