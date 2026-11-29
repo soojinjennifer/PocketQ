@@ -778,6 +778,12 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - `NoticeBanner`: `action` 래퍼 `basis-full sm:basis-auto` + `justify-end` — 좁은 폭에서 CTA가 본문 아래 줄로 내려간다. 사용처는 `BillingNoticeBanner`(마이페이지)뿐.
 - 보류: Apple 결제 실패로 끝난 구독(`apple_ended`)에 iPad 설정 경로 안내 — 현재 `GET /api/billing/subscription`은 Apple 만료·환불에 `notice: null`이고 `appleAutoRenew`·만료 사유 필드가 없어(`pastDue`도 null) 웹이 결제 실패 만료와 해지 만료를 구분할 수 없다. 서버가 사유(코드 또는 Apple 결제 실패 문구)를 주도록 바꾸는 결정이 필요하다.
 
+### 3.46 결제 3-3 — 관리자 수동 환불 가드·런북 + stage-qa 후속(M1·M2·L1) (2026-11-29, 미커밋)
+
+- 가드: 관리자 해지 예약 해지 취소 차단(`cancel_not_undoable`), 지난 기간 주문 `revoke_now` 거부(`revoke_past_period`). 서버 사전 검사 + 마이그레이션 `20270112000000_billing_phase3_3.sql`(미적용, 오너 적용).
+- M1: 미확정 `revoke_now`가 갱신 뒤 반영되면 `billing_apply_refund`(같은 마이그레이션)·in-memory store가 구독을 `refunded`로 바꾸지 않고 `none`으로 낮춤(`error_code = REVOKE_PAST_PERIOD_DOWNGRADED`, `[billing-alert] refund_revoke_downgraded` critical). 이 가드는 SQL 적용 뒤에만 동작 — API 배포 직후 적용. 사전 검사 판정 순서를 RPC와 맞춤(같은 키 existing·not_refundable 먼저). 런북 `docs/DEPLOYMENT.md` 갱신, 검증 SQL V4 추가.
+- M2: 구 RPC 스텁 테스트(사전 검사가 RPC 0회로 409). L1: 웹 `STALE_CODES`에 `cancel_not_undoable`.
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

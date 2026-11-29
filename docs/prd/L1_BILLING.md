@@ -5,8 +5,8 @@
 | PRD 레벨 | **Level 1** (하위 PRD) |
 | 상위 PRD | [`docs/PRD_WHYMATH.md`](../PRD_WHYMATH.md) §4.13 결제·구독 (BILL) |
 | 요구사항 ID | `BILL-*` (L0 §4.13에 정의, 이 문서는 상세 명세) |
-| 상태 | 초안 — plan-agent 검증 완료(2026-10-28). 오너 결정 반영(2026-10-28): Q4·Q9·Q11·Q12·Q13, 무료 체험 7일(약관 v1.1). 오너 결정 반영(2026-11-23): **Q20 재결정(유료 시작 12/30 00:00)**, Basic 월 27,000원, Q15(운영 DB `profiles` 적용 확인), **Apple 인앱결제 범위 포함(BILL-13, §6A)**. 오너 결정 반영(2026-11-28): **Q14(스케줄러 = 유료 인스턴스 + Render Cron Job)**, 결제 Phase 3 분할·일정(§8·§9). 남은 결정: Q1, **Q2 환불 정책(12/11까지)**, Q10, Q16, Q17, Q19, Q21~Q27. 검증 결과: [`L1_BILLING_REVIEW.md`](L1_BILLING_REVIEW.md) (2026-10-28 기준 기록) |
-| 문서 버전 | v1.3 (2026-11-29, 오너 결정 반영) — 변경: §11 Q1·Q2·Q3·Q5·Q6·Q7·Q8·Q10·Q16~Q19·Q21~Q27 결정 기록(Q2 관리자 수동 환불, Q16 무료 하루 10회 제한·유료 무제한). 이전: v1.2 (2026-11-29, Phase 3A·3-2 구현 반영, 오너 승인) — 변경: §6A Apple 심사 계정 예외·REFUND 해석·Apple 테이블/컬럼, §6.1 웹훅·취소 멱등키를 토스 문서 사실로 확정, §6.5 미확정 환불 재전송·일일 대조, §8 웹훅 서명 필수·3A/3-2 엔드포인트, §9 3A 범위·3-2 완료 기준. 이전: v1.1 (2026-11-28, Phase 3-1 구현 반영, 구독 조회·tick·관리자 환불 인증·Phase 3 분할), v1.0 (초안, 2026-10-27) |
+| 상태 | 초안 — plan-agent 검증 완료(2026-10-28). 오너 결정 반영(2026-10-28): Q4·Q9·Q11·Q12·Q13, 무료 체험 7일(약관 v1.1). 오너 결정 반영(2026-11-23): **Q20 재결정(유료 시작 12/30 00:00)**, Basic 월 27,000원, Q15(운영 DB `profiles` 적용 확인), **Apple 인앱결제 범위 포함(BILL-13, §6A)**. 오너 결정 반영(2026-11-28): **Q14(스케줄러 = 유료 인스턴스 + Render Cron Job)**, 결제 Phase 3 분할·일정(§8·§9). 남은 결정: 없음(Q1~Q27 모두 §11에 결정 기록, 2026-11-29 v1.3). 법률 검토(Q21·Q24)와 오너 준비물(약관 v1.2 환불 조항 12/11, `refund_notice`·`refund_policy_version`·`refund_policy_url`)은 계속. 검증 결과: [`L1_BILLING_REVIEW.md`](L1_BILLING_REVIEW.md) (2026-10-28 기준 기록) |
+| 문서 버전 | v1.4 (2026-11-29, Phase 3-3 오너 결정 반영) — 변경: §4.2 환불 기준 표시(`refund_notice` + 약관 환불 조항 링크), §4.4 관리자 해지 예약은 해지 취소 불가, §4.5 미동의 결제 환불, §5.1 환불 행, §8 `entitlementAction` `none`·`cancel_not_undoable`·지난 기간 `revoke_now` 거부, §9 Phase 3-3 범위·완료 기준·일정. 이전: v1.3 (2026-11-29, 오너 결정 반영) — 변경: §11 Q1·Q2·Q3·Q5·Q6·Q7·Q8·Q10·Q16~Q19·Q21~Q27 결정 기록(Q2 관리자 수동 환불, Q16 무료 하루 10회 제한·유료 무제한). 이전: v1.2 (2026-11-29, Phase 3A·3-2 구현 반영, 오너 승인) — 변경: §6A Apple 심사 계정 예외·REFUND 해석·Apple 테이블/컬럼, §6.1 웹훅·취소 멱등키를 토스 문서 사실로 확정, §6.5 미확정 환불 재전송·일일 대조, §8 웹훅 서명 필수·3A/3-2 엔드포인트, §9 3A 범위·3-2 완료 기준. 이전: v1.1 (2026-11-28, Phase 3-1 구현 반영, 구독 조회·tick·관리자 환불 인증·Phase 3 분할), v1.0 (초안, 2026-10-27) |
 | 작성일 | 2026-10-27 |
 | 대상 | plan-agent → design-agent → development-agent → stage-qa-agent |
 | 결제 대행 | 웹: 토스페이먼츠 카드 자동결제(빌링). iPad/iOS 앱: Apple 인앱결제(StoreKit 2 자동 갱신 구독, 2026-11-23 추가, §6A) |
@@ -227,10 +227,11 @@ free_access_end   = max(trial_end, open_promo_end)
 > 오늘 **27,000원**이 결제되며, 이후 매월 **{결제 기준일}일**에 등록한 카드로 자동결제됩니다.
 > 다음 결제일: **{YYYY년 M월 D일}**
 > 다음 결제일 전에 구독을 해지하면 이후 결제는 진행되지 않습니다.
-> 환불 기준: {확정된 환불 정책 요약 + 링크}
+> 환불 기준: {`billing_settings.refund_notice`} [환불 정책 보기]({`billing_settings.refund_policy_url`})
 
 - 동의 체크박스: ① 정기결제(자동결제) 동의 ② 이용약관·환불정책 동의. 둘 다 체크해야 버튼이 켜진다. 미리 체크해 두지 않는다.
 - 만 19세 미만 학생은 이 화면에 오기 전에 보호자 동의(§4.5)를 받아야 한다. 보호자 동의가 유효하지 않으면 "동의하고 카드 등록·결제하기" 버튼 대신 "보호자 동의 요청하기"를 보여준다.
+- 환불 기준(Q2, 2026-11-29): 요약 문구는 `billing_settings.refund_notice`, 링크는 `refund_policy_url` = 이용약관 v1.2 환불 조항 앵커(별도 환불 정책 문서를 두지 않는다). 둘 다 오너가 넣는다. `refund_notice`가 비어 있으면 결제가 열리지 않는다(Phase 2 결제 열림 조건).
 - 동의 시각, 약관 버전, 화면에 보여준 금액·주기를 `subscription_consents`에 저장한다.
 - 다음 결제일 문구는 서버가 계산해 내려준다(월말 규칙 반영, 5.2).
 - 위 고지는 웹(토스) 기준이다. iOS 앱(Apple)의 결제 전 고지와 동의는 §6A.2를 따른다.
@@ -250,7 +251,7 @@ free_access_end   = max(trial_end, open_promo_end)
 | 보호자 동의 | 만 19세 미만이면 동의 상태(대기·완료·거절·철회)와 동의 일시, 보호자 이름(일부 마스킹) |
 | 카드 변경 | 토스 카드 등록창 재호출 → 새 빌링키로 교체 |
 | 구독 해지 | 확인 모달("M월 D일까지 이용할 수 있고, 이후 결제는 진행되지 않아요") → 해지 예약 |
-| 해지 취소 | 해지 예약 상태에서 이용 기간이 남아 있으면 "구독 계속하기"로 해지 취소 |
+| 해지 취소 | 해지 예약 상태에서 이용 기간이 남아 있으면 "구독 계속하기"로 해지 취소. **관리자 해지 예약(환불하며 `keep_until_period_end`, `cancel_source = 'admin'`)은 제외** — 버튼을 보여주지 않고(`actions.undoCancel = false`) API는 409 `cancel_not_undoable`(Phase 3-3) |
 
 위 표는 토스(웹) 구독자 기준이다. **Apple 구독자**(`provider = 'apple'`)에게는 같은 구독 관리 영역에서 아래처럼 보여준다. 결제 수단·해지·환불은 Apple이 관리하므로 수풀잉 화면에서 직접 처리하지 않는다.
 
@@ -293,7 +294,7 @@ free_access_end   = max(trial_end, open_promo_end)
 - Apple 구독은 수풀잉 서버가 해지하거나 다음 결제를 멈출 수 없다. 철회하면 철회를 기록하고, 보호자 철회 완료 화면과 학생 화면에 App Store 구독 해지 방법을 안내한다. 철회 뒤에도 Apple 갱신이 일어나면 운영 알림을 보내고 Apple 환불 요청 방법을 안내한다. 이 처리의 적정성은 Q24에서 법률 검토를 받는다.
 - App Store에서 결제한 만 19세 미만 사용자도 웹에서 보호자 동의를 요청할 수 있다(기기 설정 재구독 등으로 동의 없이 구독된 경우의 사후 동의).
 - 보호자 동의를 받고 맺은 계약은 미성년자라는 이유로 취소할 수 없다는 점(민법 제5조)을 보호자 동의 화면에 안내한다. 동의 없이 결제가 이뤄지는 경로가 없어야 한다.
-- 19세 이상 자기 신고가 사실과 다를 수 있다. 신고 값과 시각을 남기고, 보호자가 미동의 결제를 알려오면 환불 정책(Q2)에 따라 처리한다.
+- 19세 이상 자기 신고가 사실과 다를 수 있다. 신고 값과 시각을 남기고, 보호자가 미동의 결제를 알려오면 관리자 수동 환불(Q2, `POST /admin/billing/refund`)로 처리한다. 금액·`entitlementAction`은 약관 v1.2 환불 조항을 보고 관리자가 정한다(절차: `docs/DEPLOYMENT.md` "런북: 관리자 수동 환불(Q2)").
 - 보호자 연락처는 동의 요청·동의 기록·철회 안내에만 쓴다. 마케팅이나 다른 안내에 쓰지 않는다.
 - 보호자 동의 화면은 로그인 없이 토큰으로 연다. 토큰은 추측할 수 없는 값(128비트 이상)으로 만들고, URL 경로에 넣되 보호자·학생 개인정보는 URL에 넣지 않는다.
 
@@ -313,7 +314,7 @@ free_access_end   = max(trial_end, open_promo_end)
 | 월말 결제 | 해당 날짜가 없는 달은 말일에 결제하고, 그다음 달은 원래 기준일로 복원 |
 | 늦게 구독 시작 | 체험 종료 후 지난 기간은 청구하지 않는다. 구독 시작일이 새 기준일이 된다 |
 | 구독 해지 | 즉시 다음 자동결제를 중단(해지 예약). 이미 결제한 이용 기간 끝까지 사용. 화면 안내는 "결제일 전날까지 해지하면 다음 결제가 진행되지 않아요". 서버는 결제 시도 직전까지 해지를 반영한다(§6.3) |
-| 환불 | 해지와 별도로 처리. 확정된 환불 정책에 따라 결제 취소 및 권한 조정 **[Q2]** |
+| 환불 | 해지와 별도로 처리. **관리자 수동 환불(Q2 결정, 2026-11-29)**: 사용자가 고객 문의로 요청하면 관리자가 약관 v1.2 환불 조항에 따라 금액을 정해 `POST /admin/billing/refund`로 결제 취소와 권한 조정(`revoke_now` 즉시 종료 / `keep_until_period_end` 기간 끝까지 이용 후 종료 / `none` 그대로)을 한다. 자동 금액 계산·사용자 환불 요청 화면은 없다. 토스 결제에만 적용(Apple은 Apple이 처리, §6A) |
 | 첫 결제 실패 | Basic을 활성화하지 않고 재시도 안내 |
 | 갱신 결제 실패 | `past_due`로 바꾸고 결제일 당일(이용 기간 끝, 결제일 다음 날 00:00)까지는 Basic을 유지한다. 실패 즉시 화면에 카드 확인·변경 안내. 기간이 끝나면 새 AI 요청 제한, 기존 기록 유지 |
 | 결제 재시도 | 초기에는 사용자가 직접 재시도. **기간이 끝나기 전(`past_due`)에 성공**하면 원래 기간에 이어서 다음 기간을 시작하고 기준일은 그대로 둔다. **기간이 끝난 뒤(`expired`)에 성공**하면 성공 시점부터 새 이용 기간을 시작하고 기준일을 성공일로 바꾼다 |
@@ -789,7 +790,7 @@ iOS 앱                        수풀잉 서버                            Apple
 | `POST /internal/billing/reconcile` | 대사 작업(`tick`의 대사 단계만) | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
 | `GET /internal/billing/renewal-preview` | 갱신 미리보기(읽기 전용, 기본 72시간·최대 14일). claim과 같은 조건의 예상 결과, 사용자 id는 앞 4자만 | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
 | `GET /internal/billing/reconcile-report` | 일일 전체 대조 보고서 요약(최근 7일 또는 하루) | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
-| `POST /admin/billing/refund` | 환불(결제 취소 + 권한 조정). 금액(없으면 남은 전액)·`entitlementAction`(`revoke_now`\|`keep_until_period_end`)·`idempotencyKey`를 관리자가 정한다. 정책 의존 계산은 Q2 확정 뒤 3-3 | 관리자(`X-Admin-Token` 헤더 **및** 관리자 Supabase JWT `Authorization: Bearer` **및** 사용자 id 허용 목록) |
+| `POST /admin/billing/refund` | 환불(결제 취소 + 권한 조정). 금액(없으면 남은 전액)·`entitlementAction`(`revoke_now`\|`keep_until_period_end`\|`none`)·`idempotencyKey`를 관리자가 정한다. Q2 결정(관리자 수동 환불)에 따라 서버는 금액을 계산하지 않는다. `revoke_now`는 구독의 현재 기간 주문에만 쓸 수 있고 지난 기간 주문이면 409 `conflict`(Phase 3-3) | 관리자(`X-Admin-Token` 헤더 **및** 관리자 Supabase JWT `Authorization: Bearer` **및** 사용자 id 허용 목록) |
 | `POST /api/billing/age-declaration` | 만 19세 이상/미만 자기 신고 저장 | 사용자 |
 | `POST /api/billing/guardian-consents` | 보호자 정보 저장, 동의 요청 발송(재발송 포함) | 사용자 |
 | `GET /api/billing/guardian-consents/current` | 학생의 현재 보호자 동의 상태 | 사용자 |
@@ -816,7 +817,7 @@ iOS 앱                        수풀잉 서버                            Apple
 - 사용자별 잠금은 기존 `rate-limiter`처럼 메모리로 하지 않고 DB(부분 고유 인덱스, advisory lock)로 한다. 서버 인스턴스가 늘거나 재시작돼도 유지되어야 한다.
 - 웹훅: 토스 웹훅은 모든 이벤트에 서명 헤더가 있다(토스 문서). **서명이 맞지 않거나 전송 시각이 5분 넘게 차이 나면 401로 거부하고 저장하지 않는다.** 서명 키(`TOSS_WEBHOOK_SECRET`)가 없으면 웹훅은 닫힌다(503 — 토스가 재전송). 웹훅으로 바꾸는 상태는 `BILLING_DELETED`의 카드 상태(`deleted`)뿐이며 결제·주문 상태는 바꾸지 않는다(승인·취소는 웹훅이 오지 않는다). 서명 실패만 IP별로 세서 제한하고(정상 서명 요청은 막지 않음) 원문·billingKey는 로그에 남기지 않는다. 웹훅 수신 라우트는 원문 바이트로 서명을 검증해야 하므로 전역 JSON 파서보다 앞에 둔다.
 - 결제사 관련 오류 코드(2026-11-23 추가): `subscription_exists_other_provider`(409, 다른 결제사로 진행 중인 구독이 있음), `managed_by_app_store`(409, Apple 구독은 App Store에서 관리), `apple_transaction_invalid`(400, 서명·번들·상품 검증 실패), `apple_transaction_owned_by_other_user`(409), `apple_iap_disabled`(403, Apple 결제 개시 전).
-- 구독 관리 오류 코드(결제 Phase 3 추가): `subscription_not_found`(404, 관리할 토스 구독 없음), `not_cancellable`(409, incomplete·expired·refunded·기간 종료), `cancel_not_scheduled`(409), `period_ended`(409, 이용 기간 종료 — 해지 취소·카드 변경·재결제), `order_not_found`(404, 관리자 환불), `refund_exceeds_amount`(409), `refund_in_progress`(409), `admin_unauthorized`(401 토큰·설정 / 403 허용 목록), `internal_unavailable`(503, `CRON_SECRET` 미설정). `managed_by_app_store`는 Apple 구독의 해지·해지 취소·카드 변경에 적용한다.
+- 구독 관리 오류 코드(결제 Phase 3 추가): `subscription_not_found`(404, 관리할 토스 구독 없음), `not_cancellable`(409, incomplete·expired·refunded·기간 종료), `cancel_not_scheduled`(409), `cancel_not_undoable`(409, 관리자 해지 예약 — Phase 3-3), `period_ended`(409, 이용 기간 종료 — 해지 취소·카드 변경·재결제), `order_not_found`(404, 관리자 환불), `refund_exceeds_amount`(409), `refund_in_progress`(409), `admin_unauthorized`(401 토큰·설정 / 403 허용 목록), `internal_unavailable`(503, `CRON_SECRET` 미설정). `managed_by_app_store`는 Apple 구독의 해지·해지 취소·카드 변경에 적용한다.
 - 웹훅 오류 코드(3-2 추가): `webhook_unavailable`(503, 웹훅 서명 키 미설정), `webhook_signature_invalid`(401).
 - 토스 결제 엔드포인트(`checkout/start`·`checkout/confirm`·`retry`)도 Apple 구독이 진행 중이면 `409 subscription_exists_other_provider`를 반환한다.
 - 이 절의 엔드포인트는 `docs/API_SPEC.md`의 billing 절에도 같은 내용으로 적는다.
@@ -872,8 +873,17 @@ iOS 앱                        수풀잉 서버                            Apple
   - [ ] 일 1회 전체 대조의 불일치 0건이 지표로 남음
   - [ ] 미확정 환불은 같은 키 재전송으로만 정리되고, 늦게 반영되는 부분 환불에도 과환불 0
 
-#### Phase 3-3 (Q2 결정 뒤)
-- 범위: 환불의 정책 의존부(금액 계산, 청약철회 기간, 사용자 환불 요청 화면이 있다면 그것). Q2(12/11) 결정 내용에 따른다. 청약철회 조항이 12/30부터 적용되면 3-1의 관리자 수동 환불로 대응한다
+#### Phase 3-3 (Q2 결정 반영, 12/30 전)
+- Q2 결정(2026-11-29): 관리자 수동 환불. 환불 실행 기능(`POST /admin/billing/refund`, 부분 환불, `revoke_now`·`keep_until_period_end`·`none`, 미확정 환불 같은 키 재전송, 결제내역 환불 표시)은 3-1·3-2에 이미 있다. 3-3은 문서·운영 정리와 작은 가드만 한다
+- 범위: 관리자 수동 환불 런북(`docs/DEPLOYMENT.md`), 결제 화면 환불 기준 표시(`refund_notice` + 약관 환불 조항 링크), 관리자 해지 예약의 해지 취소 차단(마이그레이션 `20270112000000_billing_phase3_3.sql`), 지난 기간 주문 `revoke_now` 거부, 토스 환불 종료 안내 문구(V-5와 같은 문구), 환불 뒤 재구독 확인
+- 범위 밖: 사용자 환불 요청 화면, 관리자 환불 UI, 환불 금액 자동 계산·청약철회 기간 판정, 부분 환불 금액 표시, 환불 완료 메일(Q7 구현 때)
+- 완료 기준
+  - [ ] 관리자 해지 예약 구독: 구독 관리 `actions.undoCancel = false`, `POST /api/billing/cancel/undo` 409 `cancel_not_undoable`, 구독 불변. 사용자 해지 예약은 그대로 해지 취소 가능. 마이그레이션 적용 전에도 서버가 막는다
+  - [ ] 지난 기간 주문 + `revoke_now` → 409, 구독·주문·토스 호출 불변. 같은 주문 `none`과 현재 기간 주문 `revoke_now`는 그대로 처리
+  - [ ] 요청 때 현재 기간이던 `revoke_now`가 미확정인 사이 갱신된 뒤 반영되면 구독은 `refunded`가 되지 않고(권한 조정 `none`으로 낮춤) 갱신 기간 유지, 주문·환불 기록은 반영, 운영 알림(`refund_revoke_downgraded`)
+  - [ ] `revoke_now` 환불 뒤 재구독(start·confirm)으로 새 active 구독(새 기준일)
+  - [ ] 토스 환불 종료 시 구독 관리 안내 = "환불이 처리되어 Basic 이용이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요."
+  - [ ] 런북대로 테스트 키에서 관리자 환불 1회 수행·확인 SQL 일치(오너, 12/28 라이브 키 소액 취소 확인 때)
 
 ### Phase 3A. Apple 인앱결제 서버 연동 (Phase 3과 병행)
 - 일정: 3-1이 우선이라 서버 연동은 12/7~12/23에 진행한다(서버 완료 12/23).
@@ -934,14 +944,15 @@ Apple 결제는 따로 출시한다. Phase 3A 완료 기준, iOS 앱 트랙의 �
 | 기간 | 작업 |
 |---|---|
 | 11/24(화)~11/30(월) | Phase 1: `profiles` 확장·백필, `billing_settings`, `plans`, 결제 테이블(결제사 컬럼 포함), RLS, `getEntitlement`, `requireEntitlement`, `GET /api/billing/status`, 안내 배너(무료 운영 중이라 차단 없음) · design-agent: 체험 종료(결제 유도)·구독 신청·보호자 동의·마이페이지 구독 관리 Figma 프레임 |
+| 11/30(월)~12/4(금) | Phase 3-3: 관리자 환불 런북·환불 가드(관리자 해지 예약 해지 취소 차단, 지난 기간 `revoke_now` 거부)·문서 정리. 마이그레이션 3-3은 3-2 다음에 오너가 적용 |
 | 12/1(화)~12/11(금) | Phase 2: 토스 구독 신청, 연령 신고·보호자 동의, 카드 등록, 첫 결제 (테스트 키) |
 | 12/1(화)~12/16(수) | Phase 3-1: 구독 관리·해지·카드 변경·결제내역·대사·만료·정기 결제 엔진(테스트 환경 검증)·관리자 수동 환불, 웹 8A~8F·10C/10D(design 사전 검토 12/1~12/3) |
 | 12/7(월)~12/23(수) | **Phase 3A**(병행): Apple 서버 연동 |
 | **12/11(금)까지** | Q14: API 유료 인스턴스 전환 + Render Cron Job(10분 `tick`) 결정·준비(오너). 12/30 첫 결제부터 대사가 필요하다 |
-| **12/11(금)까지** | Q2 환불 정책 확정, 약관 v1.2·처리방침 개정안 확정 |
+| **12/11(금)까지** | 약관 v1.2(환불 조항 포함)·처리방침 개정안 확정. Q2는 관리자 수동 환불로 결정됨(11/29) — 오너가 `refund_notice`·`refund_policy_version`·`refund_policy_url`(약관 환불 조항 앵커)을 준비 |
 | **12/23(수)까지** | 약관 v1.2·처리방침 개정 고지 (시행 12/30) |
 | 12/17(목)~12/28(월) | Phase 3-1 QA(12/17~), Phase 4 QA(12/19~12/28), 토스 라이브 키 소액 결제·취소 확인 |
-| 12/29(화) | 최종 점검, 설정값 확인 |
+| 12/29(화) | 최종 점검, 설정값 확인(관리자 환불용 운영 env `BILLING_ADMIN_TOKEN`·`BILLING_ADMIN_USER_IDS` 포함 — `docs/DEPLOYMENT.md` 관리자 수동 환불 런북) |
 | **12/30(수) 00:00** | 약관 v1.2·처리방침 시행, 유료 운영 시작(웹·토스) |
 | 1/4(월)~1/15(금) | Phase 3-2 개발(웹훅·일 1회 대조·알림) |
 | 1/16(토)~1/26(화) | Phase 3-2 QA |

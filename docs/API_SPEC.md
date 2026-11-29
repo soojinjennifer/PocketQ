@@ -291,7 +291,7 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 - **사용자 API 체인**: `authenticate → rateLimiter → (validate) → handler`. `requireBillingOpen`·`requireEntitlement`는 **붙이지 않는다** — 결제를 긴급히 닫거나 체험이 끝나도 해지·해지 취소·결제내역 조회는 되어야 한다(사용자 권리, 계획 위험 R8). 다만 카드 변경은 토스 키가 필요해 env 결제 설정(위 "결제 열림" 1~4번)이 유효할 때만 열린다(DB `checkout_opens_at`과는 무관). past_due 재결제(`retry`)는 기존대로 `requireBillingOpen`을 거친다.
 - 날짜는 모두 서버가 KST로 계산한 `"YYYY-MM-DD"`다. `…LastDay`·`usableUntilDate`는 **마지막 이용일(포함)**, `currentPeriodEnd`·`periodEnd`는 반열린 구간 끝(다음 기간 시작 시각, ISO)이다. 웹은 날짜를 계산하지 않는다.
 - 해지·구독 조회·카드 변경 시작은 본문을 쓰지 않는다(보내도 무시).
-- 새 오류 코드: `subscription_not_found`(404), `not_cancellable`(409), `cancel_not_scheduled`(409), `period_ended`(409), `managed_by_app_store`(409), `refund_exceeds_amount`(409), `refund_in_progress`(409), `order_not_found`(404), `admin_unauthorized`(401·403), `internal_unavailable`(503). 기존 `guardian_consent_required`·`checkout_session_invalid`·`customer_key_mismatch`·`billing_provider_error`·`billing_unavailable`·`conflict`·`validation_error`·`rate_limited`는 재사용한다.
+- 새 오류 코드: `subscription_not_found`(404), `not_cancellable`(409), `cancel_not_scheduled`(409), `period_ended`(409), `managed_by_app_store`(409), `refund_exceeds_amount`(409), `refund_in_progress`(409), `order_not_found`(404), `admin_unauthorized`(401·403), `internal_unavailable`(503), 3-3 `cancel_not_undoable`(409). 기존 `guardian_consent_required`·`checkout_session_invalid`·`customer_key_mismatch`·`billing_provider_error`·`billing_unavailable`·`conflict`·`validation_error`·`rate_limited`는 재사용한다.
 
 ### GET `/api/billing/subscription`
 
@@ -307,7 +307,7 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 | `nextBillingDate` | `"YYYY-MM-DD"` \| null | 토스 `active`이고 기간 안일 때만. 해지 예약·past_due·만료·Apple은 null |
 | `usableUntilDate` | `"YYYY-MM-DD"` \| null | 해지 예약·past_due이고 기간 안일 때 마지막 이용일. 그 밖은 null |
 | `cancelScheduled` | boolean | `status === "cancel_scheduled"` |
-| `canUndoCancel` | boolean | 토스 해지 예약이고 기간 안 |
+| `canUndoCancel` | boolean | 토스 해지 예약이고 기간 안. 관리자 해지 예약(`cancel_source = 'admin'`, 환불 `keep_until_period_end`)은 false(3-3) |
 | `card` | `{ company, numberMasked } \| null` | 토스 구독의 결제 수단. 번호는 마스킹된 값 |
 | `cardStatus` | `"active" \| "replaced" \| "deleted" \| null` | |
 | `pastDue` | `{ failedAt, message } \| null` | `past_due`일 때만. `message`는 마지막 실패 시도의 사유 |
@@ -355,6 +355,7 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 | 409 | `managed_by_app_store` | Apple 구독 |
 | 409 | `cancel_not_scheduled` | 해지 예약 상태가 아님 |
 | 409 | `period_ended` | 이용 기간이 끝남 → 구독 새로 신청 |
+| 409 | `cancel_not_undoable` | 관리자가 환불하며 해지 예약한 구독(`cancel_source = 'admin'`, 3-3). 서버가 RPC 전에 먼저 보고, 마이그레이션 3-3 뒤에는 RPC도 `not_undoable`로 막는다 |
 | 403 | `guardian_consent_required` | 미성년인데 같은 조건의 승인 동의가 없음(철회 포함, BILL-11) |
 
 ### GET `/api/billing/payments`
@@ -477,7 +478,7 @@ UI 없음(curl/스크립트 전용). `/api` 아래가 아니다. 인증 세 가�
 | `orderId` | 토스 `orderId`(`payment_orders.order_id`), `^[A-Za-z0-9_-]{6,64}$` |
 | `amount` | 선택. 양의 정수(원). 없으면 남은 전액 |
 | `reason` | 1~200자(공백 제거 후) |
-| `entitlementAction` | `"revoke_now"`(구독을 `refunded`로, 즉시 이용 중단) \| `"keep_until_period_end"`(해지 예약 — 기간 끝까지 이용, 다음 결제 없음) \| `"none"`(구독 불변 — 중복 결제 수동 환불용) |
+| `entitlementAction` | `"revoke_now"`(구독을 `refunded`로, 즉시 이용 중단 — **구독의 현재 기간 주문에만**, 3-3) \| `"keep_until_period_end"`(해지 예약 — 기간 끝까지 이용, 다음 결제 없음) \| `"none"`(구독 불변 — 중복 결제 수동 환불용) |
 | `idempotencyKey` | `^[A-Za-z0-9_-]{8,128}$`. 토스 취소 `Idempotency-Key`로 쓰인다 |
 
 `200 { refundId, status: "done" | "unknown", canceledAmount, orderStatus, subscriptionStatus }` — `unknown`은 토스 응답을 확정하지 못한 상태다. 3-2부터 같은 `idempotencyKey`로 다시 호출하거나 tick이 돌면 **같은 키로 저장된 금액·사유를 다시 보낸다**(이번 호출의 `amount`·`reason`은 쓰지 않는다 — 토스가 같은 키의 첫 결과를 재생하므로 이중 취소가 없다). 재전송 결과를 못 받으면 10분 → 30분 → 2시간 → 6시간 → 24시간 간격으로 tick이 다시 보내고, 같은 5xx가 3회 이어지면 조회 뒤 `failed`(`REPLAY_SERVER_ERROR`), 생성 14일 뒤에는 조회만 하고 `failed`(`UNRESOLVED_EXPIRED`)로 푼다(`docs/DEPLOYMENT.md` "런북: 미확정 환불"). 토스 4xx도 먼저 조회해 이미 취소돼 있으면 `done`이다. 전액 환불이면 `orderStatus`가 `canceled`, 일부면 `partial_canceled`다.
@@ -492,11 +493,15 @@ UI 없음(curl/스크립트 전용). `/api` 아래가 아니다. 인증 세 가�
 | 404 | `order_not_found` | 주문 없음 |
 | 409 | `refund_exceeds_amount` | 요청 금액이 남은 결제 금액보다 큼 |
 | 409 | `refund_in_progress` | 같은 주문의 환불이 진행 중 |
-| 409 | `conflict` | 환불할 수 없는 주문, 같은 멱등 키가 다른 주문에 쓰임, 같은 키의 이전 환불이 실패(새 키로 재요청) |
+| 409 | `conflict` | 환불할 수 없는 주문, 같은 멱등 키가 다른 주문에 쓰임, 같은 키의 이전 환불이 실패(새 키로 재요청), `revoke_now`인데 지난 기간 주문(주문 `period_end` ≠ 진행 중 구독의 `current_period_end`, `details.reason: "revoke_past_period"` — 3-3, 환불 행·토스 호출 없음. `none`·`keep_until_period_end`로 다시 보낸다) |
 | 429 | `rate_limited` | 같은 IP의 토큰 인증 실패가 분당 20회 초과, 또는 관리자 사용자 분당 20회 초과 |
 | 502 | `billing_provider_error` | 토스가 취소를 거절(`details.code`에 토스 오류 코드) |
 
-모든 호출은 `[billing-admin]` 로그(관리자 id는 마스킹, orderId, 금액, 권한 조정, 결과)로 남는다. 환불 금액 계산·청약철회 기간 같은 정책 의존부는 3-3(Q2) 범위라 이 API는 관리자가 금액을 정한다.
+판정 순서(서버 사전 검사와 RPC `billing_request_refund`가 같다): 같은 `idempotencyKey`의 기존 환불(이어 가기) → 주문 없음 404 → 환불할 수 없는 주문 상태 409 → `revoke_now` + 지난 기간 주문 409 `revoke_past_period` → 같은 주문의 진행 중 환불 409 `refund_in_progress` → 금액 초과 409. 같은 키 재호출은 기간이 넘어간 뒤에도 `revoke_past_period`로 막히지 않고 저장된 환불을 이어 간다.
+
+적용 단계 가드(3-3, 마이그레이션 3-3 `billing_apply_refund`): 미확정(`requested`·`unknown`)이던 `revoke_now` 환불이 갱신 결제 뒤에 `done`으로 반영되면(그 사이 주문이 지난 기간이 됨) 주문·환불 기록은 반영하되 구독은 `refunded`로 바꾸지 않는다(`none`으로 낮춤) — 응답 `subscriptionStatus`는 `active` 등 그대로, 환불 행 `error_code = 'REVOKE_PAST_PERIOD_DOWNGRADED'`, `[billing-alert] refund_revoke_downgraded`(critical). tick 재전송과 같은 키 관리자 재호출 모두 같다.
+
+모든 호출은 `[billing-admin]` 로그(관리자 id는 마스킹, orderId, 금액, 권한 조정, 결과)로 남는다. Q2 결정(관리자 수동 환불, 2026-11-29)에 따라 서버는 환불 금액·청약철회 기간을 계산하지 않는다 — 금액은 관리자가 약관 v1.2 환불 조항을 보고 정한다. 절차는 `docs/DEPLOYMENT.md` "런북: 관리자 수동 환불(Q2)".
 
 ## 결제·구독 Phase 3-2 (계획 `.omc/plans/billing_phase3_2.md` §2·§3·§4)
 
@@ -547,7 +552,7 @@ UI 없음(curl/스크립트 전용). `/api` 아래가 아니다. 인증 세 가�
 
 ### 운영 알림(`[billing-alert]`, 3-2)
 
-모든 줄에 `"level":"critical"|"warn"`이 붙고, 같은 알림은 억제 간격(즉시·10분·1시간·6시간·24시간) 뒤에만 다시 나가며 억제분은 `repeat`로 붙는다. 같은 알림이란 kind·주문·구독·사용자·Apple otid·code·단계가 모두 같은 것이다(하나라도 다르면 따로 나간다). 새 종류: `webhook_retry_exhausted`·`daily_reconcile_report_failed`·`renewal_billing_key_invalid`·`renewal_overdue`·`refund_replay_stuck`·`refund_unresolved_expired`·`billing_key_deleted`·`webhook_signature_invalid`·`webhook_processing_failed`·`fingerprint_conflict`·`toss_unknown_order`·`paid_without_toss`·`external_cancel_detected`·`refund_landed_late`·`cancel_amount_mismatch`·`refund_ledger_mismatch`·`daily_reconcile_mismatch`·`daily_reconcile_incomplete`·`tick_gap`. `refund_unresolved_released`는 없어졌다. 전체 목록·level은 `docs/DEPLOYMENT.md` "운영 알림 목록".
+모든 줄에 `"level":"critical"|"warn"`이 붙고, 같은 알림은 억제 간격(즉시·10분·1시간·6시간·24시간) 뒤에만 다시 나가며 억제분은 `repeat`로 붙는다. 같은 알림이란 kind·주문·구독·사용자·Apple otid·code·단계가 모두 같은 것이다(하나라도 다르면 따로 나간다). 새 종류: `webhook_retry_exhausted`·`daily_reconcile_report_failed`·`renewal_billing_key_invalid`·`renewal_overdue`·`refund_replay_stuck`·`refund_unresolved_expired`·`billing_key_deleted`·`webhook_signature_invalid`·`webhook_processing_failed`·`fingerprint_conflict`·`toss_unknown_order`·`paid_without_toss`·`external_cancel_detected`·`refund_landed_late`·`cancel_amount_mismatch`·`refund_ledger_mismatch`·`daily_reconcile_mismatch`·`daily_reconcile_incomplete`·`tick_gap`(3-3: `refund_revoke_downgraded`). `refund_unresolved_released`는 없어졌다. 전체 목록·level은 `docs/DEPLOYMENT.md` "운영 알림 목록".
 
 ## 결제·구독 Phase 3A — Apple 인앱결제 서버 (L1 `docs/prd/L1_BILLING.md` §6A·§8·§9 3A, 계획 `.omc/plans/billing_phase3a.md` §4)
 

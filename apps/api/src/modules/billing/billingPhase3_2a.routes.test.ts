@@ -409,7 +409,7 @@ describe("빈 2xx 본문은 삭제에서만 성공 — JSON 엔드포인트는 i
 
 describe("환불 전이 판정(transitioned·applied) — 동시 정리 시 결과·알림", () => {
   function notApplied(status: "failed" | "done"): ApplyRefundResult {
-    return { applied: false, status, orderStatus: status === "done" ? "canceled" : "paid", canceledAmount: status === "done" ? 27000 : 0, subscriptionStatus: status === "done" ? "refunded" : "active" };
+    return { applied: false, status, orderStatus: status === "done" ? "canceled" : "paid", canceledAmount: status === "done" ? 27000 : 0, subscriptionStatus: status === "done" ? "refunded" : "active", entitlementDowngraded: false };
   }
 
   /** 같은 기간 중복 승인 상태를 직접 만든다(대사가 다음 tick에 자동 전액 취소를 시도한다). */

@@ -90,6 +90,8 @@ export type ErrorCode =
   | "not_cancellable"
   /** 해지 예약 상태가 아니라 해지를 취소할 수 없다(409). */
   | "cancel_not_scheduled"
+  /** 관리자가 환불하며 해지 예약한 구독이라 사용자가 해지를 취소할 수 없다(409, 결제 3-3). */
+  | "cancel_not_undoable"
   /** 이용 기간이 이미 끝났다(409). */
   | "period_ended"
   /** App Store에서 결제한 구독이라 App Store에서 관리해야 한다(409, L1 §8). */

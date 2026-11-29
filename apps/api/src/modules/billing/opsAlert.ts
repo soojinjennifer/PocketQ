@@ -26,6 +26,8 @@ export type BillingAlertKind =
   | "duplicate_refund_pending"
   | "refund_unresolved_expired"
   | "refund_replay_stuck"
+  // 결제 3-3: 미확정 revoke_now가 갱신 뒤 반영돼 권한 조정을 none으로 낮춤(critical — 관리자가 현재 기간 처리를 정한다)
+  | "refund_revoke_downgraded"
   | "paid_unapplied"
   | "period_mismatch"
   | "orphan_billing_key"

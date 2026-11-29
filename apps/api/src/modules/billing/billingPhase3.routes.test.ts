@@ -773,6 +773,213 @@ describe("⑫ 관리자 수동 환불(DQ-6)", () => {
     expect(h.store.refunds()[0]?.status).toBe("failed");
     expect(h.toss.calls.cancel).toHaveLength(0);
   });
+
+  it("3-3 D4: 관리자 해지 예약(keep_until_period_end)은 사용자가 되돌릴 수 없다 — 409 cancel_not_undoable, 구독 불변", async () => {
+    await subscribe();
+    const orderId = h.store.orders()[0]?.orderId ?? "";
+    const part = await refund({ orderId, amount: 10000, reason: "일부", entitlementAction: "keep_until_period_end", idempotencyKey: "rf_d4_0001" });
+    expect(part.body).toMatchObject({ status: "done", subscriptionStatus: "cancel_scheduled" });
+    expect(sub()).toMatchObject({ status: "cancel_scheduled", cancelSource: "admin" });
+
+    const view = await getSubscription();
+    expect(view.body).toMatchObject({ status: "cancel_scheduled", cancelScheduled: true, canUndoCancel: false, actions: { undoCancel: false, cancel: false } });
+
+    const undo = await request(h.app).post("/api/billing/cancel/undo").set(auth("tok-adult"));
+    expect(undo.status).toBe(409);
+    expect(undo.body.error.code).toBe("cancel_not_undoable");
+    expect(sub()).toMatchObject({ status: "cancel_scheduled", cancelSource: "admin", nextBillingAt: null });
+
+    // 저장소(RPC 흉내)도 같은 규칙 — 서버 사전 검사를 건너뛰어도 되돌리지 않는다(마이그레이션 3-3).
+    const direct = await h.store.opsRepo.undoCancel(ADULT, h.now());
+    expect(direct.outcome).toBe("not_undoable");
+    expect(sub().status).toBe("cancel_scheduled");
+
+    // 사전 검사와 RPC 사이에 상태가 바뀐 경우(경합): RPC의 not_undoable도 같은 409로 응답한다.
+    vi.spyOn(h.store.opsRepo, "getLatestSubscription").mockResolvedValueOnce(null);
+    const raced = await request(h.app).post("/api/billing/cancel/undo").set(auth("tok-adult"));
+    expect(raced.status).toBe(409);
+    expect(raced.body.error.code).toBe("cancel_not_undoable");
+    expect(sub().status).toBe("cancel_scheduled");
+  });
+
+  it("3-3 D4: 사용자가 직접 한 해지 예약은 그대로 되돌릴 수 있다", async () => {
+    await subscribe();
+    expect((await request(h.app).post("/api/billing/cancel").set(auth("tok-adult"))).status).toBe(200);
+    expect(sub()).toMatchObject({ status: "cancel_scheduled", cancelSource: "user" });
+    expect((await getSubscription()).body).toMatchObject({ canUndoCancel: true, actions: { undoCancel: true } });
+    const undo = await request(h.app).post("/api/billing/cancel/undo").set(auth("tok-adult"));
+    expect(undo.status).toBe(200);
+    expect(undo.body).toMatchObject({ status: "active" });
+  });
+
+  it("3-3 D5: 지난 기간 주문 + revoke_now는 409(구독·주문 불변, 토스 0회), none은 허용, 현재 기간 주문 revoke_now는 그대로", async () => {
+    await subscribe();
+    h.setNow(kst("2027-02-15T03:00"));
+    await tick();
+    const initial = h.store.orders().find((o) => o.kind === "initial");
+    const renewal = h.store.orders().find((o) => o.kind === "renewal");
+    expect(renewal?.status).toBe("paid");
+    h.setNow(kst("2027-02-20T10:00"));
+
+    const past = await refund({ orderId: initial?.orderId, reason: "지난 기간", entitlementAction: "revoke_now", idempotencyKey: "rf_d5_0001" });
+    expect(past.status).toBe(409);
+    expect(past.body.error.code).toBe("conflict");
+    expect(past.body.error.message).toContain("revoke_now");
+    expect(h.toss.calls.cancel).toHaveLength(0);
+    expect(h.store.refunds()).toHaveLength(0);
+    expect(sub()).toMatchObject({ status: "active", currentPeriodEnd: kst("2027-03-16T00:00") });
+    expect(h.store.orders().find((o) => o.id === initial?.id)?.status).toBe("paid");
+
+    // 저장소(RPC 흉내)도 같은 규칙(마이그레이션 3-3 billing_request_refund past_period).
+    const direct = await h.store.opsRepo.requestRefund({ orderUuid: initial?.id ?? "", amount: null, reason: "x", requestedBy: "admin:x", action: "revoke_now", idempotencyKey: "rf_d5_direct" });
+    expect(direct.outcome).toBe("past_period");
+
+    const none = await refund({ orderId: initial?.orderId, amount: 5000, reason: "지난 기간 일부", entitlementAction: "none", idempotencyKey: "rf_d5_0002" });
+    expect(none.status).toBe(200);
+    expect(none.body).toMatchObject({ status: "done", orderStatus: "partial_canceled", subscriptionStatus: "active" });
+
+    const current = await refund({ orderId: renewal?.orderId, reason: "이번 기간", entitlementAction: "revoke_now", idempotencyKey: "rf_d5_0003" });
+    expect(current.status).toBe(200);
+    expect(current.body).toMatchObject({ status: "done", subscriptionStatus: "refunded" });
+  });
+
+  it("3-3 D7: revoke_now 환불 뒤 재구독(start·confirm) → 새 active 구독", async () => {
+    await subscribe();
+    const orderId = h.store.orders()[0]?.orderId ?? "";
+    h.setNow(kst("2027-01-18T10:00"));
+    const res = await refund({ orderId, reason: "청약 철회", entitlementAction: "revoke_now", idempotencyKey: "rf_d7_0001" });
+    expect(res.body).toMatchObject({ status: "done", subscriptionStatus: "refunded" });
+    expect((await status()).body.canUseAi).toBe(false);
+
+    h.setNow(kst("2027-01-20T11:00"));
+    const start = await request(h.app)
+      .post("/api/billing/checkout/start")
+      .set(auth("tok-adult"))
+      .send({ planId: "basic_monthly", agreeRecurring: true, agreeTermsRefund: true, shownNextBillingDate: "2027-02-20" });
+    expect(start.status).toBe(200);
+    const { checkoutId, customerKey } = start.body as { checkoutId: string; customerKey: string };
+    const confirmed = await request(h.app).post("/api/billing/checkout/confirm").set(auth("tok-adult")).send({ checkoutId, authKey: newAuthKey(), customerKey });
+    expect(confirmed.body.outcome).toBe("succeeded");
+
+    const mine = h.store.subscriptions().filter((s) => s.userId === ADULT);
+    expect(mine.map((s) => s.status).sort()).toEqual(["active", "refunded"]);
+    const fresh = mine.find((s) => s.status === "active");
+    expect(fresh?.billingAnchorDay).toBe(20);
+    expect(fresh?.currentPeriodEnd).toEqual(kst("2027-02-21T00:00"));
+    expect((await status()).body.canUseAi).toBe(true);
+    expect((await getSubscription()).body).toMatchObject({ status: "active", notice: null });
+  });
+
+  /** 02:50 현재 기간 주문 revoke_now → 토스는 처리 중(응답 유실) → unknown. */
+  async function revokeNowUnknownBeforeRenewal(idempotencyKey: string) {
+    await subscribe();
+    const initial = h.store.orders().find((o) => o.kind === "initial");
+    h.setNow(kst("2027-02-15T02:50"));
+    h.toss.queueCancel({ type: "late_cancel" });
+    const first = await refund({ orderId: initial?.orderId, reason: "청약 철회", entitlementAction: "revoke_now", idempotencyKey });
+    expect(first.status).toBe(200);
+    expect(first.body.status).toBe("unknown");
+    // 03:00 tick: 같은 키 재전송은 토스 처리 중(409)이라 미확정 유지, 갱신 결제는 성공해 기간이 넘어간다.
+    h.setNow(kst("2027-02-15T03:00"));
+    await tick();
+    const renewal = h.store.orders().find((o) => o.kind === "renewal");
+    expect(renewal?.status).toBe("paid");
+    expect(h.store.refunds()[0]?.status).toBe("unknown");
+    expect(sub()).toMatchObject({ status: "active", currentPeriodEnd: kst("2027-03-16T00:00") });
+    // 토스에 취소가 늦게 반영된다(이후 같은 키 재요청은 첫 결과 재생).
+    h.toss.landLateCancels();
+    return { initial, renewal };
+  }
+
+  function expectDowngradedApplied(initialUuid: string | undefined) {
+    expect(sub()).toMatchObject({ status: "active", currentPeriodEnd: kst("2027-03-16T00:00"), refundedAt: null });
+    expect(sub().nextBillingAt).not.toBeNull();
+    expect(h.store.orders().find((o) => o.id === initialUuid)).toMatchObject({ status: "canceled", canceledAmount: 27000 });
+    expect(h.store.orders().find((o) => o.kind === "renewal")?.status).toBe("paid");
+    expect(h.store.refunds()).toHaveLength(1);
+    expect(h.store.refunds()[0]).toMatchObject({ status: "done", entitlementAction: "revoke_now", errorCode: "REVOKE_PAST_PERIOD_DOWNGRADED" });
+    expect(h.toss.actualCancels).toBe(1);
+    const alertsOut = consoleOutput.filter((line) => line.startsWith('[billing-alert] {"kind":"refund_revoke_downgraded"'));
+    expect(alertsOut).toHaveLength(1);
+    expect(alertsOut[0]).toContain('"level":"critical"');
+  }
+
+  it("3-3 QA M1: 미확정 revoke_now가 갱신 뒤 tick 재전송으로 반영되면 구독을 refunded로 바꾸지 않는다(갱신 기간 유지 + 알림, 주문·환불 기록 정상)", async () => {
+    const { initial } = await revokeNowUnknownBeforeRenewal("rf_m1_0001");
+    h.setNow(kst("2027-02-15T03:20"));
+    await tick();
+    expectDowngradedApplied(initial?.id);
+    expect((await status()).body.canUseAi).toBe(true);
+    expect((await getSubscription()).body).toMatchObject({ status: "active" });
+  });
+
+  it("3-3 QA M1: 같은 상황에서 관리자가 같은 키로 다시 부르면 사전 검사가 막지 않고(RPC existing과 같은 순서) 같은 가드로 반영된다", async () => {
+    const { initial } = await revokeNowUnknownBeforeRenewal("rf_m1_0002");
+    h.setNow(kst("2027-02-15T03:20"));
+    const again = await refund({ orderId: initial?.orderId, reason: "청약 철회", entitlementAction: "revoke_now", idempotencyKey: "rf_m1_0002" });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ status: "done", orderStatus: "canceled", subscriptionStatus: "active" });
+    expectDowngradedApplied(initial?.id);
+    // 새 키로 같은 지난 기간 주문 revoke_now는 사전 검사가 막는다(환불 불가 상태라 RPC 순서대로 not_refundable이 먼저).
+    const fresh = await refund({ orderId: initial?.orderId, reason: "x", entitlementAction: "revoke_now", idempotencyKey: "rf_m1_0003" });
+    expect(fresh.status).toBe(409);
+    expect(fresh.body.error.message).toBe("환불할 수 없는 주문이에요.");
+  });
+
+  it("3-3 QA M1: 지난 기간 주문 + 새 키 revoke_now인데 그 주문에 미확정 환불이 있으면 revoke_past_period가 refund_in_progress보다 먼저(RPC와 같은 순서)", async () => {
+    await revokeNowUnknownBeforeRenewal("rf_m1_0004");
+    const initial = h.store.orders().find((o) => o.kind === "initial");
+    const res = await refund({ orderId: initial?.orderId, reason: "x", entitlementAction: "revoke_now", idempotencyKey: "rf_m1_0005" });
+    expect(res.status).toBe(409);
+    expect(res.body.error.details).toMatchObject({ reason: "revoke_past_period" });
+    const none = await refund({ orderId: initial?.orderId, reason: "x", entitlementAction: "none", idempotencyKey: "rf_m1_0006" });
+    expect(none.status).toBe(409);
+    expect(none.body.error.code).toBe("refund_in_progress");
+    expect(h.store.refunds()).toHaveLength(1);
+  });
+
+  describe("3-3 QA M2: 마이그레이션 3-3 적용 전(구 RPC)에도 서버 사전 검사가 RPC 호출 전에 막는다", () => {
+    it("해지 취소: 구 billing_undo_cancel(관리자 해지 예약도 restored)을 부르기 전에 409 cancel_not_undoable, RPC 0회", async () => {
+      await subscribe();
+      const orderId = h.store.orders()[0]?.orderId ?? "";
+      expect((await refund({ orderId, amount: 10000, reason: "일부", entitlementAction: "keep_until_period_end", idempotencyKey: "rf_m2_0001" })).body.status).toBe("done");
+      const oldRpc = vi.spyOn(h.store.opsRepo, "undoCancel").mockResolvedValue({
+        outcome: "restored",
+        subscriptionId: sub().id,
+        status: "active",
+        currentPeriodEnd: sub().currentPeriodEnd,
+        nextBillingAt: kst("2027-02-15T00:00"),
+        dueNow: false,
+      });
+      const undo = await request(h.app).post("/api/billing/cancel/undo").set(auth("tok-adult"));
+      expect(undo.status).toBe(409);
+      expect(undo.body.error.code).toBe("cancel_not_undoable");
+      expect(oldRpc).toHaveBeenCalledTimes(0);
+      expect(sub()).toMatchObject({ status: "cancel_scheduled", cancelSource: "admin" });
+    });
+
+    it("환불: 구 billing_request_refund(past_period 없이 created)를 부르기 전에 409 revoke_past_period, RPC 0회·토스 0회", async () => {
+      await subscribe();
+      h.setNow(kst("2027-02-15T03:00"));
+      await tick();
+      const initial = h.store.orders().find((o) => o.kind === "initial");
+      h.setNow(kst("2027-02-20T10:00"));
+      const oldRpc = vi.spyOn(h.store.opsRepo, "requestRefund").mockResolvedValue({
+        outcome: "created",
+        refundId: "rf-old-rpc",
+        status: "requested",
+        amount: 27000,
+        orderUuid: initial?.id ?? null,
+        createdAt: h.now(),
+      });
+      const res = await refund({ orderId: initial?.orderId, reason: "지난 기간", entitlementAction: "revoke_now", idempotencyKey: "rf_m2_0002" });
+      expect(res.status).toBe(409);
+      expect(res.body.error.details).toMatchObject({ reason: "revoke_past_period" });
+      expect(oldRpc).toHaveBeenCalledTimes(0);
+      expect(h.toss.calls.cancel).toHaveLength(0);
+      expect(sub()).toMatchObject({ status: "active", currentPeriodEnd: kst("2027-03-16T00:00") });
+    });
+  });
 });
 
 describe("중복 승인 자동 전액 취소(DQ-11)", () => {

@@ -23,6 +23,8 @@ export type ManagePageState =
 /** 서버 상태가 이미 바뀌어 화면을 다시 조회해야 하는 해지·해지 취소 오류. */
 const STALE_CODES: ReadonlySet<string> = new Set([
   "cancel_not_scheduled",
+  /** 화면이 열린 채 관리자가 환불하며 해지 예약했다(결제 3-3) — 재조회하면 "구독 계속하기"가 사라진다. */
+  "cancel_not_undoable",
   "period_ended",
   "not_cancellable",
   "subscription_not_found",

@@ -14,10 +14,16 @@ import type { AuthenticatedUser } from "../../shared/types/auth-user";
 import type { CheckoutConfigResult } from "./checkoutAvailability";
 import { maskForLog } from "./maskers";
 import { billingAlert } from "./opsAlert";
+import { isRevokePastPeriod, REVOKE_DOWNGRADED_CODE, REVOKE_PAST_PERIOD_MESSAGE } from "./refundRules";
 
 /**
- * 환불(토스 결제 취소). 3-1 범위는 **정책 독립부**만이다(계획 §1, DQ-6·DQ-11): 금액 계산·청약철회 기간은 3-3(Q2).
- * - 관리자 수동 환불: 금액(없으면 남은 전액)·권한 조정(revoke_now / keep_until_period_end)을 관리자가 정한다. UI 없음.
+ * 환불(토스 결제 취소). 금액 자동 계산·청약철회 기간 판정은 하지 않는다(L1 Q2 = 관리자 수동 환불, 결제 3-3 확정):
+ *   금액은 관리자가 약관 v1.2 환불 조항을 보고 정한다. 절차는 docs/DEPLOYMENT.md "런북: 관리자 수동 환불(Q2)".
+ * - 관리자 수동 환불: 금액(없으면 남은 전액)·권한 조정(revoke_now / keep_until_period_end / none)을 관리자가 정한다. UI 없음.
+ *   revoke_now는 구독의 현재 기간 주문에만(지난 기간 주문은 409, 3-3 D5 — refundRules.ts).
+ *   판정 순서는 RPC `billing_request_refund`와 같다: 같은 키 기존 환불(existing) → 주문 없음 → 환불 불가 상태 → 지난 기간 revoke_now
+ *   → 진행 중 환불(in_progress) → 금액 초과. 서버 사전 검사도 같은 키 기존 환불·환불 불가 상태면 건너뛴다(RPC가 답하게 둔다).
+ *   요청 때는 현재 기간이었는데 미확정인 사이 갱신돼 지난 기간이 된 revoke_now는 적용 단계에서 none으로 낮추고 알린다(QA M1, REVOKE_DOWNGRADED_CODE).
  * - 중복 승인(duplicate) 자동 전액 취소: 구독은 바꾸지 않는다(entitlement none).
  *
  * 멱등·잠금: `billing_request_refund` RPC가 주문을 잠그고 남은 금액·진행 중 환불(requested·unknown = 주문별 잠금)을 확인한다.
@@ -46,6 +52,8 @@ export const REFUND_SAME_SERVER_ERROR_LIMIT = 3;
 export const UNRESOLVED_EXPIRED_CODE = "UNRESOLVED_EXPIRED";
 export const REPLAY_SERVER_ERROR_CODE = "REPLAY_SERVER_ERROR";
 export const DUPLICATE_REFUND_FAILED_ATTENTION = "duplicate_refund_failed";
+/** RPC billing_request_refund가 환불을 받는 주문 상태(그 밖은 not_refundable). */
+const REFUNDABLE_ORDER_STATUSES: readonly string[] = ["paid", "partial_canceled", "duplicate"];
 
 export interface AdminRefundInput {
   orderId: string;
@@ -75,6 +83,8 @@ export interface RefundServiceDeps {
 
 interface RefundJob {
   refundId: string;
+  /** 운영 알림용 주문 번호(pq_…). */
+  orderId: string;
   amount: number;
   idempotencyKey: string;
   reason: string;
@@ -136,6 +146,14 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
       errorCode: null,
       rawResponse: sanitizeTossPayment(payment),
     });
+    if (applied.applied && applied.entitlementDowngraded) {
+      // 3-3 D5 적용 단계 가드(QA M1): 환불은 토스에서 끝났고 주문·환불 기록은 반영됐지만, 그 사이 갱신돼 주문이 지난 기간이라 구독은 유지했다.
+      billingAlert("refund_revoke_downgraded", {
+        orderId: job.orderId,
+        code: REVOKE_DOWNGRADED_CODE,
+        detail: "revoke_now 환불 반영 시점에 주문이 지난 기간 — 구독 유지(none으로 낮춤). 현재 기간 처리는 관리자 판단(런북)",
+      });
+    }
     return { status: "done", applied };
   }
 
@@ -300,6 +318,8 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
         return { status: "rejected", error: new AppError("refund_in_progress", "이 주문의 환불이 진행 중이에요.", 409) };
       case "not_refundable":
         return { status: "rejected", error: new AppError("conflict", "환불할 수 없는 주문이에요.", 409) };
+      case "past_period":
+        return { status: "rejected", error: new AppError("conflict", REVOKE_PAST_PERIOD_MESSAGE, 409, { reason: "revoke_past_period" }) };
       case "created":
       case "existing":
         break;
@@ -310,6 +330,7 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
     }
     const job: RefundJob = {
       refundId: requested.refundId,
+      orderId: order.orderId,
       amount: requested.amount,
       idempotencyKey: input.idempotencyKey,
       reason: input.reason,
@@ -327,7 +348,7 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
       return { status: "rejected", error: new AppError("conflict", "이 멱등 키의 환불은 실패했어요. 새 키로 다시 요청해 주세요.", 409) };
     } else {
       // requested·unknown(앞 요청이 응답을 못 받았거나 도중에 죽음) → 같은 키로 **저장된** amount·reason을 다시 보낸다(§1.1).
-      if (!resumeOpen) return { status: "unknown", applied: { applied: false, status: requested.status, orderStatus: order.status, canceledAmount: order.canceledAmount, subscriptionStatus: null }, refundId: job.refundId };
+      if (!resumeOpen) return { status: "unknown", applied: { applied: false, status: requested.status, orderStatus: order.status, canceledAmount: order.canceledAmount, subscriptionStatus: null, entitlementDowngraded: false }, refundId: job.refundId };
       const stored = await ops.getOpenRefund(job.refundId);
       resolution = stored
         ? await resend(toss, order, { ...job, amount: stored.amount, reason: stored.reason, createdAt: stored.createdAt, resendCount: stored.resendCount })
@@ -351,6 +372,16 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
       const toss = requireToss();
       const order = await ops.getOrderByOrderId(input.orderId);
       if (!order) throw new AppError("order_not_found", "주문을 찾지 못했어요.", 404);
+      if (input.entitlementAction === "revoke_now") {
+        // 3-3 D5: 지난 기간 주문 + revoke_now 거부. 마이그레이션 3-3 전에도 막히도록 서버가 RPC보다 먼저 본다.
+        // 판정 순서는 RPC와 같다: 같은 키 기존 환불(existing — 같은 키 재호출은 저장된 환불을 이어 간다)과
+        // 환불 불가 상태(not_refundable)는 RPC가 먼저 답하므로 여기서 막지 않는다.
+        const existing = await ops.findRefundByIdempotencyKey(input.idempotencyKey);
+        if (!existing && REFUNDABLE_ORDER_STATUSES.includes(order.status)) {
+          const sub = await ops.getSubscription(order.subscriptionId);
+          if (sub && isRevokePastPeriod(order, sub)) throw new AppError("conflict", REVOKE_PAST_PERIOD_MESSAGE, 409, { reason: "revoke_past_period" });
+        }
+      }
       const result = await startOrResume(toss, order, {
         amount: input.amount ?? null,
         reason: input.reason,
@@ -411,6 +442,7 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
       if (refund.nextCheckAt && refund.nextCheckAt.getTime() > clock().getTime()) return "skipped";
       const resolution = await resend(toss, order, {
         refundId: refund.id,
+        orderId: order.orderId,
         amount: refund.amount,
         idempotencyKey: refund.idempotencyKey,
         reason: refund.reason,

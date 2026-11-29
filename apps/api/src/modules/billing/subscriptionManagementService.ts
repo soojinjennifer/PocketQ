@@ -27,6 +27,8 @@ import { kstDateOf, lastDayOf } from "./renewalRules";
 /** 8A 최근 결제 표시 건수(Figma 8A History Card 1행, design 사전 검토 F3-d·DN-5). */
 export const RECENT_PAYMENTS_COUNT = 1;
 const PLAN_ID = "basic_monthly";
+/** 관리자 해지 예약(환불 처리) 구독의 해지 취소 거절 문구(3-3 D4). */
+const NOT_UNDOABLE_MESSAGE = "환불 처리로 해지된 구독이라 해지를 취소할 수 없어요. 이용 기간이 끝난 뒤 다시 구독해 주세요.";
 
 export interface SubscriptionManagementDeps {
   repo: BillingCheckoutRepository;
@@ -141,7 +143,8 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
     const lastDay = end ? lastDayOf(end) : null;
     const cancelScheduled = sub.status === "cancel_scheduled";
     const pastDue = sub.status === "past_due";
-    const canUndoCancel = isToss && cancelScheduled && inPeriod;
+    // 3-3 D4: 관리자 해지 예약(환불 keep_until_period_end, cancel_source admin)은 사용자가 되돌릴 수 없다.
+    const canUndoCancel = isToss && cancelScheduled && inPeriod && sub.cancelSource !== "admin";
     const tossOpen = isToss && inPeriod && (sub.status === "active" || cancelScheduled || pastDue);
 
     const isApple = sub.provider === "apple";
@@ -228,7 +231,15 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
     },
 
     async undoCancel(user) {
-      const result = await ops.undoCancel(user.id, clock());
+      // 3-3 D4: 관리자 해지 예약은 되돌릴 수 없다. RPC(마이그레이션 3-3)도 같은 규칙이지만, 마이그레이션 적용 전에도 막히도록 서버가 먼저 본다.
+      // 기간이 끝난 경우는 RPC가 period_ended로 답하게 둔다(RPC와 같은 판정 순서).
+      const now = clock();
+      const current = await ops.getLatestSubscription(user.id);
+      const end = current?.currentPeriodEnd ?? null;
+      if (current && current.provider === "toss" && current.status === "cancel_scheduled" && current.cancelSource === "admin" && end && now.getTime() < end.getTime()) {
+        throw new AppError("cancel_not_undoable", NOT_UNDOABLE_MESSAGE, 409);
+      }
+      const result = await ops.undoCancel(user.id, now);
       switch (result.outcome) {
         case "restored":
           break;
@@ -242,6 +253,8 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
           throw new AppError("period_ended", "이용 기간이 끝났어요. 구독을 새로 신청해 주세요.", 409);
         case "guardian_missing":
           throw new AppError("guardian_consent_required", "보호자 동의가 필요해요.", 403);
+        case "not_undoable":
+          throw new AppError("cancel_not_undoable", NOT_UNDOABLE_MESSAGE, 409);
       }
       let renewalAttempted = false;
       if (result.dueNow && result.subscriptionId) {

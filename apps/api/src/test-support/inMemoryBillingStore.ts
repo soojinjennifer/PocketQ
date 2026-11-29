@@ -14,6 +14,7 @@
  */
 import type { AgeDeclaration, SubscriptionStatus } from "shared-types";
 import type { BillingSettings } from "../modules/billing/billingSettings";
+import { isRevokePastPeriod, REVOKE_DOWNGRADED_CODE } from "../modules/billing/refundRules";
 import type { CheckoutSettings } from "../modules/billing/checkoutAvailability";
 import type { BillingRepository } from "../infrastructure/persistence/billingRepository";
 import type {
@@ -986,6 +987,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       if (sub.provider === "apple") return { outcome: "managed_by_app_store", ...none };
       if (sub.status !== "cancel_scheduled") return { outcome: "cancel_not_scheduled", ...none };
       if (!sub.currentPeriodEnd || now.getTime() >= sub.currentPeriodEnd.getTime()) return { outcome: "period_ended", ...none };
+      // 3-3 D4(마이그레이션 3-3과 같은 규칙): 관리자 해지 예약은 되돌릴 수 없다.
+      if (sub.cancelSource === "admin") return { outcome: "not_undoable", ...none };
       const plan = plans.find((p) => p.id === sub.planId);
       if (profiles.get(userId)?.ageDeclaration === "minor_under_19" && !guardianApproved(userId, sub.planId, plan?.amount ?? -1)) {
         return { outcome: "guardian_missing", ...none };
@@ -1117,6 +1120,9 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       const order = orders.find((o) => o.id === input.orderUuid);
       if (!order) return { outcome: "not_found", ...none };
       if (order.status !== "paid" && order.status !== "partial_canceled" && order.status !== "duplicate") return { outcome: "not_refundable", ...none };
+      // 3-3 D5(마이그레이션 3-3과 같은 규칙): revoke_now는 구독의 현재 기간 주문만.
+      const orderSub = subscriptions.find((s) => s.id === order.subscriptionId);
+      if (input.action === "revoke_now" && orderSub && isRevokePastPeriod(order, orderSub)) return { outcome: "past_period", ...none };
       if (refunds.some((r) => r.paymentOrderId === order.id && (r.status === "requested" || r.status === "unknown"))) return { outcome: "in_progress", ...none };
       const remaining = (order.approvedAmount ?? order.amount) - order.canceledAmount;
       const amount = input.amount ?? remaining;
@@ -1184,15 +1190,16 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     async applyRefund(input) {
       await tick();
       const refund = refunds.find((r) => r.id === input.refundId);
-      if (!refund) return { applied: false, status: null, orderStatus: null, canceledAmount: 0, subscriptionStatus: null };
+      if (!refund) return { applied: false, status: null, orderStatus: null, canceledAmount: 0, subscriptionStatus: null, entitlementDowngraded: false };
       const order = orders.find((o) => o.id === refund.paymentOrderId);
       const sub = subscriptions.find((x) => x.id === order?.subscriptionId);
       if (refund.status !== "requested" && refund.status !== "unknown") {
-        return { applied: false, status: refund.status, orderStatus: order?.status ?? null, canceledAmount: order?.canceledAmount ?? 0, subscriptionStatus: sub?.status ?? null };
+        return { applied: false, status: refund.status, orderStatus: order?.status ?? null, canceledAmount: order?.canceledAmount ?? 0, subscriptionStatus: sub?.status ?? null, entitlementDowngraded: false };
       }
       refund.status = input.status;
       refund.transactionKey = input.transactionKey ?? refund.transactionKey;
       refund.errorCode = input.errorCode;
+      let entitlementDowngraded = false;
       if (input.status === "done" && order) {
         const total = order.canceledAmount + refund.amount;
         order.canceledAmount = total;
@@ -1201,7 +1208,11 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         } else {
           order.status = total >= (order.approvedAmount ?? order.amount) ? "canceled" : "partial_canceled";
         }
-        if (sub && refund.entitlementAction === "revoke_now" && ["active", "cancel_scheduled", "past_due"].includes(sub.status)) {
+        // 3-3 D5(마이그레이션 3-3 billing_apply_refund와 같은 규칙): 반영 시점에 주문이 지난 기간이면 revoke_now를 none으로 낮춘다.
+        if (sub && refund.entitlementAction === "revoke_now" && isRevokePastPeriod(order, sub)) {
+          entitlementDowngraded = true;
+          refund.errorCode = REVOKE_DOWNGRADED_CODE;
+        } else if (sub && refund.entitlementAction === "revoke_now" && ["active", "cancel_scheduled", "past_due"].includes(sub.status)) {
           sub.status = "refunded";
           sub.refundedAt = clock();
           sub.nextBillingAt = null;
@@ -1212,7 +1223,12 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
           sub.nextBillingAt = null;
         }
       }
-      return { applied: true, status: input.status, orderStatus: order?.status ?? null, canceledAmount: order?.canceledAmount ?? 0, subscriptionStatus: sub?.status ?? null };
+      return { applied: true, status: input.status, orderStatus: order?.status ?? null, canceledAmount: order?.canceledAmount ?? 0, subscriptionStatus: sub?.status ?? null, entitlementDowngraded };
+    },
+    async findRefundByIdempotencyKey(idempotencyKey) {
+      await tick();
+      const refund = refunds.find((r) => r.idempotencyKey === idempotencyKey);
+      return refund ? { orderUuid: refund.paymentOrderId, status: refund.status } : null;
     },
 
     // ── 3-2 ──

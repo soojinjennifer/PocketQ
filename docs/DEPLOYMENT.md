@@ -372,7 +372,7 @@ curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" https://pocketq-api.gro
 ### 운영 규칙
 
 - **`plans.amount`(월 27,000원)를 수정하지 않는다 — 가격 변경 절차가 생기기 전까지 금지(위험 R6).** 갱신 금액은 청구 시점의 `plans.amount`라, 값을 바꾸면 고지·재동의 없이 다음 갱신부터 새 금액이 청구된다. 가격을 바꿔야 하면 먼저 갱신을 멈추고(`renewals_enabled = false`) 고지·재동의 절차(L1 Q8)를 정한 뒤 진행한다.
-- 관리자 환불은 UI 없이 `POST /admin/billing/refund`(`docs/API_SPEC.md` § 결제·구독 Phase 3-1)로만 한다. 환불 금액 계산·청약철회 기간 같은 정책 의존부는 3-3(Q2 결정 뒤)이다.
+- 관리자 환불은 UI 없이 `POST /admin/billing/refund`(`docs/API_SPEC.md` § 결제·구독 Phase 3-1)로만 한다. Q2 결정(관리자 수동 환불)으로 서버는 금액·청약철회 기간을 계산하지 않는다 — 접수부터 확인까지 아래 "결제·구독 Phase 3-3 적용 > 런북: 관리자 수동 환불(Q2)"을 따른다.
 - **환불이 `unknown`(또는 `requested`)에 멈췄을 때** — 아래 "런북: 미확정 환불"(3-2에서 규칙이 바뀌었다: 30분 해제 → 같은 키 재전송)
 - 로그에 `[billing-alert] paid_unapplied`가 찍히면(토스는 승인인데 주문 반영 실패) 해당 `order_id`를 `payment_orders`·`payment_attempts`와 토스 개발자센터 결제 내역으로 대조한다. `duplicate_paid`는 같은 기간 중복 승인이며 대사가 자동 전액 취소한다(`duplicate_refund_failed`면 수동 확인).
 
@@ -383,7 +383,7 @@ curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" https://pocketq-api.gro
 미확정 환불은 그 주문의 잠금이다(`payment_refunds_one_open_per_order`) — 열려 있는 동안 같은 주문의 새 환불은 `409 refund_in_progress`다. 서버가 다음 순서로 정리한다.
 
 1. **재전송**: tick(10분마다)이 생성 2분 뒤부터, 같은 키 관리자 재호출은 즉시 **같은 키·저장된 금액·저장된 사유**로 다시 보낸다(새 호출의 body는 쓰지 않는다).
-   - 성공 → `done`(주문 `canceled`/`partial_canceled`, 권한 조정 포함)
+   - 성공 → `done`(주문 `canceled`/`partial_canceled`, 권한 조정 포함). 단 `revoke_now`인데 **그 사이 갱신돼 주문이 지난 기간이 됐으면** 구독은 `refunded`로 바꾸지 않는다(`none`으로 낮춤, 3-3 — 아래 "런북: 관리자 수동 환불" 5번)
    - `409`·`429`·타임아웃·네트워크·"처리됐을 수 있음" 코드 → `unknown` 유지, 다음 재전송까지 **10분 → 30분 → 2시간 → 6시간 → 24시간**(`resend_count`·`next_check_at`)
    - 4xx 확정 거절 → 먼저 조회. 이미 취소돼 있으면 `done`, 아니면 `failed`(그 코드)
    - **같은 5xx 3회 연속**(`same_error_count`) → 조회해서 취소가 없으면 `failed`(`REPLAY_SERVER_ERROR`) + `[billing-alert] refund_replay_stuck`(critical) 1회
@@ -509,6 +509,7 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://pocketq-api.groundmoyo
 | critical | `renewal_overdue` | 결제일 KST 12:00이 지났는데 결제 미반영(`code` = 주문 상태 또는 `no_order`). 결제일당 1회 |
 | critical | `renewal_missed`·`period_mismatch`·`paid_unapplied`·`amount_mismatch`·`duplicate_refund_failed` | 3-1과 같음 |
 | critical | `refund_replay_stuck`·`refund_unresolved_expired` | 미확정 환불 런북 참고 |
+| critical | `refund_revoke_downgraded` | (3-3) 미확정이던 `revoke_now` 환불이 갱신 뒤에 반영됐다 — 지난 기간 주문만 환불되고 구독은 갱신 기간 그대로(`none`으로 낮춤). "런북: 관리자 수동 환불" 5번 |
 | critical | `toss_unknown_order`·`paid_without_toss`·`cancel_amount_mismatch`·`refund_ledger_mismatch`·`daily_reconcile_mismatch` | 일일 대조 불일치 — 토스 개발자센터와 `payment_orders`·`payment_refunds`를 대조 |
 | critical | `webhook_processing_failed`·`fingerprint_conflict`·`job_failed` | 웹훅 처리 예외(10분 뒤 자동 재처리)·지문 충돌·정기 작업 단계 예외 |
 | critical | `webhook_retry_exhausted` | 웹훅 재처리 20회(`TOSS_WEBHOOK_MAX_ATTEMPTS`) 소진 — 자동 재처리 중지. `select * from toss_webhook_events where status = 'failed' and attempts >= 20;`로 원인(백필 미완·DB 오류) 확인 |
@@ -543,6 +544,109 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://pocketq-api.groundmoyo
 - 웹훅 닫기: `TOSS_WEBHOOK_SECRET`을 지운다(503 — 토스가 재전송하므로 다시 열면 따라잡는다).
 - 일일 대조만 멈추기: 별도 스위치는 없다. 문제가 있으면 `CRON_SECRET`을 지워 tick 전체를 멈추거나 API를 3-2a로 되돌린다. SQL은 추가 위주라 3-2a 코드가 새 컬럼·테이블을 무시한다(지문 컬럼에 값이 있어도 무해).
 - API를 3-2a로 되돌리면 미확정 환불 규칙이 30분 해제로 돌아간다 — 되돌리기 전에 `select count(*) from payment_refunds where status in ('requested','unknown') and resend_count > 0;`이 0인지 확인한다.
+
+## 결제·구독 Phase 3-3 적용 (L1_BILLING §9 3-3 — Q2 관리자 수동 환불 정리)
+
+**오너만 적용한다.** 계획: `.omc/plans/billing_phase3_3.md`("오너 결정" 절). Q2 결정(2026-11-29)으로 환불은 **관리자 수동 환불**이다 — 서버는 금액·청약철회 기간을 계산하지 않고, 사용자 환불 화면도 없다. 3-3은 아래 두 가드와 런북만 더한다.
+
+- 관리자 해지 예약(환불 `keep_until_period_end`, `cancel_source = 'admin'`)은 사용자가 되돌릴 수 없다: 구독 관리 `actions.undoCancel = false`, `POST /api/billing/cancel/undo` → `409 cancel_not_undoable`
+- `revoke_now`는 구독의 **현재 기간 주문**에만: 지난 기간 주문이면 `409 conflict`(`details.reason: "revoke_past_period"`), 환불 행·토스 호출 없음
+
+### 적용 순서 (3-2 다음)
+
+선행: 1단계 → 2단계 → 3-1(`20261208000000_billing_phase3_schema.sql`) → 3A(`20261215000000_billing_phase3a_apple.sql`) → 3-2(`20270105000000_billing_phase3_2.sql`) 적용 완료.
+
+> **순서: API 배포(3-3) 먼저, SQL 바로 다음.** 3-3 API는 RPC를 부르기 전에 같은 판정을 서버에서 먼저 하므로 SQL 없이도 요청 단계의 두 가드(해지 취소 차단·지난 기간 `revoke_now` 거부)가 동작한다. 반대로 SQL을 먼저 적용하면 이전 API가 새 RPC 결과(`not_undoable`·`past_period`)를 모르는 응답으로 보고 500을 낸다(거절이라 데이터는 안전하지만 사용자에게 일반 오류가 보인다). SQL은 동시 요청까지 DB에서 막는 이중 안전장치다.
+> **단, 적용 단계 가드(미확정 `revoke_now`가 갱신 뒤 반영될 때 `none`으로 낮춤)는 SQL에만 있다** — 환불 반영은 RPC 한 번이라 서버가 대신 막을 수 없다. 그래서 API 배포 직후 지체 없이 SQL을 적용한다. 적용 전에는 그 시점에 `unknown`·`requested`인 `revoke_now` 환불이 없는지 확인한다: `select count(*) from payment_refunds where status in ('requested','unknown') and entitlement_action = 'revoke_now';` → 0.
+
+1. **API 배포**(`pocketq-api`, 3-3 코드).
+2. **SQL**: `supabase/migrations/20270112000000_billing_phase3_3.sql`을 SQL Editor에 붙여넣어 실행(한 트랜잭션, 재실행 안전). 함수 3개만 `create or replace` — `billing_undo_cancel`(관리자 해지 예약이면 `not_undoable`), `billing_request_refund`(`revoke_now` + 지난 기간 주문이면 `past_period`), `billing_apply_refund`(`revoke_now` 환불을 `done`으로 반영하는 시점에 주문이 지난 기간이면 구독을 `refunded`로 바꾸지 않고 환불 행 `error_code = 'REVOKE_PAST_PERIOD_DOWNGRADED'`, 결과 `entitlement_downgraded = true`). 시그니처·security definer·service_role 전용 권한은 그대로다. 테이블·컬럼 변경 없음.
+3. **검증**: `supabase/checks/billing_phase3_3_verify.sql` V1~V4(`<회원 uuid>`는 진행 중 구독이 없는 실제 회원 1명, V2~V4는 rollback).
+   - V1 3행 모두 `auth_exec = false`·`anon_exec = false`·`service_exec = true`·`security_definer = true`·`has_guard = true`, authenticated 직접 실행은 `42501`
+   - V2 ① `not_undoable` ② `cancel_scheduled`·`admin` ③ `restored` / V3 ① `past_period` ② `created` ③ `created` ④ `2`
+   - V4 ① `created` ② `applied = true`·`entitlement_downgraded = true`·`subscription_status = active`·`order_status = canceled` ③ `active`·`2099-03-15`·`refunded_at` 비어 있음 ④ `done`·`REVOKE_PAST_PERIOD_DOWNGRADED`·`revoke_now` ⑤ `created` ⑥ `entitlement_downgraded = false`·`subscription_status = refunded`
+4. 웹 변경은 없다(서버가 `actions.undoCancel`을 false로 내려 "구독 계속하기"가 보이지 않는다).
+
+롤백: API를 3-2로 되돌려도 된다(3-3 SQL의 새 결과는 이전 API에서 500이지만 거절 방향이라 안전, `entitlement_downgraded` 필드는 무시된다). SQL을 되돌리려면 `20261208000000_billing_phase3_schema.sql`의 세 함수 정의(`billing_undo_cancel`·`billing_request_refund`·`billing_apply_refund`)와 그 revoke/grant 줄을 다시 실행한다.
+
+### 런북: 관리자 수동 환불(Q2)
+
+토스(웹) 결제만 다룬다. **Apple 결제는 이 절차를 쓰지 않는다** — 사용자에게 "환불은 Apple에 요청할 수 있어요"로 안내하고, 결과는 Apple 알림(`REFUND`)으로 자동 반영된다(3A 런북).
+
+**12/29 최종 점검 때 확인**(오너): 운영 `pocketq-api`에 `BILLING_ADMIN_TOKEN`(무작위 값)과 `BILLING_ADMIN_USER_IDS`(오너 계정 Supabase user id)가 둘 다 들어 있는지, 아래 3번의 curl을 **존재하지 않는 orderId**로 보내 `404 order_not_found`가 오는지(인증 통과 확인 — 환불은 일어나지 않는다). 값은 대시보드에만 두고 저장소·채팅·로그에 남기지 않는다.
+
+1. **접수**: 사용자가 고객 문의(이메일)로 환불을 요청한다. 보호자가 미성년 학생의 미동의 결제를 알려온 경우도 같은 절차다(L1 §4.5). 받을 것: 가입 이메일, 결제일(대략), 환불 사유. 본인 확인 방법은 **결정 필요**(기본안: 가입 이메일 주소에서 온 문의만 받는다).
+2. **주문 찾기**(SQL Editor, 읽기 전용):
+
+   ```sql
+   -- 사용자의 토스 주문(최근순). current_period_end와 주문 period_end가 같으면 "현재 기간 주문"이다.
+   select o.order_id, o.kind, o.status, o.amount, o.approved_amount, o.canceled_amount,
+          o.paid_at, o.period_start, o.period_end,
+          s.status as sub_status, s.cancel_source, s.current_period_end,
+          (o.period_end = s.current_period_end) as is_current_period
+     from payment_orders o
+     join subscriptions s on s.id = o.subscription_id
+    where o.user_id = (select id from auth.users where email = '<가입 이메일>')
+    order by o.created_at desc
+    limit 10;
+   -- 진행 중 환불(있으면 새 환불은 409 refund_in_progress — 아래 "런북: 미확정 환불")
+   select r.id, r.amount, r.status, r.entitlement_action, r.idempotency_key, r.created_at
+     from payment_refunds r join payment_orders o on o.id = r.payment_order_id
+    where o.order_id = '<orderId>' order by r.created_at desc;
+   ```
+
+   환불할 수 있는 주문은 `status`가 `paid`·`partial_canceled`·`duplicate`인 것뿐이다. 남은 금액 = `coalesce(approved_amount, amount) - canceled_amount`.
+3. **금액 정하기**: 이용약관 v1.2 환불 조항(`billing_settings.refund_policy_url`이 가리키는 조항)에 따른다. 서버는 계산하지 않는다.
+
+   | 경우 | 금액 | 비고 |
+   |---|---|---|
+   | (오너 입력 대기 — 약관 v1.2 환불 조항 확정 12/11) | | 예: 결제 후 N일 안·미사용 전액 등 |
+   | (오너 입력 대기) | | |
+   | 중복 결제(같은 기간 두 번 승인) | 중복분 전액 | 보통 대사가 자동 취소한다. 실패했을 때만 수동(`entitlementAction: "none"`) |
+
+   `amount`를 빼면 남은 전액이다. 부분 환불은 `amount`에 원 단위 정수.
+4. **`entitlementAction` 고르기**:
+
+   | 값 | 구독에 일어나는 일 | 언제 |
+   |---|---|---|
+   | `revoke_now` | 즉시 `refunded` — 바로 AI 이용 중단, 다음 결제 없음 | 현재 기간 결제를 전액 환불하고 이용도 끝낼 때. **현재 기간 주문(`is_current_period = true`)에만 쓸 수 있다** — 지난 기간 주문이면 서버가 `409 conflict`(`revoke_past_period`)로 거부한다 |
+   | `keep_until_period_end` | `active`·`past_due`면 해지 예약(`cancel_source = 'admin'`) — 기간 끝까지 이용, 다음 결제 없음. **사용자는 이 해지를 되돌릴 수 없다**(`cancel_not_undoable`) | 부분 환불하고 이번 기간은 쓰게 둘 때 |
+   | `none` | 그대로(다음 결제도 그대로) | 지난 기간 주문 환불, 중복 결제 환불, 구독은 유지하고 돈만 돌려줄 때 |
+
+5. **환불 요청**(값은 셸 변수로만 — 명령 기록에 남지 않게 `read -s`로 넣는다. `ADMIN_JWT`는 관리자 계정으로 로그인한 Supabase 세션의 access token, 보통 1시간 뒤 만료):
+
+   ```bash
+   read -s BILLING_ADMIN_TOKEN; read -s ADMIN_JWT; export BILLING_ADMIN_TOKEN ADMIN_JWT
+   curl -sS -X POST https://pocketq-api.groundmoyo.com/admin/billing/refund \
+     -H "X-Admin-Token: $BILLING_ADMIN_TOKEN" -H "Authorization: Bearer $ADMIN_JWT" \
+     -H "Content-Type: application/json" \
+     -d '{"orderId":"<orderId>","amount":<원 또는 이 줄에서 빼기>,"reason":"<사유 1~200자>","entitlementAction":"revoke_now","idempotencyKey":"rf_<orderId>_<yyyymmdd>_1"}'
+   ```
+
+   - **`idempotencyKey` 규칙**: `rf_<orderId>_<요청일 yyyymmdd>_<n>`(n은 그날 그 주문의 몇 번째 환불인지, 1부터). 허용 문자 `A-Z a-z 0-9 _ -`, 8~128자. **응답을 못 받았거나 `unknown`이면 같은 키로 다시 보낸다**(같은 키는 토스가 한 번만 처리한다 — 금액·사유·`entitlementAction`은 처음 저장한 값이 쓰인다). 새 키는 "런북: 미확정 환불"이 허락할 때(`refund_replay_stuck`)나 앞 환불이 `failed`로 끝난 뒤에만 n을 올려 쓴다.
+   - **서버 판정 순서**(서버 사전 검사와 DB RPC가 같다): ① 같은 키로 이미 만든 환불이 있으면 그 환불을 이어 간다(완료면 그 결과, 미확정이면 같은 키 재전송 — 지금 body는 쓰지 않는다) ② 주문 없음 `404` ③ 환불할 수 없는 주문 상태 `409 conflict`("환불할 수 없는 주문") ④ `revoke_now` + 지난 기간 주문 `409 conflict`(`revoke_past_period`) ⑤ 그 주문에 미확정 환불 `409 refund_in_progress` ⑥ 금액 초과 `409 refund_exceeds_amount`. 그래서 ④가 ⑤보다 먼저 나온다 — `revoke_past_period`를 받고 `none`으로 바꿔 보냈는데 `refund_in_progress`가 오는 것은 정상이다.
+   - 응답 `200 {"status":"done", ...}` → 끝. `orderStatus`(`canceled`/`partial_canceled`)·`subscriptionStatus`를 확인한다.
+   - 응답 `200 {"status":"unknown"}`·타임아웃·5xx → 결과 미확정. 같은 키로 한 번 더 보내거나 그대로 두면 tick이 같은 키로 다시 보낸다 → 위 "런북: 미확정 환불".
+   - `409 conflict`(`revoke_past_period`) → **같은 키로 다시 보내지 않는다**(같은 판정으로 또 거부된다 — 이 거부는 환불 행을 만들지 않는다). 2번 두 번째 SQL로 그 주문의 진행 중 환불을 먼저 본다.
+     - 진행 중 환불이 **없으면** 4번 표대로 `entitlementAction`을 `none` 또는 `keep_until_period_end`로 바꿔 **새 키(n+1)** 로 보낸다.
+     - 진행 중 환불(`requested`·`unknown`)이 **있으면** 새 키로 보내지 않는다(어차피 `409 refund_in_progress`). "런북: 미확정 환불"대로 그 환불이 끝나기를 기다리거나 그 환불의 **원래 키**로 다시 보낸다. 끝난 뒤에도 남은 금액 환불이 필요할 때만 새 키(n+1)로 보낸다.
+   - `409 refund_in_progress` → 그 주문에 미확정 환불이 있다(위 2번 두 번째 SQL) — 미확정 환불 런북. `409 refund_exceeds_amount` → 남은 금액을 다시 계산. `502 billing_provider_error` → 토스 거절(`details.code`), 토스 개발자센터에서 결제 상태 확인.
+   - **미확정이던 `revoke_now`가 갱신 뒤에 반영된 경우**(`[billing-alert] refund_revoke_downgraded`, critical): 요청 때는 현재 기간 주문이었는데 결과를 기다리는 사이 갱신 결제가 성공해 그 주문이 지난 기간이 됐다. 토스 환불은 이미 일어났을 수 있으므로 주문·환불 기록(`done`, `canceled_amount`)은 그대로 반영하지만, **구독은 `refunded`로 바꾸지 않는다**(`none`으로 낮춤, 환불 행 `error_code = 'REVOKE_PAST_PERIOD_DOWNGRADED'`, `entitlement_action`은 요청값 `revoke_now` 그대로). 사용자는 방금 결제한 갱신 기간을 그대로 쓴다. 이용도 끝내야 하면 **갱신 주문**(`is_current_period = true`)을 새 키로 `revoke_now` 환불한다(전액이면 그 기간 결제도 돌려준다). 그대로 둘 거면 할 일 없음 — 문의 회신에 "지난 결제분 환불, 이번 결제는 유지"로 알린다. 이 가드는 3-3 SQL이 적용돼 있어야 동작한다.
+6. **확인 SQL**:
+
+   ```sql
+   select o.order_id, o.status, o.canceled_amount, s.status as sub_status, s.cancel_source, s.refunded_at, s.next_billing_at
+     from payment_orders o join subscriptions s on s.id = o.subscription_id where o.order_id = '<orderId>';
+   select status, amount, entitlement_action, toss_transaction_key is not null as has_tx, error_code, responded_at
+     from payment_refunds where idempotency_key = 'rf_<orderId>_<yyyymmdd>_<n>';
+   ```
+
+   기대: 환불 `status = 'done'`, `has_tx = true`, 주문 `canceled_amount`가 늘고 전액이면 `canceled`·일부면 `partial_canceled`. 구독은 4번 표대로. 토스 개발자센터 결제 내역의 취소 금액과도 맞춘다.
+7. **사용자에게 보이는 결과**(웹, 별도 안내 메일은 아직 없다 — Q7 구현 때. 처리 결과는 문의 회신으로 알린다):
+   - `revoke_now`: 바로 AI 이용 불가. 배너·402·구독 관리에 "환불이 처리되어 Basic 이용이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요." 다시 구독하면 새 기준일로 바로 이용할 수 있다.
+   - `keep_until_period_end`: 구독 관리에 "M월 D일까지 이용할 수 있고, 이후 결제는 진행되지 않아요." "구독 계속하기"는 보이지 않는다.
+   - `none`: 구독 화면 변화 없음.
+   - 결제내역: 전액 환불 주문은 "환불", 일부는 "부분 환불"(금액 표시는 아직 없다 — 3-3 보류).
 
 ## 결제·구독 Phase 3A 적용 — Apple 인앱결제 서버 (L1_BILLING §6A·§9 3A)
 

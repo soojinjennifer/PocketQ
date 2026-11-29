@@ -107,7 +107,8 @@ export interface CancelRpcResult {
   currentPeriodEnd: Date | null;
 }
 
-export type UndoRpcOutcome = "restored" | "not_found" | "managed_by_app_store" | "cancel_not_scheduled" | "period_ended" | "guardian_missing";
+/** not_undoable: 관리자 해지 예약(cancel_source admin)은 사용자가 되돌릴 수 없다(3-3 D4, 마이그레이션 3-3). */
+export type UndoRpcOutcome = "restored" | "not_found" | "managed_by_app_store" | "cancel_not_scheduled" | "period_ended" | "guardian_missing" | "not_undoable";
 export interface UndoRpcResult {
   outcome: UndoRpcOutcome;
   subscriptionId: string | null;
@@ -138,7 +139,8 @@ export interface RequestRefundInput {
   idempotencyKey: string;
 }
 
-export type RequestRefundOutcome = "created" | "existing" | "exceeds" | "in_progress" | "not_refundable" | "not_found";
+/** past_period: revoke_now인데 주문이 구독의 현재 기간 주문이 아니다(3-3 D5, 마이그레이션 3-3 이후 RPC도 돌려준다). */
+export type RequestRefundOutcome = "created" | "existing" | "exceeds" | "in_progress" | "not_refundable" | "not_found" | "past_period";
 export interface RequestRefundResult {
   outcome: RequestRefundOutcome;
   refundId: string | null;
@@ -180,6 +182,17 @@ export interface ApplyRefundResult {
   orderStatus: PaymentOrderStatus | null;
   canceledAmount: number;
   subscriptionStatus: SubscriptionStatus | null;
+  /**
+   * 3-3 D5(적용 단계): revoke_now 환불이 done으로 반영될 때 주문이 이미 지난 기간이 돼 있어(예: 미확정 중 갱신 결제 성공)
+   * 구독을 refunded로 바꾸지 않고 none으로 낮췄다. 마이그레이션 3-3 이전 RPC는 이 값을 주지 않는다(false).
+   */
+  entitlementDowngraded: boolean;
+}
+
+/** 같은 멱등 키로 이미 만든 환불(관리자 사전 검사가 RPC와 같은 판정 순서를 쓰기 위해, 3-3). */
+export interface RefundKeyRecord {
+  orderUuid: string;
+  status: RefundStatus;
 }
 
 /** 일일 대조용 주문(마지막 개별 조회 시각 포함, 3-2 컬럼). */
@@ -368,6 +381,8 @@ export interface BillingOpsRepository {
   listDuplicateOrdersToRefund(limit: number): Promise<OrderDetail[]>;
   requestRefund(input: RequestRefundInput): Promise<RequestRefundResult>;
   applyRefund(input: ApplyRefundInput): Promise<ApplyRefundResult>;
+  /** idempotency_key로 이미 만든 환불(없으면 null). RPC billing_request_refund의 첫 판정(existing)과 같은 조회다(3-3). */
+  findRefundByIdempotencyKey(idempotencyKey: string): Promise<RefundKeyRecord | null>;
   /** createdBefore보다 오래된 requested·unknown 환불(오래된 것부터). */
   listOpenRefunds(createdBefore: Date, limit: number): Promise<OpenRefund[]>;
   /** 미확정(requested·unknown) 환불 1건(같은 키 재전송에 저장된 amount·reason을 쓰기 위해, 3-2 §1.1). 닫혔거나 없으면 null. */
@@ -701,7 +716,7 @@ export function createBillingOpsRepository(
       const row = await rpc("billing_undo_cancel", { p_user: userId, p_now: now.toISOString() });
       const outcome = oneOf<UndoRpcOutcome>(
         row["outcome"],
-        ["restored", "not_found", "managed_by_app_store", "cancel_not_scheduled", "period_ended", "guardian_missing"],
+        ["restored", "not_found", "managed_by_app_store", "cancel_not_scheduled", "period_ended", "guardian_missing", "not_undoable"],
         "undo.outcome",
       );
       return {
@@ -866,7 +881,7 @@ export function createBillingOpsRepository(
         p_idempotency_key: input.idempotencyKey,
       });
       return {
-        outcome: oneOf<RequestRefundOutcome>(row["outcome"], ["created", "existing", "exceeds", "in_progress", "not_refundable", "not_found"], "refund.outcome"),
+        outcome: oneOf<RequestRefundOutcome>(row["outcome"], ["created", "existing", "exceeds", "in_progress", "not_refundable", "not_found", "past_period"], "refund.outcome"),
         refundId: str(row["refund_id"]),
         status: oneOfOrNull(row["status"], REFUND_STATUSES),
         amount: numOrNull(row["amount"]),
@@ -921,6 +936,18 @@ export function createBillingOpsRepository(
         orderStatus: orderStatusOf(row["order_status"]),
         canceledAmount: numOrNull(row["canceled_amount"]) ?? 0,
         subscriptionStatus: subscriptionStatusOf(row["subscription_status"]),
+        entitlementDowngraded: row["entitlement_downgraded"] === true,
+      };
+    },
+
+    async findRefundByIdempotencyKey(idempotencyKey) {
+      const { data, error } = await getClient().from("payment_refunds").select("payment_order_id,status").eq("idempotency_key", idempotencyKey).maybeSingle();
+      if (error) throw error;
+      if (!data) return null;
+      const row = asRow(data);
+      return {
+        orderUuid: requireStr(row["payment_order_id"], "payment_refunds.payment_order_id"),
+        status: oneOf(row["status"], REFUND_STATUSES, "payment_refunds.status"),
       };
     },
 

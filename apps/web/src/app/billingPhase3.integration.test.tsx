@@ -398,6 +398,21 @@ describe("결제 Phase 3-1 — 구독 관리(/billing/manage)", () => {
     expect(manageApi.fetchBillingSubscription).toHaveBeenCalledTimes(2);
   });
 
+  it("8B '구독 계속하기' 409 cancel_not_undoable(화면이 열린 채 관리자 해지 예약) → 서버 문구 + 재조회('구독 계속하기' 사라짐)", async () => {
+    let current: BillingSubscriptionResponse = CANCEL_SCHEDULED;
+    const message = "환불 처리로 해지된 구독이라 해지를 취소할 수 없어요. 이용 기간이 끝난 뒤 다시 구독해 주세요.";
+    vi.mocked(manageApi.fetchBillingSubscription).mockImplementation(() => Promise.resolve(current));
+    vi.mocked(manageApi.undoCancelSubscription).mockImplementation(() => {
+      current = { ...CANCEL_SCHEDULED, canUndoCancel: false, actions: { ...NO_ACTIONS, changeCard: true } };
+      return Promise.reject(new ApiError("cancel_not_undoable", message, 409));
+    });
+    renderApp(["/billing/manage"]);
+    fireEvent.click(await screen.findByRole("button", { name: "구독 계속하기" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    await waitFor(() => expect(manageApi.fetchBillingSubscription).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "구독 계속하기" })).not.toBeInTheDocument());
+  });
+
   it("past_due: 서버 안내 문구 상자 + '카드 변경 후 결제하기'·'결제 다시 시도'·'구독 해지'", async () => {
     vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(
       subscriptionOf({
