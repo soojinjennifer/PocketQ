@@ -17,7 +17,7 @@ interface ChoiceGroupProps<V extends string> {
   /** null이면 아무것도 고르지 않은 상태(미리 선택 없음, L1 §4.5). */
   value: V | null;
   onChange: (value: V) => void;
-  /** card: 연령 선택(Figma Grade Card `35:35`, `489:265`), pill: 보호자 관계(`489:290`). */
+  /** card: 연령 선택(Figma Grade Card `35:35`, 연령 확인 `517:1209`), pill: 보호자 관계(`489:290`). */
   variant: "card" | "pill";
   disabled?: boolean;
 }

@@ -39,7 +39,7 @@ describe("Button", () => {
     expect(button.className).not.toContain("bg-brand");
   });
 
-  it("기존 primary variant의 disabled 동작(opacity-50)은 회귀 없이 유지된다", () => {
+  it("primary variant가 disabled면 반투명 대신 회색 면(bg-bg-scrim)과 흰 글자(text-bg-elevated)를 적용한다", () => {
     render(
       <Button variant="primary" disabled>
         확인
@@ -48,7 +48,29 @@ describe("Button", () => {
 
     const button = screen.getByRole("button", { name: "확인" });
     expect(button).toBeDisabled();
+    expect(button.className).toContain("bg-bg-scrim");
+    expect(button.className).toContain("text-bg-elevated");
+    expect(button.className).not.toContain("bg-brand");
+    expect(button.className).not.toContain("opacity-50");
+  });
+
+  it("primary variant가 활성이면 bg-brand", () => {
+    render(<Button variant="primary">확인</Button>);
+
+    const button = screen.getByRole("button", { name: "확인" });
     expect(button.className).toContain("bg-brand");
+    expect(button.className).not.toContain("bg-bg-scrim");
+  });
+
+  it("소셜 버튼의 disabled 동작(opacity-50)은 그대로 유지된다", () => {
+    render(
+      <Button variant="social-kakao" disabled>
+        카카오
+      </Button>,
+    );
+
+    const button = screen.getByRole("button", { name: "카카오" });
+    expect(button.className).toContain("bg-kakao-bg");
     expect(button.className).toContain("disabled:opacity-50");
   });
 

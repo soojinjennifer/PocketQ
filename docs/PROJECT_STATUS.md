@@ -751,6 +751,15 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - 테스트: 단위(aiErrorKind·훅 402/429·스트림 열기 전 402·모달 상태/포커스/Escape/3초) + 통합 `apps/web/src/app/subscriptionRequiredModal.integration.test.tsx`(실제 routeConfig).
 - 남은 과제: Solve 배경 `inert`(N-5), 402 문구 분리(V-5, 이전 구독자에게도 "무료 체험 종료"), iOS 앱 CTA 경로(Q25). (Figma `519:897` InfoRows 제거·`501:7740` 이름 정정은 2026-11-29 사후 검수에서 완료. 빈 프레임 `501:7741` 삭제 여부는 오너 결정 대기)
 
+### 3.43 결제 유도 팝업 CTA → 풀이 화면 위 연령 확인 팝업 (2026-11-29, 미커밋)
+
+- 계획 `.omc/plans/age_declaration_popup.md`(오너 결정 D-1·D-7, 디자인 사전 검토 결정 1~4). Figma `517:1208`(카드 `517:1209`).
+- `shared/ui/panel-dialog/PanelDialog`(공통 팝업 틀) 신설, `SubscriptionRequiredModal`을 이전(DOM 불변). 연령 공통 묶음 `ageDeclarationCopy`·`useAgeDeclarationForm`·`AgeDeclarationFields` → `AgeDeclarationStep`(DOM 불변)과 새 `AgeDeclarationDialog`가 공유.
+- `SubscriptionRequiredModal`: 미리보기 `blocker === "age_declaration_required"`면 CTA가 연령 팝업으로 단계 전환(경로 유지), 저장 성공 → `/billing/subscribe`. 그 밖은 바로 이동. Solve pages·서버 변경 없음.
+- `Button primary` disabled = `bg-bg-scrim text-bg-elevated`(반투명 제거, 앱 전체, COMPONENT_MAP D-4 해소). Figma id `489:265` → `517:1209`(문서·주석).
+- 테스트: 단위(PanelDialog·AgeDeclarationDialog·모달 단계 전환·blocker별 바로 이동) + 통합 `apps/web/src/app/ageDeclarationPopup.integration.test.tsx`(상태 있는 가짜 미리보기, 6건).
+- 남은 과제: Solve 배경 `inert`(N-5), FIGMA_SCREEN_MAP 다른 id(`489:178`·`489:290`·504/507번대) 존재 재확인.
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

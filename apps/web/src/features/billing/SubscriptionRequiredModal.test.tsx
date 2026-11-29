@@ -3,9 +3,9 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import type { CheckoutPreviewOpen } from "shared-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../shared/api/billingCheckout", () => ({ fetchCheckoutPreview: vi.fn() }));
+vi.mock("../../shared/api/billingCheckout", () => ({ fetchCheckoutPreview: vi.fn(), postAgeDeclaration: vi.fn() }));
 
-const { fetchCheckoutPreview } = await import("../../shared/api/billingCheckout");
+const { fetchCheckoutPreview, postAgeDeclaration } = await import("../../shared/api/billingCheckout");
 const { SubscriptionRequiredModal, SUBSCRIPTION_PREVIEW_WAIT_MS } = await import("./SubscriptionRequiredModal");
 
 const OPEN_PREVIEW = {
@@ -39,8 +39,11 @@ function renderModal(onDismiss = vi.fn()) {
   return onDismiss;
 }
 
+const AGE_TITLE = "구독을 시작하기 전에 나이를 확인할게요";
+
 beforeEach(() => {
   vi.mocked(fetchCheckoutPreview).mockReset();
+  vi.mocked(postAgeDeclaration).mockReset();
 });
 
 afterEach(() => {
@@ -142,5 +145,52 @@ describe("SubscriptionRequiredModal", () => {
     const dialog = await screen.findByRole("dialog", { name: "Basic 구독이 필요해요" });
     fireEvent.click(dialog.parentElement as HTMLElement);
     expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  describe("연령 확인 단계", () => {
+    it("연령 미신고(age_declaration_required) → CTA는 이동하지 않고 연령 팝업으로 바꾸며 포커스는 새 X", async () => {
+      vi.mocked(fetchCheckoutPreview).mockResolvedValue({
+        ...OPEN_PREVIEW,
+        blocker: "age_declaration_required",
+        ageDeclaration: null,
+      });
+      const onDismiss = renderModal();
+
+      fireEvent.click(await screen.findByRole("button", { name: CTA }));
+      expect(screen.getByRole("dialog", { name: AGE_TITLE })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "Basic 구독이 필요해요" })).toBeNull();
+      expect(screen.queryByText("구독 신청 화면")).toBeNull();
+      expect(screen.getByRole("button", { name: "닫기" })).toHaveFocus();
+      expect(onDismiss).not.toHaveBeenCalled();
+    });
+
+    it("연령 단계의 X와 Escape → onDismiss(팝업 전체 닫기)", async () => {
+      vi.mocked(fetchCheckoutPreview).mockResolvedValue({
+        ...OPEN_PREVIEW,
+        blocker: "age_declaration_required",
+        ageDeclaration: null,
+      });
+      const onDismiss = renderModal();
+
+      fireEvent.click(await screen.findByRole("button", { name: CTA }));
+      fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(onDismiss).toHaveBeenCalledTimes(2);
+      expect(postAgeDeclaration).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["blocker 없음", null],
+      ["보호자 동의 필요", "guardian_consent_required"],
+      ["이미 구독", "already_subscribed"],
+    ] as const)("%s → CTA는 연령 팝업 없이 바로 이동, POST 없음", async (_label, blocker) => {
+      vi.mocked(fetchCheckoutPreview).mockResolvedValue({ ...OPEN_PREVIEW, blocker });
+      renderModal();
+
+      fireEvent.click(await screen.findByRole("button", { name: CTA }));
+      expect(await screen.findByText("구독 신청 화면")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: AGE_TITLE })).toBeNull();
+      expect(postAgeDeclaration).not.toHaveBeenCalled();
+    });
   });
 });

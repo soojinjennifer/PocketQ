@@ -48,11 +48,19 @@ const COMPACT_PILL_VARIANTS: ReadonlySet<ButtonVariant> = new Set(["select", "lo
 /** Figma `Button/Pill` `Style=Disable`(node `113:202`) — pill 계열 버튼의 disabled 공용 스타일. */
 const PILL_DISABLED_STYLE = "bg-icon-default text-bg-elevated";
 
+/**
+ * Figma `Button/Login` 비활성(연령 확인 팝업 `517:1209` "다음") — `primary`만 회색 면 + 흰 글자(오너 결정 2026-11-29).
+ * 반투명(`opacity-50`)을 쓰지 않는다.
+ */
+const PRIMARY_DISABLED_STYLE = "bg-bg-scrim text-bg-elevated";
+
 /** 포커스 키보드 사용자를 위한 공용 focus-visible 스타일. 브랜드 토큰(`--color-brand`)을 재사용한다. */
 const FOCUS_STYLE = "outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2";
 
 const BASE_STYLE =
-  `w-full rounded-[14px] p-[14px] flex items-center justify-center text-[17px] font-semibold leading-[22px] disabled:opacity-50 ${FOCUS_STYLE}`;
+  `w-full rounded-[14px] p-[14px] flex items-center justify-center text-[17px] font-semibold leading-[22px] ${FOCUS_STYLE}`;
+/** 소셜 로그인 버튼은 브랜드 색을 유지한 채 반투명으로 비활성을 표시한다(Figma 비활성 실측 없음). */
+const SOCIAL_DISABLED_STYLE = "disabled:opacity-50";
 const PILL_BASE_STYLE =
   `inline-flex items-center justify-center rounded-full px-[26px] py-[11px] text-[15px] font-semibold leading-[20px] ${FOCUS_STYLE}`;
 /** Figma `Button/Selct`/`Button/Logout` 실측(`px-[14px] py-[7px]`) — `PILL_BASE_STYLE`보다 좁다. */
@@ -62,23 +70,31 @@ const COMPACT_PILL_BASE_STYLE =
 /**
  * Figma `Button/Login`(fileKey `ltyPrCk8UT8DsB3tFuw7Sr`, node `35:22`)과 `Button/Pill`(node `35:31`)
  * 실측 스타일. 소셜 로그인/가입/이메일 제출 버튼과 `풀기`/`재촬영`/`사진 사용` 등 pill 버튼에서
- * 공용으로 사용한다. pill 계열은 `disabled`일 때 variant 색상 대신 Figma `Style=Disable` 스타일을
- * 적용한다(기존 소셜/`primary` 버튼의 `disabled:opacity-50` 동작은 그대로 유지).
+ * 공용으로 사용한다. pill 계열은 `disabled`일 때 variant 색상 대신 Figma `Style=Disable` 스타일을,
+ * `primary`는 `PRIMARY_DISABLED_STYLE`(회색 면 `bg-bg-scrim` + `text-bg-elevated`)을 적용한다.
+ * 소셜(kakao/google) 버튼은 기존 `disabled:opacity-50`을 유지한다.
  *
  * `select`/`logout`(Figma `Button/Selct` `42:188`, `Button/Logout` `42:191`)은 마이페이지 프로필
  * 헤더 카드의 보조 액션이다. 완전 라운드지만 `pill-*`보다 여백이 좁아(`px-[14px] py-[7px]`) 별도
  * 베이스 스타일(`COMPACT_PILL_BASE_STYLE`)을 쓰며, `Style=Disable` 실측값이 없어 disabled는
- * 소셜/`primary`와 같은 `disabled:opacity-50`을 따른다.
+ * 소셜과 같은 `disabled:opacity-50`을 따른다.
  */
 export function Button({ variant, children, className, disabled, ...rest }: ButtonProps) {
   const isPill = PILL_VARIANTS.has(variant);
   const isCompactPill = COMPACT_PILL_VARIANTS.has(variant);
-  const variantClassName = isPill && disabled ? PILL_DISABLED_STYLE : VARIANT_STYLES[variant];
+  const variantClassName =
+    isPill && disabled
+      ? PILL_DISABLED_STYLE
+      : variant === "primary" && disabled
+        ? PRIMARY_DISABLED_STYLE
+        : VARIANT_STYLES[variant];
   const baseClassName = isPill
     ? PILL_BASE_STYLE
     : isCompactPill
       ? COMPACT_PILL_BASE_STYLE
-      : BASE_STYLE;
+      : variant === "primary"
+        ? BASE_STYLE
+        : `${BASE_STYLE} ${SOCIAL_DISABLED_STYLE}`;
   const combinedClassName = className
     ? `${baseClassName} ${variantClassName} ${className}`
     : `${baseClassName} ${variantClassName}`;

@@ -15,6 +15,9 @@ interface ScreenTitleProps {
   size?: ScreenTitleSize;
 }
 
+/** 제목 아래 설명 — Subheadline(15/20) secondary. 팝업 제목 아래 설명(연령 확인 팝업)도 같은 스타일을 쓴다. */
+export const SCREEN_DESCRIPTION_STYLE = "text-label-secondary text-[15px] leading-[20px]";
+
 const TITLE_SIZE_STYLE: Record<ScreenTitleSize, string> = {
   title2: "text-[22px] leading-[28px]",
   title1: "text-[28px] leading-[34px]",
@@ -34,7 +37,7 @@ export function ScreenTitle({ title, id, description, align = "start", size = "t
         {title}
       </h1>
       {description ? (
-        <p className="text-label-secondary text-[15px] leading-[20px]">{description}</p>
+        <p className={SCREEN_DESCRIPTION_STYLE}>{description}</p>
       ) : null}
     </div>
   );
