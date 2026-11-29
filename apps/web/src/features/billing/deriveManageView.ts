@@ -115,10 +115,10 @@ const BUTTON = {
   changeCardThenPay: { id: "changeCard", label: "카드 변경 후 결제하기", variant: "pill-primary" },
   /** past_due — 등록된 카드로 다시 결제(`POST /api/billing/retry`). 문구는 2단계 재결제와 같다(DN-12). */
   retry: { id: "retry", label: "결제 다시 시도", variant: "pill-glass", busyLabel: RETRY_BUSY_LABEL },
-  /** 만료 — 새 카드 등록(구독 신청 흐름, DQ-3). */
-  resubscribe: { id: "resubscribe", label: "카드 변경 후 결제하기", variant: "pill-primary" },
-  /** Apple 만료·환불 — 등록 카드가 없으므로 "구독 신청"(설정 2단계 행 문구, DA7-3) → `/billing/subscribe`. */
-  appleResubscribe: { id: "resubscribe", label: "구독 신청", variant: "pill-primary" },
+  /** 만료·환불 — 새 구독 흐름(구독 신청 화면, DQ-3). 문구는 L1 §4.1 `:191`(2026-11-29 오너 결정, D-6). */
+  resubscribe: { id: "resubscribe", label: "구독 다시 시작하기", variant: "pill-primary" },
+  /** Apple 만료·환불 — 토스와 같은 "구독 다시 시작하기"(2026-11-29 오너 결정으로 통일) → `/billing/subscribe`. */
+  appleResubscribe: { id: "resubscribe", label: "구독 다시 시작하기", variant: "pill-primary" },
   /** 미성년 Apple 구독자 — L1 §4.2 문구, 구독 신청 화면의 보호자 단계로 이동(DA7-5). */
   requestGuardian: { id: "requestGuardian", label: "보호자 동의 요청하기", variant: "pill-primary" },
 } as const satisfies Record<string, ManageButton>;

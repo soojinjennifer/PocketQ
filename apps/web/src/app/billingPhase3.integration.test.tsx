@@ -484,7 +484,7 @@ describe("결제 Phase 3-1 — 구독 관리(/billing/manage)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("카드사에서 결제를 거절했어요.");
   });
 
-  it("만료: '이용 종료' + L1 문구, '카드 변경 후 결제하기'는 구독 신청으로", async () => {
+  it("만료: '이용 종료' + L1 문구, '구독 다시 시작하기'는 구독 신청으로", async () => {
     vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(
       subscriptionOf({ status: "expired", nextBillingDate: null, actions: NO_ACTIONS }),
     );
@@ -494,7 +494,8 @@ describe("결제 Phase 3-1 — 구독 관리(/billing/manage)", () => {
     expect(
       screen.getByText("결제가 완료되지 않아 Basic 이용이 멈췄어요. 카드를 확인해 주세요."),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "카드 변경 후 결제하기" }));
+    expect(screen.queryByRole("button", { name: "카드 변경 후 결제하기" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "구독 다시 시작하기" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/billing/subscribe"));
   });
 

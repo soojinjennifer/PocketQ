@@ -41,4 +41,21 @@ describe("NoticeBanner", () => {
     );
     expect(screen.getByRole("button", { name: "시작하기" })).toBeInTheDocument();
   });
+
+  it("좁은 폭에서는 action이 본문 아래 줄로 내려가고(basis-full·오른쪽 정렬), sm 이상에서는 한 줄(sm:basis-auto)", () => {
+    render(
+      <NoticeBanner tone="warning" action={<button type="button">시작하기</button>}>
+        무료 이용이 끝났어요
+      </NoticeBanner>,
+    );
+    const banner = screen.getByRole("status");
+    expect(banner).toHaveClass("flex", "flex-wrap");
+    const body = screen.getByText("무료 이용이 끝났어요");
+    expect(body).toHaveClass("min-w-0", "flex-1");
+    const actionWrapper = screen.getByRole("button", { name: "시작하기" }).parentElement;
+    expect(actionWrapper?.parentElement).toBe(banner);
+    expect(actionWrapper).toHaveClass("flex", "shrink-0", "basis-full", "justify-end", "sm:basis-auto");
+    // 본문 다음 형제가 action 래퍼(줄바꿈 시 본문 아래).
+    expect(body.nextElementSibling).toBe(actionWrapper);
+  });
 });

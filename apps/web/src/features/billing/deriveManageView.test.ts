@@ -85,11 +85,12 @@ describe("deriveManageView", () => {
     expect(ready(sub({ status: "past_due", actions })).notice).toEqual({ kind: "pastDue", message: PAST_DUE_MESSAGE });
   });
 
-  it("expired: 이용 종료 + L1 §4.1 문구 + 구독 신청 버튼", () => {
+  it("expired: 이용 종료 + L1 §4.1 문구 + '구독 다시 시작하기'(L1 `:191`, past_due의 '카드 변경 후 결제하기'가 아님)", () => {
     const view = ready(sub({ status: "expired", actions: NO_ACTIONS }));
     expect(view.planRows).toEqual([{ label: "현재 플랜", value: "이용 종료" }]);
     expect(view.notice).toEqual({ kind: "ended", message: PAST_DUE_MESSAGE });
-    expect(view.buttons.map((b) => b.id)).toEqual(["resubscribe"]);
+    expect(view.buttons.map((b) => [b.id, b.label])).toEqual([["resubscribe", "구독 다시 시작하기"]]);
+    expect(ready(sub({ status: "refunded", actions: NO_ACTIONS })).buttons.map((b) => b.label)).toEqual(["구독 다시 시작하기"]);
   });
 
   it("expired: 서버 사유별 문구가 있으면 그 문구(V-5b — 해지 만료에 결제 실패 문구를 쓰지 않는다)", () => {
@@ -181,13 +182,13 @@ describe("deriveManageView", () => {
     expect(JSON.stringify(fallback)).not.toContain(PAST_DUE_MESSAGE);
   });
 
-  it("apple_ended: expired·refunded 같은 화면 — 이용 종료 + '구독 신청' 1개, 서버 문구 있을 때만 안내", () => {
+  it("apple_ended: expired·refunded 같은 화면 — 이용 종료 + '구독 다시 시작하기' 1개(토스와 같은 문구), 서버 문구 있을 때만 안내", () => {
     for (const status of ["expired", "refunded"] as const) {
       const view = ready(sub({ ...APPLE, status, nextBillingDate: null, actions: NO_ACTIONS }));
       expect(view.status).toBe("apple_ended");
       expect(view.planRows).toEqual([{ label: "현재 플랜", value: "이용 종료" }]);
       expect(view.notice).toBeNull();
-      expect(view.buttons.map((b) => [b.id, b.label])).toEqual([["resubscribe", "구독 신청"]]);
+      expect(view.buttons.map((b) => [b.id, b.label])).toEqual([["resubscribe", "구독 다시 시작하기"]]);
       expect(view.paymentsFootnote).toBe("영수증은 Apple 구매 내역에서 확인할 수 있어요.");
     }
     expect(ready(sub({ ...APPLE, status: "expired", notice: "서버 문구" })).notice).toEqual({ kind: "ended", message: "서버 문구" });

@@ -772,6 +772,12 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - 테스트: `ModalScope.test.tsx`(13), 구조 헬퍼 `apps/web/src/test/expectBackgroundInert.ts`, `SolvePencilcanvasPage.inert.test.tsx`(P1~P6 + 3초 대기, 8), `SolveLandscapePage.inert.test.tsx`(L1~L5, 6), 통합 `ageDeclarationPopup.integration.test.tsx`에 1건(402 → 팝업 inert → CTA → 연령 팝업 inert·X 포커스 → X → inert 해제·인식 버튼 포커스 복귀·같은 캔버스·INPUT 유지). inert를 끄면 새 페이지/통합 테스트 13건이 실패함을 확인.
 - 실기기 확인 필요(jsdom으로 못 잡음): ① 필기 중(Pencil 획 진행 중) 모달이 뜰 때 WebKit pointer capture — inert 서브트리 안 캔버스의 pointerup/cancel이 정상 도착해 획이 끊기거나 남지 않는지, ② Magic Keyboard Tab/Shift+Tab이 대화상자 밖으로 나가지 않는지, ③ VoiceOver 스와이프가 배경(헤더·PenRail·ActionBar)을 읽지 않는지, ④ Split View·가로/세로 전환 중 모달 열림 상태 유지·닫은 뒤 포커스 복귀. 추가(design-agent 사후 검수 권고): ⑤ 모달이 열린 동안 Pencil·손가락으로 배경(캔버스·PenRail)을 탭·그어도 획이 생기지 않는지, ⑥ 스크롤 관성 중 모달이 떠도 캔버스·SolveScroll 위치 유지, ⑦ 결제 유도 → 연령 팝업 전환 시 VoiceOver가 새 X를 읽고 배경으로 새지 않는지, ⑧ 닫은 뒤 포커스 복귀가 VoiceOver 커서 위치와도 맞는지, ⑨ 실제 기기 iPadOS 15.5 이상인지. 후속 과제(기록): 인식 미리보기 "계속하기" 뒤 opener가 사라져 포커스가 body에 남음(VoiceOver 위치 상실), LoadingMark `fixed inset-0`이 frontend.md §3-6 위반(기존).
 
+### 3.45 V-5 사후 디자인 검수 후속 — 만료 버튼 라벨·배너 좁은 폭 (2026-11-29, 미커밋)
+
+- 구독 관리 만료·환불 버튼(`deriveManageView` `resubscribe`·`appleResubscribe`) 라벨을 "구독 다시 시작하기"로 통일(L1 §4.1 `:191`). past_due의 "카드 변경 후 결제하기"는 그대로.
+- `NoticeBanner`: `action` 래퍼 `basis-full sm:basis-auto` + `justify-end` — 좁은 폭에서 CTA가 본문 아래 줄로 내려간다. 사용처는 `BillingNoticeBanner`(마이페이지)뿐.
+- 보류: Apple 결제 실패로 끝난 구독(`apple_ended`)에 iPad 설정 경로 안내 — 현재 `GET /api/billing/subscription`은 Apple 만료·환불에 `notice: null`이고 `appleAutoRenew`·만료 사유 필드가 없어(`pastDue`도 null) 웹이 결제 실패 만료와 해지 만료를 구분할 수 없다. 서버가 사유(코드 또는 Apple 결제 실패 문구)를 주도록 바꾸는 결정이 필요하다.
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

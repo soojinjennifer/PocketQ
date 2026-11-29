@@ -325,7 +325,7 @@ describe("결제 3A — 구독 관리 Apple 하위 상태(/billing/manage, W1·W
   });
 
   it.each(["expired", "refunded"] as const)(
-    "apple_ended(%s): '이용 종료' + '구독 신청' → /billing/subscribe(실제 라우터)",
+    "apple_ended(%s): '이용 종료' + '구독 다시 시작하기' → /billing/subscribe(실제 라우터)",
     async (status) => {
       vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(
         subscriptionOf({ ...APPLE_BASE, status, nextBillingDate: null, actions: NO_ACTIONS }),
@@ -336,9 +336,9 @@ describe("결제 3A — 구독 관리 Apple 하위 상태(/billing/manage, W1·W
       expect(within(plan).getByText("이용 종료", { selector: "dd" })).toBeInTheDocument();
       expect(within(plan).queryByText("결제 수단")).not.toBeInTheDocument();
       expect(plan).not.toHaveTextContent("카드를 확인해 주세요");
-      expect(within(plan).getAllByRole("button").map((b) => b.textContent)).toEqual(["구독 신청"]);
+      expect(within(plan).getAllByRole("button").map((b) => b.textContent)).toEqual(["구독 다시 시작하기"]);
       expect(screen.getByText("영수증은 Apple 구매 내역에서 확인할 수 있어요.")).toBeInTheDocument();
-      fireEvent.click(within(plan).getByRole("button", { name: "구독 신청" }));
+      fireEvent.click(within(plan).getByRole("button", { name: "구독 다시 시작하기" }));
       await waitFor(() => expect(router.state.location.pathname).toBe("/billing/subscribe"));
     },
   );
@@ -589,11 +589,11 @@ describe("결제 3A — 토스 상태 회귀", () => {
     ]);
   });
 
-  it("토스 만료: '카드 변경 후 결제하기'(Apple '구독 신청'이 아님)", async () => {
+  it("토스 만료: '구독 다시 시작하기'(Apple과 같은 문구, past_due의 '카드 변경 후 결제하기'가 아님)", async () => {
     vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(subscriptionOf({ status: "expired", actions: NO_ACTIONS }));
     renderApp(["/billing/manage"]);
     const plan = await planCard();
-    expect(within(plan).getAllByRole("button").map((b) => b.textContent)).toEqual(["카드 변경 후 결제하기"]);
+    expect(within(plan).getAllByRole("button").map((b) => b.textContent)).toEqual(["구독 다시 시작하기"]);
   });
 
   it("10C 토스 설정 행은 그대로(카드 변경 행 있음)", async () => {
