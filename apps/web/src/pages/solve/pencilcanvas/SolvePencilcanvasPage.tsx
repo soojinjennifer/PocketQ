@@ -29,6 +29,7 @@ import { RecognizedProblemPopup } from "../../../features/solve-session/Recogniz
 import { SolveHeader } from "../../../features/solve-session/SolveHeader";
 import { useBodyClass } from "../../../shared/lib/dom/useBodyClass";
 import { Modal } from "../../../shared/ui/modal/Modal";
+import { ModalScope } from "../../../shared/ui/modal-scope/ModalScope";
 import { LoadingMark } from "../../../shared/ui/loading-mark/LoadingMark";
 
 /**
@@ -322,291 +323,295 @@ export function SolvePencilcanvasPage() {
     resetDiagnose();
   };
 
+  // 모달 자리(N-5): `ModalScope` overlay로 배경 래퍼 밖에 렌더한다 — 열리면 배경(헤더·캔버스·ActionBar)이 `inert`가 된다.
+  // 인식 미리보기 팝업이 열려 있으면 배경의 캔버스 등은 지금처럼 언마운트되고(아래) 오류 팝업 체인은 그리지 않는다.
+  const modal = isRecognizedPreviewOpen ? (
+    <RecognizedProblemPopup
+      recognizedText={recognizedText}
+      onContinue={() => setIsRecognizedPreviewOpen(false)}
+      onCancelRecognition={() => {
+        // `cancelRecognition()`은 이 팝업 자체의 열림/닫힘을 제어하는 페이지 로컬 state인
+        // `isRecognizedPreviewOpen`을 건드리지 않는다(사진/필기/인식 결과 state만 초기화한다) —
+        // 이 state를 여기서 함께 닫지 않으면 팝업이 `recognizedText`가 빈 채로 다시 렌더링되어
+        // "인식취소"를 눌러도 빈 팝업이 멈춘 것처럼 남아 있는 버그가 있었다(실기기 보고).
+        setIsRecognizedPreviewOpen(false);
+        cancelRecognition();
+      }}
+    />
+  ) : photoUploadErrorKind !== null ? (
+    <Modal
+      icon="error"
+      title="사진을 올리지 못했습니다"
+      description={PHOTO_UPLOAD_ERROR_MESSAGE[photoUploadErrorKind]}
+      actionLabel="확인"
+      onAction={dismissPhotoUploadError}
+    />
+  ) : isRecognizeError && recognizeErrorKind === "subscription_required" ? (
+    <SubscriptionRequiredModal onDismiss={resetSubmission} />
+  ) : isRecognizeError ? (
+    <Modal
+      icon="error"
+      title={
+        isRecognizeConnectionError
+          ? RECOGNIZE_CONNECTION_ERROR_TITLE
+          : "문제를 인식하지 못했습니다"
+      }
+      description={
+        isRecognizeConnectionError
+          ? RECOGNIZE_CONNECTION_ERROR_DESCRIPTION
+          : ((recognizeErrorKind === "rate_limited" ? submitErrorMessage : null) ??
+            "사진이나 손글씨가 선명하게 보이는지 확인하고 다시 시도해 주세요.")
+      }
+      actionLabel="확인"
+      onAction={resetSubmission}
+      cancelLabel="인식취소"
+      onCancel={cancelRecognition}
+    />
+  ) : isWorkError && workErrorKind === "subscription_required" ? (
+    <SubscriptionRequiredModal onDismiss={handleDismissWorkError} />
+  ) : isWorkError ? (
+    <Modal
+      icon="error"
+      title={
+        recognizeWorkStatus === "error"
+          ? "풀이를 인식하지 못했습니다"
+          : "진단하지 못했습니다"
+      }
+      description={(workErrorKind === "rate_limited" ? workErrorMessage : null) ?? "잠시 후 다시 시도해 주세요."}
+      actionLabel="확인"
+      onAction={handleDismissWorkError}
+      cancelLabel="인식취소"
+      onCancel={cancelRecognition}
+    />
+  ) : null;
+
   return (
     <div className="bg-canvas-texture solve-no-callout relative h-dvh">
-      <SolveHeader />
+      <ModalScope overlay={modal}>
+        <SolveHeader />
 
-      {/* 사진 보관함용 숨은 파일 input(INPUT-4) — "사진으로 문제 인식" 메뉴의 "사진 보관함"이 `openPicker()`로 연다. */}
-      <input {...photoUploadInputProps} />
+        {/* 사진 보관함용 숨은 파일 input(INPUT-4) — "사진으로 문제 인식" 메뉴의 "사진 보관함"이 `openPicker()`로 연다. */}
+        <input {...photoUploadInputProps} />
 
-      {isRecognizedPreviewOpen ? (
-        <RecognizedProblemPopup
-          recognizedText={recognizedText}
-          onContinue={() => setIsRecognizedPreviewOpen(false)}
-          onCancelRecognition={() => {
-            // `cancelRecognition()`은 이 팝업 자체의 열림/닫힘을 제어하는 페이지 로컬 state인
-            // `isRecognizedPreviewOpen`을 건드리지 않는다(사진/필기/인식 결과 state만 초기화한다) —
-            // 이 state를 여기서 함께 닫지 않으면 팝업이 `recognizedText`가 빈 채로 다시 렌더링되어
-            // "인식취소"를 눌러도 빈 팝업이 멈춘 것처럼 남아 있는 버그가 있었다(실기기 보고).
-            setIsRecognizedPreviewOpen(false);
-            cancelRecognition();
-          }}
-        />
-      ) : (
-        <>
-          {isWorkStage ? (
-            <>
-              <HandwritingCanvas
-                ref={workCanvasRef}
-                strokes={workStrokes}
-                tool={workTool}
-                onCommitStroke={commitWorkStroke}
-                onScrollRatioChange={setWorkScrollRatio}
-                onScrollableChange={setIsWorkScrollable}
-                scrollable
-                maskOccluders
-              />
-              {/* PenRail+SolveScroll 그룹 컨테이너(오너 iPad 실기기 보고 수정) — PenRail을
-              `positioned={false}`로 위치 클래스 없이 렌더링하고, 이 컨테이너가 대신
-              `absolute top-1/2 left-5 z-10 -translate-y-1/2`로 화면 세로 중앙에 위치한다.
-              `gap-[14px]`는 Figma 실측값(PenRail/SolveScroll 간 간격, work-order PenRail 5버튼
-              재구성 반영). 카메라 진입은 더 이상 `CameraRailButton`이 아니라 상단 `InputModeToggle`
-              "사진으로 문제 인식" 메뉴의 "사진 찍기"가 담당한다(2026-09 토글로 대체, 2026-10 메뉴로 개정). */}
-              <div {...CANVAS_OCCLUDER_PROPS} className="absolute top-1/2 left-5 z-10 flex -translate-y-1/2 flex-col items-center gap-[14px]">
-                <PenRail
-                  positioned={false}
-                  activeTool={workTool}
-                  onSelectTool={setWorkTool}
-                  onUndo={undoWorkStroke}
-                  onRedo={redoWorkStroke}
-                  onClear={clearWorkStrokes}
-                  canUndo={canUndoWorkStroke}
-                  canRedo={canRedoWorkStroke}
+        {isRecognizedPreviewOpen ? null : (
+          <>
+            {isWorkStage ? (
+              <>
+                <HandwritingCanvas
+                  ref={workCanvasRef}
+                  strokes={workStrokes}
+                  tool={workTool}
+                  onCommitStroke={commitWorkStroke}
+                  onScrollRatioChange={setWorkScrollRatio}
+                  onScrollableChange={setIsWorkScrollable}
+                  scrollable
+                  maskOccluders
                 />
-                <SolveScroll
-                  canvasRef={workCanvasRef}
-                  currentRatio={workScrollRatio}
-                  disabled={!isWorkScrollable}
+                {/* PenRail+SolveScroll 그룹 컨테이너(오너 iPad 실기기 보고 수정) — PenRail을
+                `positioned={false}`로 위치 클래스 없이 렌더링하고, 이 컨테이너가 대신
+                `absolute top-1/2 left-5 z-10 -translate-y-1/2`로 화면 세로 중앙에 위치한다.
+                `gap-[14px]`는 Figma 실측값(PenRail/SolveScroll 간 간격, work-order PenRail 5버튼
+                재구성 반영). 카메라 진입은 더 이상 `CameraRailButton`이 아니라 상단 `InputModeToggle`
+                "사진으로 문제 인식" 메뉴의 "사진 찍기"가 담당한다(2026-09 토글로 대체, 2026-10 메뉴로 개정). */}
+                <div {...CANVAS_OCCLUDER_PROPS} className="absolute top-1/2 left-5 z-10 flex -translate-y-1/2 flex-col items-center gap-[14px]">
+                  <PenRail
+                    positioned={false}
+                    activeTool={workTool}
+                    onSelectTool={setWorkTool}
+                    onUndo={undoWorkStroke}
+                    onRedo={redoWorkStroke}
+                    onClear={clearWorkStrokes}
+                    canUndo={canUndoWorkStroke}
+                    canRedo={canRedoWorkStroke}
+                  />
+                  <SolveScroll
+                    canvasRef={workCanvasRef}
+                    currentRatio={workScrollRatio}
+                    disabled={!isWorkScrollable}
+                  />
+                </div>
+                {workStrokes.length === 0 ? (
+                  <div className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center">
+                    <EmptyStateHint
+                      title="Apple Pencil이나 마우스로 풀어보세요"
+                      subtitle="풀이를 쓸 수 있는 부분까지 쓰고 모르겠으면 '아직 못 풀겠어요'를 선택해 보세요"
+                    />
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <HandwritingCanvas
+                  ref={inputCanvasRef}
+                  strokes={strokes}
+                  tool={tool}
+                  onCommitStroke={commitStroke}
+                  onScrollRatioChange={setInputScrollRatio}
+                  onScrollableChange={setIsInputScrollable}
+                  scrollable
+                  maskOccluders
+                  // INPUT 단계는 문제 하나만 짧게 입력해 WORK 단계 기본값(85%)까지 거의 도달하지 못하고
+                  // `SolveScroll`이 계속 비활성으로 남는 오너 실기기 피드백(2026-09)이 있어, 화면 높이
+                  // 45% 지점에 필기가 닿으면 곧바로 한 뷰포트 늘어나며 스크롤 가능 상태가 되도록 낮췄다.
+                  // WORK 단계 호출부는 이 prop을 주지 않아 기존 85% 동작을 그대로 유지한다.
+                  growthThresholdRatio={0.45}
+                />
+                {/* INPUT 단계도 WORK 단계와 동일하게 PenRail+SolveScroll을 한 그룹으로 묶는다 —
+                `gap-[14px]`는 Figma 실측값(위 WORK 단계 그룹 컨테이너 주석 참고). INPUT 캔버스도
+                WORK 캔버스와 동일한 `scrollable` 코드 경로를 타므로(오너 결정, 2026-09) `SolveScroll`은
+                항상 `disabled`가 아니라 WORK 단계와 동일하게 실제 스크롤 가능 여부(`isInputScrollable`)를
+                반영한다. */}
+                <div {...CANVAS_OCCLUDER_PROPS} className="absolute top-1/2 left-5 z-10 flex -translate-y-1/2 flex-col items-center gap-[14px]">
+                  <PenRail
+                    positioned={false}
+                    activeTool={tool}
+                    onSelectTool={setTool}
+                    onUndo={undoStroke}
+                    onRedo={redoStroke}
+                    onClear={clearStrokes}
+                    canUndo={canUndoStroke}
+                    canRedo={canRedoStroke}
+                  />
+                  <SolveScroll
+                    canvasRef={inputCanvasRef}
+                    currentRatio={inputScrollRatio}
+                    disabled={!isInputScrollable}
+                  />
+                </div>
+              </>
+            )}
+
+            {isUploadProcessing || isRecognizing || isRecognizingWork || isDiagnosing ? (
+              <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center">
+                <LoadingMark
+                  size={48}
+                  label={
+                    isUploadProcessing
+                      ? "사진을 불러오는 중"
+                      : isRecognizing
+                        ? "문제를 인식하는 중"
+                        : isRecognizingWork
+                          ? "풀이를 인식하는 중"
+                          : "진단하는 중"
+                  }
                 />
               </div>
-              {workStrokes.length === 0 ? (
-                <div className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center">
-                  <EmptyStateHint
-                    title="Apple Pencil이나 마우스로 풀어보세요"
-                    subtitle="풀이를 쓸 수 있는 부분까지 쓰고 모르겠으면 '아직 못 풀겠어요'를 선택해 보세요"
+            ) : null}
+
+            {/* EmptyStateHint는 캔버스와 같은 레벨에서 개별 absolute 요소로 배치한다(PenRail/
+            SolveHeader와 동일 패턴). EmptyStateHint와 ProblemCard는 오너 실기기 피드백(2026-09)으로
+            서로 다른 세로 위치를 갖는다 — ProblemCard와 ActionBar는 아래 세로 흐름 컨테이너에서
+            `InputModeToggle` 바로 아래/화면 하단에 배치된다(2026-10).
+
+            EmptyStateHint(`problemCardData === null`, 학생이 아직 문제를 입력하지 않은 초기 상태)
+            전용 래퍼: Figma(`260-423`) 재실측 결과 화면 프레임 전체 기준 `top: 50%;
+            transform: translateY(-50%)`(세로 정중앙)에 위치해야 한다 — `top-1/2 -translate-y-1/2`로
+            구현한다. `pointer-events-none`을 유지한다(`EmptyStateHint` 자신도 이미
+            `pointer-events-none`이지만, 부모가 `pointer-events-auto`인 채로 안내 문구 영역을
+            캔버스보다 위에서 가로채면 학생이 그 영역에서 펜으로 문제를 쓰기 시작할 때 입력이 캔버스에
+            전혀 닿지 않는 P0 데드존 버그가 재현된다, iPad 실기기 보고).
+
+            `strokes.length === 0` 조건 추가(오너 실기기 피드백, 2026-09): 필기 입력을 시작하면(획이
+            하나라도 생기면) 이 안내문이 화면 중앙에서 필기를 가리지 않도록 사라져야 한다 — 학생이
+            이미 쓰기 시작했다면 "문제를 사진으로 찍거나 손으로 써보세요" 안내는 더 이상 필요 없고
+            오히려 방해가 된다. */}
+            {!isWorkStage && problemCardData === null && strokes.length === 0 ? (
+              <div className="pointer-events-none absolute inset-x-0 top-1/2 z-10 mx-auto w-fit -translate-y-1/2">
+                <EmptyStateHint
+                  title={INPUT_EMPTY_STATE_HINT[inputMode].title}
+                  subtitle={INPUT_EMPTY_STATE_HINT[inputMode].subtitle}
+                />
+              </div>
+            ) : null}
+
+            {/* RecognizedChip(design-agent Figma 재조회로 확정 — `267:607`/`38:21` 두 프레임 모두
+            동일 좌표 x=400 y=98, 1194×834 프레임 기준): 화면 상단 중앙에 고정한다 — 오너가 iPad
+            실기기에서 "PenRail 그룹 우측 고정"안을 확인한 뒤 "왼쪽 치우침이 이상하다"며 철회를
+            요청했다. 다른 상단 중앙 요소(`EmptyStateHint` 컨테이너, 위 참고)와 동일한
+            `inset-x-0 + mx-auto` 패턴을 쓴다. 결정 필요: Figma 실측은 y=98px이지만, 기존
+            `top-[90px]`(24+42+24 유도값)을 그대로 쓴다(8px 차이). INPUT 단계 ProblemCard는 2026-10부터
+            토글 아래 세로 흐름 컨테이너로 옮겨져 더 이상 이 값을 공유하지 않는다. 축소/확장 상태 모두 같은 DOM 위치에 렌더링하고 `isExpanded` prop만
+            바꾼다 — 이전에는 축소=화면 상단 중앙, 확장=PenRail 우측으로 서로 다른 DOM 위치에
+            마운트되어 토글할 때마다 언마운트/재마운트가 일어나 포커스가 유실됐다. */}
+            {isWorkStage && recognizedText ? (
+              <div {...CANVAS_OCCLUDER_PROPS} className="pointer-events-auto absolute inset-x-0 top-[90px] z-10 mx-auto w-[400px] max-w-[calc(100%-3rem)]">
+                <RecognizedChip
+                  recognizedText={recognizedText}
+                  isExpanded={isRecognizedChipExpanded}
+                  onToggleExpand={() => setIsRecognizedChipExpanded((prev) => !prev)}
+                  onCancelRecognition={
+                    lastInputType === "handwriting" ? beginRecognitionEdit : cancelRecognition
+                  }
+                  isCancelDisabled={isCancelRecognitionDisabled}
+                  imageUrl={lastInputType === "photo" ? (capturedImage?.previewUrl ?? null) : null}
+                  inputMode={lastInputType === "handwriting" ? "handwriting" : "photo"}
+                />
+              </div>
+            ) : null}
+
+            {/* 상단 입력 방식 토글 + ProblemCard + 하단 ActionBar 세로 흐름 컨테이너(2026-10 오너 보고 수정).
+            이전에는 토글(top-[78px], 높이 36px)과 ProblemCard(top-[90px]) 래퍼가 각각 absolute로 배치돼
+            24px 겹쳤고(DOM상 뒤의 카드가 토글을 가림), 세로가 짧은 뷰포트에서는 카드가 ActionBar와도
+            겹쳤다. 이제 하나의 `flex flex-col` 컨테이너가 위(top-[78px])와 아래(ActionBar 하단 여백)
+            양쪽에 고정되고, 그 안에 토글 → 카드 → ActionBar(mt-auto로 맨 아래) 순서로 놓인다. 카드
+            래퍼는 `min-h-0 overflow-y-auto`라 토글과 ActionBar가 차지하고 남은 공간만 쓰며 넘치면
+            스크롤된다 — ActionBar 높이를 숫자로 예약하지 않고 실제 렌더링 높이를 그대로 반영한다.
+            - top-[78px]: NavTabBar(top-6=24px + 실측 높이 42px) 바로 아래 12px(Figma 실측) = 78px.
+            - bottom-[calc(env(safe-area-inset-bottom)+40px)]: ActionBar Figma 실측(`Solve/Action Bar`
+              node 256:405, `127:445` 내부) constraints.vertical=MAX(Bottom), 프레임 하단에서 정확히 40px
+              여백 + iPad Safari 하단 툴바/홈 인디케이터 대응 safe-area inset. 기존 ActionBar 래퍼의
+              값을 이 컨테이너가 그대로 이어받아 두 값이 한 곳에서만 정의된다.
+            - gap-[12px]: 토글 → 카드(→ ActionBar 최소) 간격. 같은 화면 NavTabBar → 토글 Figma 실측값 재사용.
+            - 컨테이너 자체는 pointer-events-none이고 occluder가 아니다(빈 영역이 펜 입력을 막거나 잉크를
+              가리면 안 된다). 토글/카드/ActionBar 래퍼만 pointer-events-auto + 잉크 가림 표식을 갖는다.
+            - 토글 래퍼 `relative z-[1]`: 그 안의 "사진으로 문제 인식" 메뉴와 투명 scrim이 카드·ActionBar
+              위에 그려진다. 이 컨테이너는 DOM상 마지막 z-10 오버레이라 scrim이 캔버스·PenRail·
+              SolveHeader·ActionBar까지 모든 바깥 탭을 흡수한다(포털 없이 occluder 측정 범위 안에 유지).
+            - 카드 래퍼: 가로 제약은 Figma "Left and Right"(STRETCH)를 반영한 w-[448px] + max-w.
+            - ActionBar는 INPUT/WORK 두 단계 모두 같은 트리 위치에 렌더링해(앞 형제들은 조건부 슬롯)
+              단계 전환 시 리마운트되지 않는다. WORK 단계에서는 토글/카드가 없어 ActionBar만 남는다.
+            사진 인식 확인 팝업이 열려 있으면 problemId가 채워져 WORK 단계이므로 토글/카드는 보이지 않는다. */}
+            <div className="pointer-events-none absolute inset-x-0 top-[78px] bottom-[calc(env(safe-area-inset-bottom)+40px)] z-10 flex flex-col items-center gap-[12px]">
+              {!isWorkStage ? (
+                <div {...CANVAS_OCCLUDER_PROPS} className="pointer-events-auto relative z-[1] shrink-0">
+                  <InputModeToggle
+                    mode={inputMode}
+                    onSelectHandwriting={handleSelectHandwriting}
+                    onSelectPhotoSource={handleSelectPhotoSource}
+                    disabled={isUploadProcessing}
                   />
                 </div>
               ) : null}
-            </>
-          ) : (
-            <>
-              <HandwritingCanvas
-                ref={inputCanvasRef}
-                strokes={strokes}
-                tool={tool}
-                onCommitStroke={commitStroke}
-                onScrollRatioChange={setInputScrollRatio}
-                onScrollableChange={setIsInputScrollable}
-                scrollable
-                maskOccluders
-                // INPUT 단계는 문제 하나만 짧게 입력해 WORK 단계 기본값(85%)까지 거의 도달하지 못하고
-                // `SolveScroll`이 계속 비활성으로 남는 오너 실기기 피드백(2026-09)이 있어, 화면 높이
-                // 45% 지점에 필기가 닿으면 곧바로 한 뷰포트 늘어나며 스크롤 가능 상태가 되도록 낮췄다.
-                // WORK 단계 호출부는 이 prop을 주지 않아 기존 85% 동작을 그대로 유지한다.
-                growthThresholdRatio={0.45}
-              />
-              {/* INPUT 단계도 WORK 단계와 동일하게 PenRail+SolveScroll을 한 그룹으로 묶는다 —
-              `gap-[14px]`는 Figma 실측값(위 WORK 단계 그룹 컨테이너 주석 참고). INPUT 캔버스도
-              WORK 캔버스와 동일한 `scrollable` 코드 경로를 타므로(오너 결정, 2026-09) `SolveScroll`은
-              항상 `disabled`가 아니라 WORK 단계와 동일하게 실제 스크롤 가능 여부(`isInputScrollable`)를
-              반영한다. */}
-              <div {...CANVAS_OCCLUDER_PROPS} className="absolute top-1/2 left-5 z-10 flex -translate-y-1/2 flex-col items-center gap-[14px]">
-                <PenRail
-                  positioned={false}
-                  activeTool={tool}
-                  onSelectTool={setTool}
-                  onUndo={undoStroke}
-                  onRedo={redoStroke}
-                  onClear={clearStrokes}
-                  canUndo={canUndoStroke}
-                  canRedo={canRedoStroke}
-                />
-                <SolveScroll
-                  canvasRef={inputCanvasRef}
-                  currentRatio={inputScrollRatio}
-                  disabled={!isInputScrollable}
+              {!isWorkStage && problemCardData !== null ? (
+                <div {...CANVAS_OCCLUDER_PROPS} className="pointer-events-auto flex min-h-0 w-[448px] max-w-[calc(100%-3rem)] flex-col gap-[11px] overflow-y-auto">
+                  <ProblemCard data={problemCardData} />
+                </div>
+              ) : null}
+              <div {...CANVAS_OCCLUDER_PROPS} className="pointer-events-auto mt-auto shrink-0">
+                <ActionBar
+                  problemId={problemId}
+                  // 업로드 처리 중에는 이전 사진(또는 필기)으로 인식이 시작돼 곧 교체될 사진과 어긋나지
+                  // 않도록 "문제 인식하기"를 비활성으로 둔다.
+                  hasProblemInput={hasProblemInput && !isUploadProcessing}
+                  hasWorkInput={hasWorkInput}
+                  recognizeStatus={recognizeStatus}
+                  solveStatus={solveStatus}
+                  recognizeWorkStatus={recognizeWorkStatus}
+                  diagnoseStatus={diagnoseStatus}
+                  onRecognize={() => void handleRecognize()}
+                  onGiveUp={handleGiveUp}
+                  onDiagnose={() => void handleDiagnose()}
+                  onNewProblem={() => {
+                    setIsRecognizedPreviewOpen(false);
+                    startNewProblem();
+                    void navigate("/solve/pencilcanvas");
+                  }}
                 />
               </div>
-            </>
-          )}
-
-          {isUploadProcessing || isRecognizing || isRecognizingWork || isDiagnosing ? (
-            <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center">
-              <LoadingMark
-                size={48}
-                label={
-                  isUploadProcessing
-                    ? "사진을 불러오는 중"
-                    : isRecognizing
-                      ? "문제를 인식하는 중"
-                      : isRecognizingWork
-                        ? "풀이를 인식하는 중"
-                        : "진단하는 중"
-                }
-              />
             </div>
-          ) : null}
-
-          {/* EmptyStateHint는 캔버스와 같은 레벨에서 개별 absolute 요소로 배치한다(PenRail/
-          SolveHeader와 동일 패턴). EmptyStateHint와 ProblemCard는 오너 실기기 피드백(2026-09)으로
-          서로 다른 세로 위치를 갖는다 — ProblemCard와 ActionBar는 아래 세로 흐름 컨테이너에서
-          `InputModeToggle` 바로 아래/화면 하단에 배치된다(2026-10).
-
-          EmptyStateHint(`problemCardData === null`, 학생이 아직 문제를 입력하지 않은 초기 상태)
-          전용 래퍼: Figma(`260-423`) 재실측 결과 화면 프레임 전체 기준 `top: 50%;
-          transform: translateY(-50%)`(세로 정중앙)에 위치해야 한다 — `top-1/2 -translate-y-1/2`로
-          구현한다. `pointer-events-none`을 유지한다(`EmptyStateHint` 자신도 이미
-          `pointer-events-none`이지만, 부모가 `pointer-events-auto`인 채로 안내 문구 영역을
-          캔버스보다 위에서 가로채면 학생이 그 영역에서 펜으로 문제를 쓰기 시작할 때 입력이 캔버스에
-          전혀 닿지 않는 P0 데드존 버그가 재현된다, iPad 실기기 보고).
-
-          `strokes.length === 0` 조건 추가(오너 실기기 피드백, 2026-09): 필기 입력을 시작하면(획이
-          하나라도 생기면) 이 안내문이 화면 중앙에서 필기를 가리지 않도록 사라져야 한다 — 학생이
-          이미 쓰기 시작했다면 "문제를 사진으로 찍거나 손으로 써보세요" 안내는 더 이상 필요 없고
-          오히려 방해가 된다. */}
-          {!isWorkStage && problemCardData === null && strokes.length === 0 ? (
-            <div className="pointer-events-none absolute inset-x-0 top-1/2 z-10 mx-auto w-fit -translate-y-1/2">
-              <EmptyStateHint
-                title={INPUT_EMPTY_STATE_HINT[inputMode].title}
-                subtitle={INPUT_EMPTY_STATE_HINT[inputMode].subtitle}
-              />
-            </div>
-          ) : null}
-
-          {/* RecognizedChip(design-agent Figma 재조회로 확정 — `267:607`/`38:21` 두 프레임 모두
-          동일 좌표 x=400 y=98, 1194×834 프레임 기준): 화면 상단 중앙에 고정한다 — 오너가 iPad
-          실기기에서 "PenRail 그룹 우측 고정"안을 확인한 뒤 "왼쪽 치우침이 이상하다"며 철회를
-          요청했다. 다른 상단 중앙 요소(`EmptyStateHint` 컨테이너, 위 참고)와 동일한
-          `inset-x-0 + mx-auto` 패턴을 쓴다. 결정 필요: Figma 실측은 y=98px이지만, 기존
-          `top-[90px]`(24+42+24 유도값)을 그대로 쓴다(8px 차이). INPUT 단계 ProblemCard는 2026-10부터
-          토글 아래 세로 흐름 컨테이너로 옮겨져 더 이상 이 값을 공유하지 않는다. 축소/확장 상태 모두 같은 DOM 위치에 렌더링하고 `isExpanded` prop만
-          바꾼다 — 이전에는 축소=화면 상단 중앙, 확장=PenRail 우측으로 서로 다른 DOM 위치에
-          마운트되어 토글할 때마다 언마운트/재마운트가 일어나 포커스가 유실됐다. */}
-          {isWorkStage && recognizedText ? (
-            <div {...CANVAS_OCCLUDER_PROPS} className="pointer-events-auto absolute inset-x-0 top-[90px] z-10 mx-auto w-[400px] max-w-[calc(100%-3rem)]">
-              <RecognizedChip
-                recognizedText={recognizedText}
-                isExpanded={isRecognizedChipExpanded}
-                onToggleExpand={() => setIsRecognizedChipExpanded((prev) => !prev)}
-                onCancelRecognition={
-                  lastInputType === "handwriting" ? beginRecognitionEdit : cancelRecognition
-                }
-                isCancelDisabled={isCancelRecognitionDisabled}
-                imageUrl={lastInputType === "photo" ? (capturedImage?.previewUrl ?? null) : null}
-                inputMode={lastInputType === "handwriting" ? "handwriting" : "photo"}
-              />
-            </div>
-          ) : null}
-
-          {/* 상단 입력 방식 토글 + ProblemCard + 하단 ActionBar 세로 흐름 컨테이너(2026-10 오너 보고 수정).
-          이전에는 토글(top-[78px], 높이 36px)과 ProblemCard(top-[90px]) 래퍼가 각각 absolute로 배치돼
-          24px 겹쳤고(DOM상 뒤의 카드가 토글을 가림), 세로가 짧은 뷰포트에서는 카드가 ActionBar와도
-          겹쳤다. 이제 하나의 `flex flex-col` 컨테이너가 위(top-[78px])와 아래(ActionBar 하단 여백)
-          양쪽에 고정되고, 그 안에 토글 → 카드 → ActionBar(mt-auto로 맨 아래) 순서로 놓인다. 카드
-          래퍼는 `min-h-0 overflow-y-auto`라 토글과 ActionBar가 차지하고 남은 공간만 쓰며 넘치면
-          스크롤된다 — ActionBar 높이를 숫자로 예약하지 않고 실제 렌더링 높이를 그대로 반영한다.
-          - top-[78px]: NavTabBar(top-6=24px + 실측 높이 42px) 바로 아래 12px(Figma 실측) = 78px.
-          - bottom-[calc(env(safe-area-inset-bottom)+40px)]: ActionBar Figma 실측(`Solve/Action Bar`
-            node 256:405, `127:445` 내부) constraints.vertical=MAX(Bottom), 프레임 하단에서 정확히 40px
-            여백 + iPad Safari 하단 툴바/홈 인디케이터 대응 safe-area inset. 기존 ActionBar 래퍼의
-            값을 이 컨테이너가 그대로 이어받아 두 값이 한 곳에서만 정의된다.
-          - gap-[12px]: 토글 → 카드(→ ActionBar 최소) 간격. 같은 화면 NavTabBar → 토글 Figma 실측값 재사용.
-          - 컨테이너 자체는 pointer-events-none이고 occluder가 아니다(빈 영역이 펜 입력을 막거나 잉크를
-            가리면 안 된다). 토글/카드/ActionBar 래퍼만 pointer-events-auto + 잉크 가림 표식을 갖는다.
-          - 토글 래퍼 `relative z-[1]`: 그 안의 "사진으로 문제 인식" 메뉴와 투명 scrim이 카드·ActionBar
-            위에 그려진다. 이 컨테이너는 DOM상 마지막 z-10 오버레이라 scrim이 캔버스·PenRail·
-            SolveHeader·ActionBar까지 모든 바깥 탭을 흡수한다(포털 없이 occluder 측정 범위 안에 유지).
-          - 카드 래퍼: 가로 제약은 Figma "Left and Right"(STRETCH)를 반영한 w-[448px] + max-w.
-          - ActionBar는 INPUT/WORK 두 단계 모두 같은 트리 위치에 렌더링해(앞 형제들은 조건부 슬롯)
-            단계 전환 시 리마운트되지 않는다. WORK 단계에서는 토글/카드가 없어 ActionBar만 남는다.
-          사진 인식 확인 팝업이 열려 있으면 problemId가 채워져 WORK 단계이므로 토글/카드는 보이지 않는다. */}
-          <div className="pointer-events-none absolute inset-x-0 top-[78px] bottom-[calc(env(safe-area-inset-bottom)+40px)] z-10 flex flex-col items-center gap-[12px]">
-            {!isWorkStage ? (
-              <div {...CANVAS_OCCLUDER_PROPS} className="pointer-events-auto relative z-[1] shrink-0">
-                <InputModeToggle
-                  mode={inputMode}
-                  onSelectHandwriting={handleSelectHandwriting}
-                  onSelectPhotoSource={handleSelectPhotoSource}
-                  disabled={isUploadProcessing}
-                />
-              </div>
-            ) : null}
-            {!isWorkStage && problemCardData !== null ? (
-              <div {...CANVAS_OCCLUDER_PROPS} className="pointer-events-auto flex min-h-0 w-[448px] max-w-[calc(100%-3rem)] flex-col gap-[11px] overflow-y-auto">
-                <ProblemCard data={problemCardData} />
-              </div>
-            ) : null}
-            <div {...CANVAS_OCCLUDER_PROPS} className="pointer-events-auto mt-auto shrink-0">
-              <ActionBar
-                problemId={problemId}
-                // 업로드 처리 중에는 이전 사진(또는 필기)으로 인식이 시작돼 곧 교체될 사진과 어긋나지
-                // 않도록 "문제 인식하기"를 비활성으로 둔다.
-                hasProblemInput={hasProblemInput && !isUploadProcessing}
-                hasWorkInput={hasWorkInput}
-                recognizeStatus={recognizeStatus}
-                solveStatus={solveStatus}
-                recognizeWorkStatus={recognizeWorkStatus}
-                diagnoseStatus={diagnoseStatus}
-                onRecognize={() => void handleRecognize()}
-                onGiveUp={handleGiveUp}
-                onDiagnose={() => void handleDiagnose()}
-                onNewProblem={() => {
-                  setIsRecognizedPreviewOpen(false);
-                  startNewProblem();
-                  void navigate("/solve/pencilcanvas");
-                }}
-              />
-            </div>
-          </div>
-
-          {photoUploadErrorKind !== null ? (
-            <Modal
-              icon="error"
-              title="사진을 올리지 못했습니다"
-              description={PHOTO_UPLOAD_ERROR_MESSAGE[photoUploadErrorKind]}
-              actionLabel="확인"
-              onAction={dismissPhotoUploadError}
-            />
-          ) : isRecognizeError && recognizeErrorKind === "subscription_required" ? (
-            <SubscriptionRequiredModal onDismiss={resetSubmission} />
-          ) : isRecognizeError ? (
-            <Modal
-              icon="error"
-              title={
-                isRecognizeConnectionError
-                  ? RECOGNIZE_CONNECTION_ERROR_TITLE
-                  : "문제를 인식하지 못했습니다"
-              }
-              description={
-                isRecognizeConnectionError
-                  ? RECOGNIZE_CONNECTION_ERROR_DESCRIPTION
-                  : ((recognizeErrorKind === "rate_limited" ? submitErrorMessage : null) ??
-                    "사진이나 손글씨가 선명하게 보이는지 확인하고 다시 시도해 주세요.")
-              }
-              actionLabel="확인"
-              onAction={resetSubmission}
-              cancelLabel="인식취소"
-              onCancel={cancelRecognition}
-            />
-          ) : isWorkError && workErrorKind === "subscription_required" ? (
-            <SubscriptionRequiredModal onDismiss={handleDismissWorkError} />
-          ) : isWorkError ? (
-            <Modal
-              icon="error"
-              title={
-                recognizeWorkStatus === "error"
-                  ? "풀이를 인식하지 못했습니다"
-                  : "진단하지 못했습니다"
-              }
-              description={(workErrorKind === "rate_limited" ? workErrorMessage : null) ?? "잠시 후 다시 시도해 주세요."}
-              actionLabel="확인"
-              onAction={handleDismissWorkError}
-              cancelLabel="인식취소"
-              onCancel={cancelRecognition}
-            />
-          ) : null}
-        </>
-      )}
+          </>
+        )}
+      </ModalScope>
     </div>
   );
 }

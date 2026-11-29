@@ -749,7 +749,7 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - `shared/api/aiErrorKind.ts`(`toAiErrorKind`·`aiErrorKindFromCode`) → 훅 6개(useRecognizeProblem·useRecognizeWork·useDiagnose·useSolveStream·useResumeStream·useChatMessages)에 `errorKind` 추가(기존 `errorMessage`·`isConnectionError` 유지), chat에 `dismissError`. `ProblemInputContext`에 `*ErrorKind`·`dismissChatError` 노출.
 - pages 조립: 402면 기존 오류 Modal/채팅 인라인 오류 대신 결제 유도 팝업, 닫으면 기존 정리(resetSubmission·handleDismissWorkError·resetResume·dismissChatError). CTA는 상태를 지우지 않고 `/billing/subscribe`로 이동(가드 경쟁 방지). 429는 기존 제목 + 서버 문구. suggestions는 그대로 숨김.
 - 테스트: 단위(aiErrorKind·훅 402/429·스트림 열기 전 402·모달 상태/포커스/Escape/3초) + 통합 `apps/web/src/app/subscriptionRequiredModal.integration.test.tsx`(실제 routeConfig).
-- 남은 과제: Solve 배경 `inert`(N-5), 402 문구 분리(V-5, 이전 구독자에게도 "무료 체험 종료"), iOS 앱 CTA 경로(Q25). (Figma `519:897` InfoRows 제거·`501:7740` 이름 정정은 2026-11-29 사후 검수에서 완료. 빈 프레임 `501:7741` 삭제 여부는 오너 결정 대기)
+- 남은 과제: ~~Solve 배경 `inert`(N-5)~~(§3.44 완료), 402 문구 분리(V-5, 이전 구독자에게도 "무료 체험 종료"), iOS 앱 CTA 경로(Q25). (Figma `519:897` InfoRows 제거·`501:7740` 이름 정정은 2026-11-29 사후 검수에서 완료. 빈 프레임 `501:7741` 삭제 여부는 오너 결정 대기)
 
 ### 3.43 결제 유도 팝업 CTA → 풀이 화면 위 연령 확인 팝업 (2026-11-29, 미커밋)
 
@@ -760,7 +760,17 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - 비활성 primary 영향 화면 11곳: `LoginPage`, `RegisterPage`, `SignupConsentGate`, `GradeSetupPage`, `GuardianDecisionForm`, `GuardianRequestForm`, `CheckoutStep`, `RetryPaymentCard`, `PaymentResultView`, `AgeDeclarationFields`, `SubscriptionRequiredModal`.
 - 디자인 사후 검수 MEDIUM 해소: 저장 중 "다음"·X가 비활성이 되어 포커스가 body로 빠지던 문제 — 저장 실패(오류 표시) 뒤 `AgeDeclarationFields`가 "다음"으로 포커스를 되돌린다(페이지 연령 단계·팝업 공통). 단위 테스트 `AgeDeclarationDialog.test.tsx`(실패 → 포커스 복귀, 409 미성년→성인 서버 문구·이동 없음)·`AgeDeclarationStep.test.tsx`(실패 → 포커스 복귀).
 - 테스트: 단위(PanelDialog·AgeDeclarationDialog·모달 단계 전환·blocker별 바로 이동) + 통합 `apps/web/src/app/ageDeclarationPopup.integration.test.tsx`(상태 있는 가짜 미리보기, 6건).
-- 남은 과제: Solve 배경 `inert`(N-5), FIGMA_SCREEN_MAP 다른 id(`489:178`·`489:290`·504/507번대) 존재 재확인 (→ `504:968`·`507:3062` 등, 2026-11-29 재매핑, `.omc/plans/figma_id_audit.md`).
+- 남은 과제: ~~Solve 배경 `inert`(N-5)~~(§3.44 완료), FIGMA_SCREEN_MAP 다른 id(`489:178`·`489:290`·504/507번대) 존재 재확인 (→ `504:968`·`507:3062` 등, 2026-11-29 재매핑, `.omc/plans/figma_id_audit.md`).
+
+### 3.44 풀이 화면 모달 배경 `inert` — `ModalScope` (N-5, 2026-11-29)
+
+- 계획 `.omc/plans/solve_modal_inert.md`(C안, D2 "아무것도 안 함", D3·D4 별도 과제, D5 iPadOS 15.5+ 전제).
+- 신규 `shared/ui/modal-scope/ModalScope.tsx`·`modalPresence.ts`: 모달 오버레이가 `useModalPresence(ref)`(useLayoutEffect)로 등록하면 배경 래퍼(항상 렌더·클래스 없음)에 `inert`. 0이 되면 opener로 포커스 복귀(body·분리·inert면 안 함). Provider 밖 no-op, 개발 모드 배경 안 등록 경고.
+- `Modal`·`PanelDialog` 오버레이 div에 ref + `useModalPresence`(DOM·클래스 불변, JSDoc 갱신).
+- `SolvePencilcanvasPage`: 루트 div 유지, `<ModalScope overlay={modal}>`. modal = 인식 미리보기 팝업(P1) 또는 기존 P2~P6 삼항 체인. 인식 미리보기가 열려 있으면 배경의 캔버스 등을 언마운트하던 동작은 그대로(SolveHeader·file input은 항상). `SolveLandscapePage`: L1~L5 Fragment를 overlay로. 래퍼는 조건부 렌더하지 않아 모달 열고 닫을 때 캔버스 재마운트 없음. `useOccluderMask`의 기준(캔버스 부모)이 배경 래퍼가 되지만 occluder는 모두 배경 안이라 대상 집합 동일.
+- `SubscriptionRequiredModal` 미리보기 대기(최대 3초, 렌더 없음) 중에는 등록이 없어 inert 없음.
+- 테스트: `ModalScope.test.tsx`(13), 구조 헬퍼 `apps/web/src/test/expectBackgroundInert.ts`, `SolvePencilcanvasPage.inert.test.tsx`(P1~P6 + 3초 대기, 8), `SolveLandscapePage.inert.test.tsx`(L1~L5, 6), 통합 `ageDeclarationPopup.integration.test.tsx`에 1건(402 → 팝업 inert → CTA → 연령 팝업 inert·X 포커스 → X → inert 해제·인식 버튼 포커스 복귀·같은 캔버스·INPUT 유지). inert를 끄면 새 페이지/통합 테스트 13건이 실패함을 확인.
+- 실기기 확인 필요(jsdom으로 못 잡음): ① 필기 중(Pencil 획 진행 중) 모달이 뜰 때 WebKit pointer capture — inert 서브트리 안 캔버스의 pointerup/cancel이 정상 도착해 획이 끊기거나 남지 않는지, ② Magic Keyboard Tab/Shift+Tab이 대화상자 밖으로 나가지 않는지, ③ VoiceOver 스와이프가 배경(헤더·PenRail·ActionBar)을 읽지 않는지, ④ Split View·가로/세로 전환 중 모달 열림 상태 유지·닫은 뒤 포커스 복귀. 추가(design-agent 사후 검수 권고): ⑤ 모달이 열린 동안 Pencil·손가락으로 배경(캔버스·PenRail)을 탭·그어도 획이 생기지 않는지, ⑥ 스크롤 관성 중 모달이 떠도 캔버스·SolveScroll 위치 유지, ⑦ 결제 유도 → 연령 팝업 전환 시 VoiceOver가 새 X를 읽고 배경으로 새지 않는지, ⑧ 닫은 뒤 포커스 복귀가 VoiceOver 커서 위치와도 맞는지, ⑨ 실제 기기 iPadOS 15.5 이상인지. 후속 과제(기록): 인식 미리보기 "계속하기" 뒤 opener가 사라져 포커스가 body에 남음(VoiceOver 위치 상실), LoadingMark `fixed inset-0`이 frontend.md §3-6 위반(기존).
 
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 

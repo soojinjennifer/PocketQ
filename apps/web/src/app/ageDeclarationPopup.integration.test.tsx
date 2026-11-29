@@ -9,6 +9,7 @@ import type { AgeDeclaration, CheckoutPreviewOpen } from "shared-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../shared/api/ApiError";
 import type { SolveStreamEvent } from "../shared/api/solveProblem";
+import { expectBackgroundInert, expectNoInert } from "../test/expectBackgroundInert";
 import { createFakeSession } from "../test/supabaseTestUtils";
 
 vi.mock("../shared/lib/supabase/client", () => ({
@@ -268,5 +269,35 @@ describe("결제 유도 팝업 → 연령 확인 팝업 — 통합", () => {
     expect(router.state.location.pathname).toBe("/solve/pencilcanvas");
     expect(screen.getByRole("button", { name: "문제 인식하기" })).not.toBeDisabled();
     expect(postAgeDeclaration).not.toHaveBeenCalled();
+  });
+
+  it("배경 inert(N-5): 결제 유도 팝업·연령 팝업 동안 배경이 inert, 연령 X로 닫으면 해제되고 인식 버튼으로 포커스 복귀·필기 유지", async () => {
+    vi.mocked(recognizeProblem).mockRejectedValue(new ApiError("subscription_required", EXPIRED_MESSAGE, 402));
+    const { router, container } = renderApp();
+    await writeProblem(container);
+    const canvas = container.querySelector("canvas");
+    const recognizeButton = screen.getByRole("button", { name: "문제 인식하기" });
+    expectNoInert();
+
+    recognizeButton.focus();
+    fireEvent.click(recognizeButton);
+    await screen.findByRole("dialog", { name: MODAL_TITLE });
+    expectBackgroundInert();
+    expect(recognizeButton.closest("[inert]")).not.toBeNull();
+
+    fireEvent.click(await screen.findByRole("button", { name: CTA }));
+    await screen.findByRole("dialog", { name: AGE_TITLE });
+    expectBackgroundInert();
+    expect(screen.getByRole("button", { name: "닫기" })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expectNoInert();
+    expect(router.state.location.pathname).toBe("/solve/pencilcanvas");
+    // 같은 캔버스가 그대로 남아 있고(재마운트 없음) 필기가 있어 인식 버튼이 활성이다(INPUT 단계 유지).
+    expect(container.querySelector("canvas")).toBe(canvas);
+    expect(screen.getByRole("button", { name: "문제 인식하기" })).toBe(recognizeButton);
+    expect(recognizeButton).not.toBeDisabled();
+    expect(recognizeButton).toHaveFocus();
   });
 });

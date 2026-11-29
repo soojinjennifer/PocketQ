@@ -35,6 +35,7 @@ import { deriveHighlightRegion } from "../../../shared/lib/solve/deriveHighlight
 import { deriveWorkLineJudgments } from "../../../shared/lib/solve/deriveWorkLineJudgments";
 import { LoadingMark } from "../../../shared/ui/loading-mark/LoadingMark";
 import { Modal } from "../../../shared/ui/modal/Modal";
+import { ModalScope } from "../../../shared/ui/modal-scope/ModalScope";
 
 // 도형 슬롯 조립(`figureSlotContent`)은 Stage 5에서 `features/figure-visualization/LazySolutionFigures`로 옮겼다(MyPage와 공용).
 
@@ -288,341 +289,9 @@ export function SolveLandscapePage() {
     }
   }
 
-  return (
-    <div className="bg-canvas-texture solve-no-callout relative h-dvh">
-      <SolveHeader />
-
-      {/* 캔버스/PenRail 소스 전환(오너 승인, work-order 6단계 발견 A 수정): 진단(DIAG) 결과가
-          준비된 뒤에는 이 화면이 학생이 실제로 쓴 WORK 캔버스(`workStrokes`)를 보여줘야 한다 —
-          이전에는 INPUT 캔버스(`strokes`)만 보여줘서 진단에 쓰인 필기 자체를 볼 수 없는 공백이
-          있었다. 캔버스와 PenRail을 반드시 함께 전환한다(하나만 바꾸면 화면에 보이는 캔버스와
-          지우개/undo가 서로 다른 버퍼를 참조하게 된다) — `SolvePencilcanvasPage.tsx`의 동일
-          패턴 참고. 이로 인해 진단 화면의 지우개/undo가 진단에 쓰인 원본 필기를 지울 수 있는
-          부작용이 있지만 단순함을 우선해 그대로 둔다(오너 승인). */}
-      {isDiagnosisReady ? (
-        <>
-          <HandwritingHighlightOverlay region={highlightRegion} />
-          <HandwritingCanvas
-            ref={canvasScrollRef}
-            strokes={workStrokes}
-            tool={workTool}
-            onCommitStroke={commitWorkStroke}
-            onScrollRatioChange={setCanvasScrollRatio}
-            onScrollableChange={setIsCanvasScrollable}
-            scrollable
-          />
-          {/* PenRail+SolveScroll 그룹(`/solve/pencilcanvas` WORK 단계와 동일 패턴, 위 그룹 state
-              주석 참고) — Figma(`38:21`) 실측 결과 이 화면에도 동일 좌표(wrapper left-5, 화면 세로
-              중앙)로 같은 그룹이 있어야 한다. `gap-[14px]`는 Figma 실측값(PenRail/SolveScroll 간
-              간격, work-order PenRail 5버튼 재구성 반영). 카메라 진입은 더 이상 `CameraRailButton`이
-              아니라 `/solve/pencilcanvas` 상단 `InputModeToggle` "사진으로 문제 인식" 메뉴의 "사진 찍기"가
-              담당한다(2026-09 사진/필기 토글로 대체, 2026-10 2버튼+메뉴로 개정). */}
-          <div className="absolute top-1/2 left-5 z-10 flex -translate-y-1/2 flex-col items-center gap-[14px]">
-            <PenRail
-              positioned={false}
-              activeTool={workTool}
-              onSelectTool={setWorkTool}
-              onUndo={undoWorkStroke}
-              onRedo={redoWorkStroke}
-              onClear={clearWorkStrokes}
-              canUndo={canUndoWorkStroke}
-              canRedo={canRedoWorkStroke}
-            />
-            <SolveScroll
-              canvasRef={canvasScrollRef}
-              currentRatio={canvasScrollRatio}
-              disabled={!isCanvasScrollable}
-            />
-          </div>
-        </>
-      ) : (
-        <>
-          <HandwritingCanvas
-            ref={canvasScrollRef}
-            strokes={strokes}
-            tool={tool}
-            onCommitStroke={commitStroke}
-            onScrollRatioChange={setCanvasScrollRatio}
-            onScrollableChange={setIsCanvasScrollable}
-            scrollable
-          />
-          <div className="absolute top-1/2 left-5 z-10 flex -translate-y-1/2 flex-col items-center gap-[14px]">
-            <PenRail
-              positioned={false}
-              activeTool={tool}
-              onSelectTool={setTool}
-              onUndo={undoStroke}
-              onRedo={redoStroke}
-              onClear={clearStrokes}
-              canUndo={canUndoStroke}
-              canRedo={canRedoStroke}
-            />
-            <SolveScroll
-              canvasRef={canvasScrollRef}
-              currentRatio={canvasScrollRatio}
-              disabled={!isCanvasScrollable}
-            />
-          </div>
-        </>
-      )}
-
-      {/* Result Panel(`174:639`)은 화면 우측에 독립 도킹된 패널이다. design-agent가 Figma(`38:21`)를
-          재실측한 결과, Default 상태에서도 Action Bar 우측 끝이 Result Panel 좌측 끝과 10px
-          겹치는 것으로 나타나(오너 명시 확인, 2026-08-14) — Figma 원안 자체가 "겹치지 않게 우측
-          공간을 예약"하는 구조가 아니라 "겹쳐도 z-index로 위에 얹는" 구조다. 이에 따라 ActionBar는
-          더 이상 우측 예약폭(pr-*)을 두지 않고 화면 전체 폭 기준으로 정상 중앙정렬하며,
-          `ResultPanelShell`이 더 높은 z-index로 그 위에 얹혀 필요하면 겹친다(아래 `ResultPanelShell`의
-          z-20 참고). 결과 화면에서는 촬영 사진을 완전히 숨긴다(오너 확정, 2026-09-08 — Figma `38:21`
-          재실측 결과 이 화면에 Problem Card 인스턴스 자체가 없음을 확인). 과거에는 "수정" 재촬영
-          안내(`{needsRetake:true}`)만 예외로 남겨뒀지만, "수정"이 `/solve/pencilcanvas`로 이동하는
-          흐름으로 바뀌면서(2026-09) 이 화면에는 더 이상 `ProblemCard` 렌더 지점 자체가 없다. */}
-
-      {isPanelVisible ? (
-        <ResultPanelShell
-          width={panelWidth}
-          onExtend={() => setPanelWidth("extend")}
-          onBackToDefault={() => setPanelWidth("default")}
-          onClose={() => setPanelWidth("close")}
-          onOpen={() => setPanelWidth("default")}
-        >
-          {isResultReady && solveResult ? (
-            <ResultPanel
-              category={solveResult.conceptTags[0]}
-              recognizedText={recognizedText ?? ""}
-              onEdit={handleRequestReinput}
-              conceptMd={solveResult.conceptMd}
-              solutionMd={solveResult.solutionMd}
-              answerMd={solveResult.answerMd}
-              currentStep={solveStep}
-              figureContent={figureSlotContent(solveFiguresPhase, solveResult.solutionMd, (Slot) => (
-                <Slot
-                  phase={solveFiguresPhase}
-                  figures={solveResult.figures}
-                  solutionMd={solveResult.solutionMd}
-                  step={solveStep}
-                  onStepChange={setSolveStep}
-                />
-              ))}
-              chatContent={
-                <>
-                  {/* 제안 질문 pill(Final QA MEDIUM-4) — 풀이 성공 직후 별도 AI 호출로 채워진다.
-                      아직 안 왔거나(로딩 중) 실패했으면 행 자체를 그리지 않는다(선택적 보조 UI라
-                      별도 로딩/에러 표시 없음). 클릭 시 입력창을 거치지 않고 곧바로 전송한다(오너
-                      요청, 2026-09 — `sendChatMessage`가 빈/공백 질문·중복 전송 가드를 이미
-                      갖추고 있어 안전하다). 해시태그 pill(아래 `onHashtagClick`)은 채움+포커스만
-                      하는 기존 동작을 그대로 유지한다 — 오너가 이번에 언급한 대상이 아니다. */}
-                  {suggestedQuestions && suggestedQuestions.length > 0 ? (
-                    <div className="flex flex-wrap gap-2">
-                      {suggestedQuestions.map((question) => (
-                        <SuggestionPill
-                          key={question}
-                          label={question}
-                          onClick={() => void sendChatMessage(question, ...chatFigureContextArgs(solveStep, "solve"))}
-                        />
-                      ))}
-                    </div>
-                  ) : null}
-                  {chatMessages.map((message, index) => (
-                    // 메시지는 항상 끝에만 추가되고 재정렬/삭제되지 않아 index를 key로 써도 안전하다.
-                    <ChatBubble key={index} role={message.role} content={message.content} />
-                  ))}
-                  {/* 후속 질문 응답 대기 중: 마지막 메시지 다음, AI 답변이 도착하기 전까지 좌측
-                      정렬로 표시한다(Claude 자체 채팅 UI 패턴, 오너 요청 2026-08-16). */}
-                  {chatStatus === "submitting" ? (
-                    <div className="flex justify-start">
-                      <LoadingMark label="답변을 생성하는 중" />
-                    </div>
-                  ) : null}
-                  <div ref={chatEndRef} />
-                </>
-              }
-              chatFooter={
-                <ChatFooter
-                  ref={chatFooterRef}
-                  // 해시태그 pill 콘텐츠는 실제 문제의 `conceptTags`를 그대로 재사용한다(새 텍스트를
-                  // 발명하지 않기 위함) — 헤더 카테고리 배지(`conceptTags[0]`)와 일부 겹칠 수
-                  // 있는데, 이를 제외할지는 Figma에 근거가 없어 결정 필요(오너 확인 필요).
-                  hashtags={solveResult.conceptTags}
-                  status={chatStatus}
-                  errorMessage={chatInlineErrorMessage}
-                  onSend={(question) => sendChatMessage(question, ...chatFigureContextArgs(solveStep, "solve"))}
-                  // 오너 확정 UX: 해시태그 pill도 `SuggestionPill`과 동일하게 입력창을 채우고
-                  // 포커스만 한다(자동 전송 없음). 정확한 문구 템플릿은 Figma/오너가 확정한 바
-                  // 없어 결정 필요(오너 확인 필요) — 우선 자연스러운 문장으로 조립한다.
-                  onHashtagClick={(tag) => chatFooterRef.current?.fillAndFocus(`${tag}에 대해 좀 더 설명해주세요`)}
-                />
-              }
-            />
-          ) : isDiagnosisReady && diagnosis ? (
-            // SOLVE-2(진단) 결과 콘텐츠 — `ResultPanel`은 concept/solution/answer(solve 결과)
-            // 형태를 전제로 하는 컴포넌트라 진단 결과에는 맞지 않는다. 새 컴포넌트를 만들지 않고
-            // 기존 조각(`RecognizedProblemBar`/`WorkLineList`/`DiagnosisCard`/`ResumeModeBar`/
-            // `ResumeResultCard`)을 이 페이지가 직접 조립한다(오너 확정 §4b, RESUME 화면 연결은
-            // 5단계 2차 — `docs/PROJECT_STATUS.md` §3.23).
-            <>
-              {/* Figma 원안(`253:67`) 헤더에는 "새 문제" 배지도 있지만, 하단 `ActionBar`
-                  (RESULT 상태)에 이미 동작하는 "새 문제 풀기" 버튼이 있어 기능이 중복되고 이 배지는
-                  `onClick`이 연결된 적 없는 죽은 UI였다 — 오너 결정으로 삭제했다(Figma 편차, 2026-09,
-                  `docs/COMPONENT_MAP.md` §2 참고). */}
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3">
-                <h2 className="text-label-primary text-[17px] leading-[22px] font-[590]">풀이 결과</h2>
-              </div>
-              <ResultPanelBody>
-                {recognizedText ? (
-                  <RecognizedProblemBar recognizedText={recognizedText} onEdit={handleRequestReinput} />
-                ) : null}
-                <WorkLineList
-                  lines={deriveWorkLineJudgments(workLines ?? [], diagnosis)}
-                  onEdit={handleEditWork}
-                />
-                <DiagnosisCard diagnosis={diagnosis} />
-                {/* 이어풀기(RESUME) — Figma(`253:53`) 실측: Body 내 순서는 진단 → 이어풀기 →
-                    추천 질문 pill → 관련개념 카드다(위 `isConceptCardVisible` 주석 참고). 진단
-                    성공 시 자동으로 호출되지 않는다 — 사용자가 아래 버튼을 직접 눌러야
-                    `startResume()`이 호출된다(오너 확정). */}
-                <ResumeModeBar
-                  mode={resumeMode ?? "own"}
-                  onModeChange={(mode) => void startResume(mode)}
-                  ownModeDisabled={!diagnosis.isMethodApplicable}
-                  applicabilityNote={diagnosis.methodApplicabilityNote}
-                />
-                {resumeStatus === "loading" ? (
-                  <LoadingMark label="이어서 풀이를 만드는 중" />
-                ) : resumeStatus === "success" && resumeSolution && resumeSolution.verified ? (
-                  <ResumeResultCard
-                    solution={resumeSolution}
-                    currentStep={resumeStep}
-                    figureContent={figureSlotContent(resumeFiguresPhase, resumeSolution.solutionMd, (Slot) => (
-                      <Slot
-                        phase={resumeFiguresPhase}
-                        figures={resumeSolution.figures}
-                        solutionMd={resumeSolution.solutionMd}
-                        step={resumeStep}
-                        onStepChange={setResumeStep}
-                      />
-                    ))}
-                  />
-                ) : null}
-                {suggestedQuestions && suggestedQuestions.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
-                    {suggestedQuestions.map((question) => (
-                      <SuggestionPill
-                        key={question}
-                        label={question}
-                        onClick={() => void sendChatMessage(question, ...chatFigureContextArgs(resumeStep, "resume"))}
-                      />
-                    ))}
-                  </div>
-                ) : null}
-                {chatMessages.map((message, index) => (
-                  <ChatBubble key={index} role={message.role} content={message.content} />
-                ))}
-                {chatStatus === "submitting" ? (
-                  <div className="flex justify-start">
-                    <LoadingMark label="답변을 생성하는 중" />
-                  </div>
-                ) : null}
-                {/* "#개념설명" 해시태그 pill 토글(오너 확정) — 켜져 있을 때만 관련 개념 각각의
-                    제목+설명을 `ResultCard`(kind="concept")로 보여준다. Figma(174:640) 실측: Body
-                    내 순서는 진단 → 이어풀기 → 추천 질문 pill → 관련개념 카드(Footer 직전, 맨 아래). */}
-                {isConceptCardVisible && diagnosis.conceptExplanations.length > 0
-                  ? diagnosis.conceptExplanations.map((concept) => (
-                      <ResultCard
-                        key={concept.name}
-                        kind="concept"
-                        title={concept.title}
-                        body={concept.explanationMd}
-                      />
-                    ))
-                  : null}
-                <div ref={chatEndRef} />
-              </ResultPanelBody>
-              {/* 후속 질문 입력창(`ChatFooter`) — solve-result 분기(`ResultPanel`의 `chatFooter` 슬롯)와
-                  동일하게, 결과 준비 후(`isDiagnosisReady`)에만 보이도록 body와 형제로 둔다
-                  (`ResultPanel.tsx`의 `chatFooter` 슬롯 렌더 패턴과 동일). */}
-              <div className="shrink-0 px-5 pt-2 pb-5">
-                <ChatFooter
-                  ref={chatFooterRef}
-                  // Figma(`253:53`/`174:617~625`/`174:663~671`) 공통 4-패턴: "#개념설명"(고정, 항상
-                  // 첫 번째) + 관련 개념 태그(가변 개수, `diagnosis.relatedConcepts`) + "#비슷한
-                  // 문제"(고정, 항상 마지막).
-                  hashtags={["개념설명", ...diagnosis.relatedConcepts, "비슷한 문제"]}
-                  status={chatStatus}
-                  errorMessage={chatInlineErrorMessage}
-                  onSend={(question) => sendChatMessage(question, ...chatFigureContextArgs(resumeStep, "resume"))}
-                  // "#개념설명"만 로컬 토글(관련 개념 카드 노출/숨김)로 처리하고, 그 외(개별 관련
-                  // 개념 태그, "#비슷한 문제" 포함)는 기존 default 동작(입력창 채움+포커스)을 그대로
-                  // 적용한다(오너 확정).
-                  onHashtagClick={(tag) =>
-                    tag === "개념설명"
-                      ? setIsConceptCardVisible((prev) => !prev)
-                      : chatFooterRef.current?.fillAndFocus(`${tag}에 대해 좀 더 설명해주세요`)
-                  }
-                />
-              </div>
-            </>
-          ) : (
-            <ResultPanelBody padding="loading">
-              {hasAnyStreamedSection ? (
-                <>
-                  {recognizedText ? <RecognizedProblemBar recognizedText={recognizedText} /> : null}
-                  {conceptSoFar ? <ResultCard kind="concept" body={conceptSoFar} /> : null}
-                  {stepsSoFar ? <ResultCard kind="steps" body={stepsSoFar} streaming /> : null}
-                  {answerSoFar ? <AnswerBox answerMd={answerSoFar} /> : null}
-                </>
-              ) : (
-                <LoadingMark
-                  label={
-                    recognizeStatus === "loading"
-                      ? "문제를 인식하는 중"
-                      : recognizeWorkStatus === "loading"
-                        ? "풀이를 인식하는 중"
-                        : diagnoseStatus === "loading"
-                          ? "진단하는 중"
-                          : "풀이를 생성하는 중"
-                  }
-                />
-              )}
-            </ResultPanelBody>
-          )}
-        </ResultPanelShell>
-      ) : null}
-
-      {/* Action Bar: Figma 실측(`Solve/Action Bar` 인스턴스 node 256:405, `3-1 · Solve/Pencilcanvas`
-          `127:445` 내부) constraints.vertical=MAX(Bottom), 프레임 하단에서 정확히
-          40px 여백. iPad Safari 하단 툴바/홈 인디케이터 회피를 위해 세이프에어리어 inset도 더한다.
-          이전에는 좌측(캔버스) 영역 안에서만 중앙정렬되도록 우측 예약폭(pr-*)을 뒀지만,
-          design-agent의 Figma(`38:21`) 재실측 결과 Default 상태에서도 Result Panel과 10px
-          겹치는 것이 원안에 가까워(오너 명시 확인, 2026-08-14) 예약을 제거하고 화면 전체 폭
-          기준으로 정상 중앙정렬한다 — 필요하면 `ResultPanelShell`(z-20)이 위에 겹쳐 보인다. */}
-      <div className="pointer-events-auto absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+40px)] z-10">
-        <div className="mx-auto w-fit">
-          {/* "아직 못 풀겠어요"/"봐 주세요"(WORK 단계) 클릭은 `/solve/pencilcanvas`에서만 발생한다
-              (오너 확정 §4b) — 이 화면은 WORK-4(`giveUp`)가 이미 트리거된 뒤 곧바로 이동해 온
-              상태이거나(진행 중 solveStatus="loading"), SOLVE-2(`diagnose`)가 이미 성공한 뒤
-              도달한 상태(RESULT 단계)라 실질적으로 두 버튼이 클릭 가능한 구간이 없다. `onRecognize`
-              (기존 "수정" 이후 재제출 등 `submitProblem()` 경로)는 그대로 유지한다.
-              RESULT 단계([1] 세그먼트가 "새 문제 풀기"로 전환된 상태)에서는 `startNewProblem()`으로
-              전체 상태를 초기화한 뒤 `/solve/pencilcanvas`(INPUT 단계)로 돌아간다. `hasWorkInput`은
-              이 페이지(RESULT 단계)의 세그먼트 강조 판단에는 쓰이지 않지만 타입상 필수라 WORK 캔버스
-              보유 여부(`workLines !== null`)를 그대로 전달한다. */}
-          <ActionBar
-            problemId={problemId}
-            hasProblemInput={hasProblemInput}
-            hasWorkInput={workLines !== null}
-            recognizeStatus={recognizeStatus}
-            solveStatus={solveStatus}
-            recognizeWorkStatus={recognizeWorkStatus}
-            diagnoseStatus={diagnoseStatus}
-            onRecognize={() => void submitProblem()}
-            onNewProblem={() => {
-              startNewProblem();
-              void navigate("/solve/pencilcanvas");
-            }}
-          />
-        </div>
-      </div>
-
+  // 모달 자리(N-5): `ModalScope` overlay로 배경 래퍼 밖에 렌더한다 — 하나라도 열리면 배경(헤더·캔버스·결과 패널·ActionBar)이 `inert`가 된다.
+  const modal = (
+    <>
       {dismissSubscriptionError ? <SubscriptionRequiredModal onDismiss={dismissSubscriptionError} /> : null}
 
       {hasError && !isSubmitSubscriptionError ? (
@@ -679,6 +348,345 @@ export function SolveLandscapePage() {
           onAction={handleReinputConfirm}
         />
       ) : null}
+    </>
+  );
+
+  return (
+    <div className="bg-canvas-texture solve-no-callout relative h-dvh">
+      <ModalScope overlay={modal}>
+        <SolveHeader />
+
+        {/* 캔버스/PenRail 소스 전환(오너 승인, work-order 6단계 발견 A 수정): 진단(DIAG) 결과가
+            준비된 뒤에는 이 화면이 학생이 실제로 쓴 WORK 캔버스(`workStrokes`)를 보여줘야 한다 —
+            이전에는 INPUT 캔버스(`strokes`)만 보여줘서 진단에 쓰인 필기 자체를 볼 수 없는 공백이
+            있었다. 캔버스와 PenRail을 반드시 함께 전환한다(하나만 바꾸면 화면에 보이는 캔버스와
+            지우개/undo가 서로 다른 버퍼를 참조하게 된다) — `SolvePencilcanvasPage.tsx`의 동일
+            패턴 참고. 이로 인해 진단 화면의 지우개/undo가 진단에 쓰인 원본 필기를 지울 수 있는
+            부작용이 있지만 단순함을 우선해 그대로 둔다(오너 승인). */}
+        {isDiagnosisReady ? (
+          <>
+            <HandwritingHighlightOverlay region={highlightRegion} />
+            <HandwritingCanvas
+              ref={canvasScrollRef}
+              strokes={workStrokes}
+              tool={workTool}
+              onCommitStroke={commitWorkStroke}
+              onScrollRatioChange={setCanvasScrollRatio}
+              onScrollableChange={setIsCanvasScrollable}
+              scrollable
+            />
+            {/* PenRail+SolveScroll 그룹(`/solve/pencilcanvas` WORK 단계와 동일 패턴, 위 그룹 state
+                주석 참고) — Figma(`38:21`) 실측 결과 이 화면에도 동일 좌표(wrapper left-5, 화면 세로
+                중앙)로 같은 그룹이 있어야 한다. `gap-[14px]`는 Figma 실측값(PenRail/SolveScroll 간
+                간격, work-order PenRail 5버튼 재구성 반영). 카메라 진입은 더 이상 `CameraRailButton`이
+                아니라 `/solve/pencilcanvas` 상단 `InputModeToggle` "사진으로 문제 인식" 메뉴의 "사진 찍기"가
+                담당한다(2026-09 사진/필기 토글로 대체, 2026-10 2버튼+메뉴로 개정). */}
+            <div className="absolute top-1/2 left-5 z-10 flex -translate-y-1/2 flex-col items-center gap-[14px]">
+              <PenRail
+                positioned={false}
+                activeTool={workTool}
+                onSelectTool={setWorkTool}
+                onUndo={undoWorkStroke}
+                onRedo={redoWorkStroke}
+                onClear={clearWorkStrokes}
+                canUndo={canUndoWorkStroke}
+                canRedo={canRedoWorkStroke}
+              />
+              <SolveScroll
+                canvasRef={canvasScrollRef}
+                currentRatio={canvasScrollRatio}
+                disabled={!isCanvasScrollable}
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <HandwritingCanvas
+              ref={canvasScrollRef}
+              strokes={strokes}
+              tool={tool}
+              onCommitStroke={commitStroke}
+              onScrollRatioChange={setCanvasScrollRatio}
+              onScrollableChange={setIsCanvasScrollable}
+              scrollable
+            />
+            <div className="absolute top-1/2 left-5 z-10 flex -translate-y-1/2 flex-col items-center gap-[14px]">
+              <PenRail
+                positioned={false}
+                activeTool={tool}
+                onSelectTool={setTool}
+                onUndo={undoStroke}
+                onRedo={redoStroke}
+                onClear={clearStrokes}
+                canUndo={canUndoStroke}
+                canRedo={canRedoStroke}
+              />
+              <SolveScroll
+                canvasRef={canvasScrollRef}
+                currentRatio={canvasScrollRatio}
+                disabled={!isCanvasScrollable}
+              />
+            </div>
+          </>
+        )}
+
+        {/* Result Panel(`174:639`)은 화면 우측에 독립 도킹된 패널이다. design-agent가 Figma(`38:21`)를
+            재실측한 결과, Default 상태에서도 Action Bar 우측 끝이 Result Panel 좌측 끝과 10px
+            겹치는 것으로 나타나(오너 명시 확인, 2026-08-14) — Figma 원안 자체가 "겹치지 않게 우측
+            공간을 예약"하는 구조가 아니라 "겹쳐도 z-index로 위에 얹는" 구조다. 이에 따라 ActionBar는
+            더 이상 우측 예약폭(pr-*)을 두지 않고 화면 전체 폭 기준으로 정상 중앙정렬하며,
+            `ResultPanelShell`이 더 높은 z-index로 그 위에 얹혀 필요하면 겹친다(아래 `ResultPanelShell`의
+            z-20 참고). 결과 화면에서는 촬영 사진을 완전히 숨긴다(오너 확정, 2026-09-08 — Figma `38:21`
+            재실측 결과 이 화면에 Problem Card 인스턴스 자체가 없음을 확인). 과거에는 "수정" 재촬영
+            안내(`{needsRetake:true}`)만 예외로 남겨뒀지만, "수정"이 `/solve/pencilcanvas`로 이동하는
+            흐름으로 바뀌면서(2026-09) 이 화면에는 더 이상 `ProblemCard` 렌더 지점 자체가 없다. */}
+
+        {isPanelVisible ? (
+          <ResultPanelShell
+            width={panelWidth}
+            onExtend={() => setPanelWidth("extend")}
+            onBackToDefault={() => setPanelWidth("default")}
+            onClose={() => setPanelWidth("close")}
+            onOpen={() => setPanelWidth("default")}
+          >
+            {isResultReady && solveResult ? (
+              <ResultPanel
+                category={solveResult.conceptTags[0]}
+                recognizedText={recognizedText ?? ""}
+                onEdit={handleRequestReinput}
+                conceptMd={solveResult.conceptMd}
+                solutionMd={solveResult.solutionMd}
+                answerMd={solveResult.answerMd}
+                currentStep={solveStep}
+                figureContent={figureSlotContent(solveFiguresPhase, solveResult.solutionMd, (Slot) => (
+                  <Slot
+                    phase={solveFiguresPhase}
+                    figures={solveResult.figures}
+                    solutionMd={solveResult.solutionMd}
+                    step={solveStep}
+                    onStepChange={setSolveStep}
+                  />
+                ))}
+                chatContent={
+                  <>
+                    {/* 제안 질문 pill(Final QA MEDIUM-4) — 풀이 성공 직후 별도 AI 호출로 채워진다.
+                        아직 안 왔거나(로딩 중) 실패했으면 행 자체를 그리지 않는다(선택적 보조 UI라
+                        별도 로딩/에러 표시 없음). 클릭 시 입력창을 거치지 않고 곧바로 전송한다(오너
+                        요청, 2026-09 — `sendChatMessage`가 빈/공백 질문·중복 전송 가드를 이미
+                        갖추고 있어 안전하다). 해시태그 pill(아래 `onHashtagClick`)은 채움+포커스만
+                        하는 기존 동작을 그대로 유지한다 — 오너가 이번에 언급한 대상이 아니다. */}
+                    {suggestedQuestions && suggestedQuestions.length > 0 ? (
+                      <div className="flex flex-wrap gap-2">
+                        {suggestedQuestions.map((question) => (
+                          <SuggestionPill
+                            key={question}
+                            label={question}
+                            onClick={() => void sendChatMessage(question, ...chatFigureContextArgs(solveStep, "solve"))}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+                    {chatMessages.map((message, index) => (
+                      // 메시지는 항상 끝에만 추가되고 재정렬/삭제되지 않아 index를 key로 써도 안전하다.
+                      <ChatBubble key={index} role={message.role} content={message.content} />
+                    ))}
+                    {/* 후속 질문 응답 대기 중: 마지막 메시지 다음, AI 답변이 도착하기 전까지 좌측
+                        정렬로 표시한다(Claude 자체 채팅 UI 패턴, 오너 요청 2026-08-16). */}
+                    {chatStatus === "submitting" ? (
+                      <div className="flex justify-start">
+                        <LoadingMark label="답변을 생성하는 중" />
+                      </div>
+                    ) : null}
+                    <div ref={chatEndRef} />
+                  </>
+                }
+                chatFooter={
+                  <ChatFooter
+                    ref={chatFooterRef}
+                    // 해시태그 pill 콘텐츠는 실제 문제의 `conceptTags`를 그대로 재사용한다(새 텍스트를
+                    // 발명하지 않기 위함) — 헤더 카테고리 배지(`conceptTags[0]`)와 일부 겹칠 수
+                    // 있는데, 이를 제외할지는 Figma에 근거가 없어 결정 필요(오너 확인 필요).
+                    hashtags={solveResult.conceptTags}
+                    status={chatStatus}
+                    errorMessage={chatInlineErrorMessage}
+                    onSend={(question) => sendChatMessage(question, ...chatFigureContextArgs(solveStep, "solve"))}
+                    // 오너 확정 UX: 해시태그 pill도 `SuggestionPill`과 동일하게 입력창을 채우고
+                    // 포커스만 한다(자동 전송 없음). 정확한 문구 템플릿은 Figma/오너가 확정한 바
+                    // 없어 결정 필요(오너 확인 필요) — 우선 자연스러운 문장으로 조립한다.
+                    onHashtagClick={(tag) => chatFooterRef.current?.fillAndFocus(`${tag}에 대해 좀 더 설명해주세요`)}
+                  />
+                }
+              />
+            ) : isDiagnosisReady && diagnosis ? (
+              // SOLVE-2(진단) 결과 콘텐츠 — `ResultPanel`은 concept/solution/answer(solve 결과)
+              // 형태를 전제로 하는 컴포넌트라 진단 결과에는 맞지 않는다. 새 컴포넌트를 만들지 않고
+              // 기존 조각(`RecognizedProblemBar`/`WorkLineList`/`DiagnosisCard`/`ResumeModeBar`/
+              // `ResumeResultCard`)을 이 페이지가 직접 조립한다(오너 확정 §4b, RESUME 화면 연결은
+              // 5단계 2차 — `docs/PROJECT_STATUS.md` §3.23).
+              <>
+                {/* Figma 원안(`253:67`) 헤더에는 "새 문제" 배지도 있지만, 하단 `ActionBar`
+                    (RESULT 상태)에 이미 동작하는 "새 문제 풀기" 버튼이 있어 기능이 중복되고 이 배지는
+                    `onClick`이 연결된 적 없는 죽은 UI였다 — 오너 결정으로 삭제했다(Figma 편차, 2026-09,
+                    `docs/COMPONENT_MAP.md` §2 참고). */}
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3">
+                  <h2 className="text-label-primary text-[17px] leading-[22px] font-[590]">풀이 결과</h2>
+                </div>
+                <ResultPanelBody>
+                  {recognizedText ? (
+                    <RecognizedProblemBar recognizedText={recognizedText} onEdit={handleRequestReinput} />
+                  ) : null}
+                  <WorkLineList
+                    lines={deriveWorkLineJudgments(workLines ?? [], diagnosis)}
+                    onEdit={handleEditWork}
+                  />
+                  <DiagnosisCard diagnosis={diagnosis} />
+                  {/* 이어풀기(RESUME) — Figma(`253:53`) 실측: Body 내 순서는 진단 → 이어풀기 →
+                      추천 질문 pill → 관련개념 카드다(위 `isConceptCardVisible` 주석 참고). 진단
+                      성공 시 자동으로 호출되지 않는다 — 사용자가 아래 버튼을 직접 눌러야
+                      `startResume()`이 호출된다(오너 확정). */}
+                  <ResumeModeBar
+                    mode={resumeMode ?? "own"}
+                    onModeChange={(mode) => void startResume(mode)}
+                    ownModeDisabled={!diagnosis.isMethodApplicable}
+                    applicabilityNote={diagnosis.methodApplicabilityNote}
+                  />
+                  {resumeStatus === "loading" ? (
+                    <LoadingMark label="이어서 풀이를 만드는 중" />
+                  ) : resumeStatus === "success" && resumeSolution && resumeSolution.verified ? (
+                    <ResumeResultCard
+                      solution={resumeSolution}
+                      currentStep={resumeStep}
+                      figureContent={figureSlotContent(resumeFiguresPhase, resumeSolution.solutionMd, (Slot) => (
+                        <Slot
+                          phase={resumeFiguresPhase}
+                          figures={resumeSolution.figures}
+                          solutionMd={resumeSolution.solutionMd}
+                          step={resumeStep}
+                          onStepChange={setResumeStep}
+                        />
+                      ))}
+                    />
+                  ) : null}
+                  {suggestedQuestions && suggestedQuestions.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {suggestedQuestions.map((question) => (
+                        <SuggestionPill
+                          key={question}
+                          label={question}
+                          onClick={() => void sendChatMessage(question, ...chatFigureContextArgs(resumeStep, "resume"))}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+                  {chatMessages.map((message, index) => (
+                    <ChatBubble key={index} role={message.role} content={message.content} />
+                  ))}
+                  {chatStatus === "submitting" ? (
+                    <div className="flex justify-start">
+                      <LoadingMark label="답변을 생성하는 중" />
+                    </div>
+                  ) : null}
+                  {/* "#개념설명" 해시태그 pill 토글(오너 확정) — 켜져 있을 때만 관련 개념 각각의
+                      제목+설명을 `ResultCard`(kind="concept")로 보여준다. Figma(174:640) 실측: Body
+                      내 순서는 진단 → 이어풀기 → 추천 질문 pill → 관련개념 카드(Footer 직전, 맨 아래). */}
+                  {isConceptCardVisible && diagnosis.conceptExplanations.length > 0
+                    ? diagnosis.conceptExplanations.map((concept) => (
+                        <ResultCard
+                          key={concept.name}
+                          kind="concept"
+                          title={concept.title}
+                          body={concept.explanationMd}
+                        />
+                      ))
+                    : null}
+                  <div ref={chatEndRef} />
+                </ResultPanelBody>
+                {/* 후속 질문 입력창(`ChatFooter`) — solve-result 분기(`ResultPanel`의 `chatFooter` 슬롯)와
+                    동일하게, 결과 준비 후(`isDiagnosisReady`)에만 보이도록 body와 형제로 둔다
+                    (`ResultPanel.tsx`의 `chatFooter` 슬롯 렌더 패턴과 동일). */}
+                <div className="shrink-0 px-5 pt-2 pb-5">
+                  <ChatFooter
+                    ref={chatFooterRef}
+                    // Figma(`253:53`/`174:617~625`/`174:663~671`) 공통 4-패턴: "#개념설명"(고정, 항상
+                    // 첫 번째) + 관련 개념 태그(가변 개수, `diagnosis.relatedConcepts`) + "#비슷한
+                    // 문제"(고정, 항상 마지막).
+                    hashtags={["개념설명", ...diagnosis.relatedConcepts, "비슷한 문제"]}
+                    status={chatStatus}
+                    errorMessage={chatInlineErrorMessage}
+                    onSend={(question) => sendChatMessage(question, ...chatFigureContextArgs(resumeStep, "resume"))}
+                    // "#개념설명"만 로컬 토글(관련 개념 카드 노출/숨김)로 처리하고, 그 외(개별 관련
+                    // 개념 태그, "#비슷한 문제" 포함)는 기존 default 동작(입력창 채움+포커스)을 그대로
+                    // 적용한다(오너 확정).
+                    onHashtagClick={(tag) =>
+                      tag === "개념설명"
+                        ? setIsConceptCardVisible((prev) => !prev)
+                        : chatFooterRef.current?.fillAndFocus(`${tag}에 대해 좀 더 설명해주세요`)
+                    }
+                  />
+                </div>
+              </>
+            ) : (
+              <ResultPanelBody padding="loading">
+                {hasAnyStreamedSection ? (
+                  <>
+                    {recognizedText ? <RecognizedProblemBar recognizedText={recognizedText} /> : null}
+                    {conceptSoFar ? <ResultCard kind="concept" body={conceptSoFar} /> : null}
+                    {stepsSoFar ? <ResultCard kind="steps" body={stepsSoFar} streaming /> : null}
+                    {answerSoFar ? <AnswerBox answerMd={answerSoFar} /> : null}
+                  </>
+                ) : (
+                  <LoadingMark
+                    label={
+                      recognizeStatus === "loading"
+                        ? "문제를 인식하는 중"
+                        : recognizeWorkStatus === "loading"
+                          ? "풀이를 인식하는 중"
+                          : diagnoseStatus === "loading"
+                            ? "진단하는 중"
+                            : "풀이를 생성하는 중"
+                    }
+                  />
+                )}
+              </ResultPanelBody>
+            )}
+          </ResultPanelShell>
+        ) : null}
+
+        {/* Action Bar: Figma 실측(`Solve/Action Bar` 인스턴스 node 256:405, `3-1 · Solve/Pencilcanvas`
+            `127:445` 내부) constraints.vertical=MAX(Bottom), 프레임 하단에서 정확히
+            40px 여백. iPad Safari 하단 툴바/홈 인디케이터 회피를 위해 세이프에어리어 inset도 더한다.
+            이전에는 좌측(캔버스) 영역 안에서만 중앙정렬되도록 우측 예약폭(pr-*)을 뒀지만,
+            design-agent의 Figma(`38:21`) 재실측 결과 Default 상태에서도 Result Panel과 10px
+            겹치는 것이 원안에 가까워(오너 명시 확인, 2026-08-14) 예약을 제거하고 화면 전체 폭
+            기준으로 정상 중앙정렬한다 — 필요하면 `ResultPanelShell`(z-20)이 위에 겹쳐 보인다. */}
+        <div className="pointer-events-auto absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+40px)] z-10">
+          <div className="mx-auto w-fit">
+            {/* "아직 못 풀겠어요"/"봐 주세요"(WORK 단계) 클릭은 `/solve/pencilcanvas`에서만 발생한다
+                (오너 확정 §4b) — 이 화면은 WORK-4(`giveUp`)가 이미 트리거된 뒤 곧바로 이동해 온
+                상태이거나(진행 중 solveStatus="loading"), SOLVE-2(`diagnose`)가 이미 성공한 뒤
+                도달한 상태(RESULT 단계)라 실질적으로 두 버튼이 클릭 가능한 구간이 없다. `onRecognize`
+                (기존 "수정" 이후 재제출 등 `submitProblem()` 경로)는 그대로 유지한다.
+                RESULT 단계([1] 세그먼트가 "새 문제 풀기"로 전환된 상태)에서는 `startNewProblem()`으로
+                전체 상태를 초기화한 뒤 `/solve/pencilcanvas`(INPUT 단계)로 돌아간다. `hasWorkInput`은
+                이 페이지(RESULT 단계)의 세그먼트 강조 판단에는 쓰이지 않지만 타입상 필수라 WORK 캔버스
+                보유 여부(`workLines !== null`)를 그대로 전달한다. */}
+            <ActionBar
+              problemId={problemId}
+              hasProblemInput={hasProblemInput}
+              hasWorkInput={workLines !== null}
+              recognizeStatus={recognizeStatus}
+              solveStatus={solveStatus}
+              recognizeWorkStatus={recognizeWorkStatus}
+              diagnoseStatus={diagnoseStatus}
+              onRecognize={() => void submitProblem()}
+              onNewProblem={() => {
+                startNewProblem();
+                void navigate("/solve/pencilcanvas");
+              }}
+            />
+          </div>
+        </div>
+      </ModalScope>
     </div>
   );
 }

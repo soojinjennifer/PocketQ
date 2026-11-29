@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import emailIcon from "../../../assets/icons/email.svg";
+import { useModalPresence } from "../modal-scope/modalPresence";
 
 type ModalIcon = "check" | "email" | "error" | "warning";
 
@@ -66,7 +67,9 @@ const CANCEL_TONE_STYLE: Record<ModalCancelTone, string> = {
  * `role="alertdialog"` + `aria-live="assertive"`를 사용한다. `icon="warning"`(Figma `504:2664`, brand 원 + 흰 "!")은
  * 사용자 확인이 필요한 대화상자(구독 해지 확인·카드 변경 실패)라 `role="alertdialog"`만 쓰고 `aria-live`는 붙이지 않는다.
  * 그 외(check/email)는 일반 `role="dialog"`를 사용한다.
- * 배경 초점 차단은 Modal이 아니라 화면 틀이 맡는다 — 열린 동안 `AppPageShell inert`로 헤더·본문을 막는다. 대화상자의 접근 가능한 이름은 제목(`h2`)을
+ * 배경 초점 차단은 Modal이 아니라 화면 틀이 맡는다 — 열린 동안 `AppPageShell inert`로 헤더·본문을 막거나, 풀이 화면처럼
+ * `ModalScope` 안이면 오버레이가 `useModalPresence`로 등록돼 배경 래퍼가 자동으로 `inert`가 된다(N-5, `ModalScope` 밖이면 no-op).
+ * 대화상자의 접근 가능한 이름은 제목(`h2`)을
  * `aria-labelledby`로 연결하고, `content` 슬롯이 없고 `description`이 비어 있지 않을 때만 설명 문단을
  * `aria-describedby`로 연결한다(id는 `useId`로 인스턴스마다 다르다). 마운트 시 하단 주 액션(확인) 버튼으로 포커스를 이동시켜
  * 키보드/스크린리더 사용자가 즉시 다음 동작을 취할 수 있게 한다(`initialFocus="cancel"`이면 취소 버튼).
@@ -88,6 +91,8 @@ export function Modal({
 }: ModalProps) {
   const actionButtonRef = useRef<HTMLButtonElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useModalPresence(overlayRef);
   const isError = icon === "error";
   const isAlert = isError || icon === "warning";
   const hasCancel = cancelLabel !== undefined && onCancel !== undefined;
@@ -107,7 +112,7 @@ export function Modal({
 
   return (
     // 화면 전체 오버레이는 `inset-0` 대신 `h-dvh` — iOS Safari 큰 뷰포트 문제(frontend.md §3-6, 결제 Phase 2 디자인 검토).
-    <div className="fixed inset-x-0 top-0 z-50 flex h-dvh items-center justify-center bg-black/40">
+    <div ref={overlayRef} className="fixed inset-x-0 top-0 z-50 flex h-dvh items-center justify-center bg-black/40">
       <div
         role={isAlert ? "alertdialog" : "dialog"}
         aria-modal="true"

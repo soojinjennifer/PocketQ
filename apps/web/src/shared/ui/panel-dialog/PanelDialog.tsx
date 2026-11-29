@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { PanelCard } from "../card/PanelCard";
 import { FOCUS_RING } from "../focus/focusRing";
+import { useModalPresence } from "../modal-scope/modalPresence";
 import { FLOW_CARD } from "../page-shell/layoutStyles";
 
 interface PanelDialogProps {
@@ -24,7 +25,8 @@ interface PanelDialogProps {
  * 결제 유도 팝업(Figma `501:7694`)·연령 확인 팝업(`517:1209`)이 공유한다.
  *
  * 접근성: `role="dialog"` + `aria-modal` + 제목 `aria-labelledby`, 마운트 시 X에 포커스(덜 파괴적인 쪽), Escape로 닫는다.
- * 배경 `inert`는 별도 과제(N-5).
+ * 배경 `inert`: `ModalScope` 안이면 오버레이가 `useModalPresence`로 등록돼 배경 래퍼가 자동으로 `inert`가 된다(N-5).
+ * `ModalScope` 밖에서는 no-op — 그 화면은 기존처럼 페이지 틀의 `inert` prop을 쓴다.
  */
 export function PanelDialog({
   title,
@@ -37,6 +39,8 @@ export function PanelDialog({
   const autoTitleId = useId();
   const headingId = titleId ?? autoTitleId;
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useModalPresence(overlayRef);
 
   useEffect(() => {
     closeButtonRef.current?.focus();
@@ -53,7 +57,7 @@ export function PanelDialog({
 
   return (
     // 화면 전체 오버레이는 `inset-0` 대신 `h-dvh`(frontend.md §3-6) — `Modal`과 같은 오버레이 패턴.
-    <div className="fixed inset-x-0 top-0 z-50 flex h-dvh items-center justify-center bg-black/40 px-4">
+    <div ref={overlayRef} className="fixed inset-x-0 top-0 z-50 flex h-dvh items-center justify-center bg-black/40 px-4">
       <PanelCard
         variant="form"
         role="dialog"
