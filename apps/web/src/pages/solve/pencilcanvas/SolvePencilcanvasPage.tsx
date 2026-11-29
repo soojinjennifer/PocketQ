@@ -6,6 +6,7 @@ import {
   HandwritingCanvas,
   type HandwritingCanvasHandle,
 } from "../../../features/drawing-canvas/HandwritingCanvas";
+import { SubscriptionRequiredModal } from "../../../features/billing/SubscriptionRequiredModal";
 import { PenRail } from "../../../features/drawing-canvas/PenRail";
 import { SolveScroll } from "../../../features/drawing-canvas/SolveScroll";
 import type { PhotoUploadErrorKind } from "../../../features/problem-input/preparePhotoForUpload";
@@ -116,14 +117,20 @@ export function SolvePencilcanvasPage() {
     problemId,
     recognizeStatus,
     isRecognizeConnectionError,
+    recognizeErrorKind,
+    submitErrorMessage,
     recognizedText,
     solveStatus,
     workLines,
     recognizeWork,
     recognizeWorkStatus,
+    recognizeWorkErrorKind,
+    recognizeWorkErrorMessage,
     resetRecognizeWork,
     diagnose,
     diagnoseStatus,
+    diagnoseErrorKind,
+    diagnoseErrorMessage,
     resetDiagnose,
     resetSubmission,
     cancelRecognition,
@@ -306,6 +313,9 @@ export function SolvePencilcanvasPage() {
   const isRecognizeError = recognizeStatus === "error";
   // WORK 단계(recognizeWork/diagnose) 실패도 이 화면에 머무른 채 보여준다.
   const isWorkError = recognizeWorkStatus === "error" || diagnoseStatus === "error";
+  // 실패한 쪽의 오류 종류(`shared/api/aiErrorKind`) — 402면 기존 오류 팝업 대신 결제 유도 팝업, 429면 서버 문구.
+  const workErrorKind = recognizeWorkStatus === "error" ? recognizeWorkErrorKind : diagnoseErrorKind;
+  const workErrorMessage = recognizeWorkStatus === "error" ? recognizeWorkErrorMessage : diagnoseErrorMessage;
 
   const handleDismissWorkError = () => {
     resetRecognizeWork();
@@ -557,6 +567,8 @@ export function SolvePencilcanvasPage() {
               actionLabel="확인"
               onAction={dismissPhotoUploadError}
             />
+          ) : isRecognizeError && recognizeErrorKind === "subscription_required" ? (
+            <SubscriptionRequiredModal onDismiss={resetSubmission} />
           ) : isRecognizeError ? (
             <Modal
               icon="error"
@@ -568,13 +580,16 @@ export function SolvePencilcanvasPage() {
               description={
                 isRecognizeConnectionError
                   ? RECOGNIZE_CONNECTION_ERROR_DESCRIPTION
-                  : "사진이나 손글씨가 선명하게 보이는지 확인하고 다시 시도해 주세요."
+                  : ((recognizeErrorKind === "rate_limited" ? submitErrorMessage : null) ??
+                    "사진이나 손글씨가 선명하게 보이는지 확인하고 다시 시도해 주세요.")
               }
               actionLabel="확인"
               onAction={resetSubmission}
               cancelLabel="인식취소"
               onCancel={cancelRecognition}
             />
+          ) : isWorkError && workErrorKind === "subscription_required" ? (
+            <SubscriptionRequiredModal onDismiss={handleDismissWorkError} />
           ) : isWorkError ? (
             <Modal
               icon="error"
@@ -583,7 +598,7 @@ export function SolvePencilcanvasPage() {
                   ? "풀이를 인식하지 못했습니다"
                   : "진단하지 못했습니다"
               }
-              description="잠시 후 다시 시도해 주세요."
+              description={(workErrorKind === "rate_limited" ? workErrorMessage : null) ?? "잠시 후 다시 시도해 주세요."}
               actionLabel="확인"
               onAction={handleDismissWorkError}
               cancelLabel="인식취소"

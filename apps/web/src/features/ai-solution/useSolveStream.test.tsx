@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../shared/api/ApiError";
 import type { SolveStreamEvent } from "../../shared/api/solveProblem";
 
 vi.mock("../../shared/api/solveProblem", () => ({
@@ -361,5 +362,55 @@ describe("useSolveStream — Stage 4 L-4 AbortController", () => {
     expect(result.current.status).toBe("success");
     expect(result.current.result).toEqual(SOLUTION);
     expect(result.current.errorMessage).toBeNull();
+  });
+});
+
+describe("useSolveStream — errorKind(402·429)", () => {
+  // 스트림을 열기 전(첫 next)에 응답 오류(`!response.ok` → ApiError)로 끝나는 경우를 흉내 낸다.
+  async function* failsBeforeOpen(error: Error): AsyncGenerator<SolveStreamEvent> {
+    await Promise.resolve();
+    if (error.message !== "") throw error;
+    yield* [];
+  }
+
+  it("스트림을 열기 전 402 → error 상태 + subscription_required, 서버 문구 유지", async () => {
+    vi.mocked(solveProblemStream).mockReturnValue(
+      failsBeforeOpen(new ApiError("subscription_required", "무료 체험이 종료되었어요.", 402)),
+    );
+    const { result } = renderHook(() => useSolveStream());
+    await act(async () => {
+      await result.current.solve({ problemId: "problem-1", options: { concept: true, solution: true } });
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.errorKind).toBe("subscription_required");
+    expect(result.current.errorMessage).toBe("무료 체험이 종료되었어요.");
+  });
+
+  it("스트림을 열기 전 429 → rate_limited, reset → null", async () => {
+    vi.mocked(solveProblemStream).mockReturnValue(failsBeforeOpen(new ApiError("rate_limited", "요청이 너무 많아요.", 429)));
+    const { result } = renderHook(() => useSolveStream());
+    await act(async () => {
+      await result.current.solve({ problemId: "problem-1", options: { concept: true, solution: true } });
+    });
+    await waitFor(() => expect(result.current.errorKind).toBe("rate_limited"));
+    act(() => result.current.reset());
+    expect(result.current.errorKind).toBeNull();
+  });
+
+  it("SSE error 이벤트의 code도 반영한다(subscription_required·provider_error)", async () => {
+    vi.mocked(solveProblemStream).mockReturnValue(
+      eventsOf([{ type: "error", code: "subscription_required", message: "만료" }]),
+    );
+    const { result } = renderHook(() => useSolveStream());
+    await act(async () => {
+      await result.current.solve({ problemId: "problem-1", options: { concept: true, solution: true } });
+    });
+    await waitFor(() => expect(result.current.errorKind).toBe("subscription_required"));
+
+    vi.mocked(solveProblemStream).mockReturnValue(eventsOf([{ type: "error", code: "provider_error", message: "오류" }]));
+    await act(async () => {
+      await result.current.solve({ problemId: "problem-1", options: { concept: true, solution: true } });
+    });
+    await waitFor(() => expect(result.current.errorKind).toBe("other"));
   });
 });

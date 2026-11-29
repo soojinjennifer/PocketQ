@@ -216,3 +216,47 @@ describe("useRecognizeProblem", () => {
     });
   });
 });
+
+describe("useRecognizeProblem — errorKind(402·429)", () => {
+  const blob = new Blob(["fake"], { type: "image/jpeg" });
+
+  it("402 subscription_required → errorKind subscription_required, 서버 문구는 errorMessage에 그대로", async () => {
+    vi.mocked(recognizeProblem).mockRejectedValue(
+      new ApiError("subscription_required", "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요.", 402),
+    );
+    const { result } = renderHook(() => useRecognizeProblem());
+    await act(async () => {
+      await result.current.recognize({ imageBlob: blob, inputType: "photo", grade: "M2" });
+    });
+    expect(result.current.status).toBe("error");
+    expect(result.current.errorKind).toBe("subscription_required");
+    expect(result.current.isConnectionError).toBe(false);
+    expect(result.current.errorMessage).toBe("무료 체험이 종료되었어요. Basic으로 학습을 이어가세요.");
+  });
+
+  it("429 rate_limited → errorKind rate_limited, reset이 null로 되돌린다", async () => {
+    vi.mocked(recognizeProblem).mockRejectedValue(new ApiError("rate_limited", "요청이 너무 많아요.", 429));
+    const { result } = renderHook(() => useRecognizeProblem());
+    await act(async () => {
+      await result.current.recognize({ imageBlob: blob, inputType: "photo", grade: "M2" });
+    });
+    expect(result.current.errorKind).toBe("rate_limited");
+    act(() => result.current.reset());
+    expect(result.current.errorKind).toBeNull();
+  });
+
+  it("NetworkError → connection, resumeFromHistory 402도 같은 경로", async () => {
+    vi.mocked(recognizeProblem).mockRejectedValue(new NetworkError("unreachable"));
+    const { result } = renderHook(() => useRecognizeProblem());
+    await act(async () => {
+      await result.current.recognize({ imageBlob: blob, inputType: "photo", grade: "M2" });
+    });
+    expect(result.current.errorKind).toBe("connection");
+
+    vi.mocked(reopenProblemHistory).mockRejectedValue(new ApiError("subscription_required", "만료", 402));
+    await act(async () => {
+      await result.current.resumeFromHistory("history-1");
+    });
+    expect(result.current.errorKind).toBe("subscription_required");
+  });
+});

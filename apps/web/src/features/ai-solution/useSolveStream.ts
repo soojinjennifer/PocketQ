@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Solution, SolveOptions } from "shared-types";
+import { aiErrorKindFromCode, toAiErrorKind, type AiErrorKind } from "../../shared/api/aiErrorKind";
 import { ApiError } from "../../shared/api/ApiError";
 import { solveProblemStream } from "../../shared/api/solveProblem";
 import { figuresPhaseAfterStreamEnd, isAbortError, type FiguresPhase } from "./figuresPhase";
@@ -18,6 +19,8 @@ interface UseSolveStreamResult {
   streamedText: string;
   result: Solution | null;
   errorMessage: string | null;
+  /** 마지막 실패의 종류(`shared/api/aiErrorKind`) — 스트림을 열기 전 응답(402·429 등)과 SSE `error` 이벤트의 `code` 모두 반영한다. 실패 전·성공·reset 뒤 `null`. */
+  errorKind: AiErrorKind | null;
   /** 성공(`done` 이벤트 수신)하면 결과 `Solution`을, 실패하면 `null`을 반환한다(호출 측이 성공 여부에
    *  따라 후속 동작을 분기할 때 상태 업데이트 타이밍에 의존하지 않고 반환값으로 바로 판단할 수 있다).
    *  `done` 시점에 resolve되며, 그 뒤 도착하는 `figures`는 `result`에 병합된다(반환값에는 없다). */
@@ -43,6 +46,7 @@ export function useSolveStream(): UseSolveStreamResult {
   const [streamedText, setStreamedText] = useState("");
   const [result, setResult] = useState<Solution | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<AiErrorKind | null>(null);
   const [figuresPhase, setFiguresPhase] = useState<FiguresPhase>("idle");
   const requestIdRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
@@ -71,6 +75,7 @@ export function useSolveStream(): UseSolveStreamResult {
     setStreamedText("");
     setResult(null);
     setErrorMessage(null);
+    setErrorKind(null);
 
     // `done`을 받는 즉시 resolve한다(Stage 3) — 서버는 done 뒤에도 도형(`figures`)을 보내려고 스트림을
     // 열어둘 수 있으므로, 스트림 종료까지 기다리면 추천 질문 요청 등 후속 동작이 늦어진다. 남은 스트림은
@@ -109,6 +114,7 @@ export function useSolveStream(): UseSolveStreamResult {
               }
             } else if (!doneReceived) {
               setErrorMessage(event.message);
+              setErrorKind(aiErrorKindFromCode(event.code));
               setStatus("error");
             }
           }
@@ -121,6 +127,7 @@ export function useSolveStream(): UseSolveStreamResult {
           if (requestIdRef.current === requestId && !doneReceived && !isAbortError(error)) {
             const message = error instanceof ApiError ? error.message : "풀이 생성 중 오류가 발생했습니다.";
             setErrorMessage(message);
+            setErrorKind(toAiErrorKind(error));
             setStatus("error");
           }
         }
@@ -137,8 +144,9 @@ export function useSolveStream(): UseSolveStreamResult {
     setStreamedText("");
     setResult(null);
     setErrorMessage(null);
+    setErrorKind(null);
     setFiguresPhase("idle");
   }, [abortCurrent]);
 
-  return { status, streamedText, result, errorMessage, solve, reset, figuresPhase };
+  return { status, streamedText, result, errorMessage, errorKind, solve, reset, figuresPhase };
 }

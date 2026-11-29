@@ -80,3 +80,29 @@ describe("useDiagnose", () => {
     expect(result.current.errorMessage).toBeNull();
   });
 });
+
+describe("useDiagnose — errorKind(402·429)", () => {
+  const input = { problemId: "problem-1", workLines: [{ lineNo: 1, latex: "x=1" }] };
+
+  it("402 → subscription_required, 429 → rate_limited, 성공 → null", async () => {
+    const { result } = renderHook(() => useDiagnose());
+
+    vi.mocked(diagnoseProblem).mockRejectedValue(new ApiError("subscription_required", "만료", 402));
+    await act(async () => {
+      await result.current.diagnose(input);
+    });
+    expect(result.current.errorKind).toBe("subscription_required");
+
+    vi.mocked(diagnoseProblem).mockRejectedValue(new ApiError("rate_limited", "요청이 너무 많아요.", 429));
+    await act(async () => {
+      await result.current.diagnose(input);
+    });
+    expect(result.current.errorKind).toBe("rate_limited");
+
+    vi.mocked(diagnoseProblem).mockResolvedValue(DIAGNOSIS);
+    await act(async () => {
+      await result.current.diagnose(input);
+    });
+    expect(result.current.errorKind).toBeNull();
+  });
+});

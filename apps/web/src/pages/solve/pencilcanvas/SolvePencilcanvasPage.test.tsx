@@ -8,6 +8,7 @@ import {
 } from "../../../features/problem-input/ProblemInputContext";
 import type { PreparePhotoResult } from "../../../features/problem-input/preparePhotoForUpload";
 import { dispatchTrustedClick } from "../../../test/dispatchTrustedClick";
+import { createProblemInputContextValue as createContextValue } from "../../../test/problemInputContextValue";
 import { SolvePencilcanvasPage } from "./SolvePencilcanvasPage";
 
 // 사진 업로드(INPUT-4)의 실제 디코딩/캔버스 인코딩은 jsdom에서 불가능하므로 검증+정규화 단계를 모킹한다.
@@ -18,83 +19,12 @@ vi.mock("../../../features/problem-input/preparePhotoForUpload", () => ({
   preparePhotoForUpload: (file: File) => mockPreparePhoto(file),
 }));
 
-/** `RequireProblemInputGuard.test.tsx`와 동일한 최소 컨텍스트 베이스 — 이 페이지가 실제로 읽는
- *  필드만 테스트별로 override한다. */
-function createContextValue(
-  overrides: Partial<ProblemInputContextValue> = {},
-): ProblemInputContextValue {
-  return {
-    capturedImage: null,
-    setCapturedImage: () => undefined,
-    clearCapturedImage: () => undefined,
-    hasCaptureData: false,
-    strokes: [],
-    tool: "pen",
-    setTool: () => undefined,
-    commitStroke: () => undefined,
-    undoStroke: () => undefined,
-    redoStroke: () => undefined,
-    clearStrokes: () => undefined,
-    canUndoStroke: false,
-    canRedoStroke: false,
-    workStrokes: [],
-    workTool: "pen",
-    setWorkTool: () => undefined,
-    commitWorkStroke: () => undefined,
-    undoWorkStroke: () => undefined,
-    redoWorkStroke: () => undefined,
-    clearWorkStrokes: () => undefined,
-    canUndoWorkStroke: false,
-    canRedoWorkStroke: false,
-    hasProblemInput: false,
-    lastInputType: null,
-    isRequestingReinput: false,
-    startNewProblem: () => undefined,
-    recognizeStatus: "idle",
-    isRecognizeConnectionError: false,
-    problemId: null,
-    recognizedText: null,
-    solveStatus: "idle",
-    streamedText: "",
-    solveResult: null,
-    solveFiguresPhase: "idle",
-    suggestedQuestions: null,
-    submitErrorMessage: null,
-    submitProblem: () => Promise.resolve(),
-    recognizeOnly: () => Promise.resolve(null),
-    giveUp: () => Promise.resolve(),
-    resumeFromHistory: () => Promise.resolve(false),
-    resumeToWork: () => Promise.resolve(false),
-    resetSubmission: () => undefined,
-    cancelRecognition: () => undefined,
-    beginRecognitionEdit: () => undefined,
-    returnToWorkFromResult: () => undefined,
-    chatMessages: [],
-    chatStatus: "idle",
-    chatErrorMessage: null,
-    sendChatMessage: () => Promise.resolve(false),
-    resetChat: () => undefined,
-    recognizeWorkStatus: "idle",
-    workLines: null,
-    recognizeWorkErrorMessage: null,
-    recognizeWork: () => Promise.resolve(null),
-    resetRecognizeWork: () => undefined,
-    diagnoseStatus: "idle",
-    diagnosis: null,
-    diagnoseErrorMessage: null,
-    diagnose: () => Promise.resolve(null),
-    resetDiagnose: () => undefined,
-    resumeMode: null,
-    resumeStatus: "idle",
-    resumeStreamedText: "",
-    resumeSolution: null,
-    resumeErrorMessage: null,
-    resumeFiguresPhase: "idle",
-    startResume: () => Promise.resolve(),
-    resetResume: () => undefined,
-    ...overrides,
-  };
-}
+// 402 결제 유도 팝업(`SubscriptionRequiredModal`)이 부르는 결제 미리보기 — 결제 닫힘으로 즉시 응답해 3초 대기 없이
+// CTA 없는 닫힘 형태로 곧바로 뜨게 한다(이 파일의 다른 테스트는 팝업을 띄우지 않으므로 영향 없음).
+vi.mock("../../../shared/api/billingCheckout", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../shared/api/billingCheckout")>()),
+  fetchCheckoutPreview: () => Promise.resolve({ available: false }),
+}));
 
 interface MockContext2D {
   fillStyle: string;
@@ -1461,5 +1391,87 @@ describe("SolvePencilcanvasPage — INPUT 단계 SolveScroll(WORK 단계와 동�
     const marker = screen.getByLabelText("풀이 100% 지점으로 스크롤 이동");
     expect(marker).toHaveAttribute("aria-disabled", "false");
     expect(marker).not.toBeDisabled();
+  });
+});
+
+describe("SolvePencilcanvasPage — WORK 단계 402(subscription_required) 결제 유도 팝업 배선", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => createMockContext() as unknown as CanvasRenderingContext2D,
+    );
+  });
+
+  function renderWorkError(overrides: Partial<ProblemInputContextValue>) {
+    const resetRecognizeWork = vi.fn();
+    const resetDiagnose = vi.fn();
+    const cancelRecognition = vi.fn();
+    const resetSubmission = vi.fn();
+    render(
+      <MemoryRouter initialEntries={["/solve/pencilcanvas"]}>
+        <ProblemInputContext.Provider
+          value={createContextValue({
+            hasProblemInput: true,
+            problemId: "problem-1",
+            recognizedText: "1+1=?",
+            resetRecognizeWork,
+            resetDiagnose,
+            cancelRecognition,
+            resetSubmission,
+            ...overrides,
+          })}
+        >
+          <Routes>
+            <Route path="/solve/pencilcanvas" element={<SolvePencilcanvasPage />} />
+          </Routes>
+        </ProblemInputContext.Provider>
+      </MemoryRouter>,
+    );
+    return { resetRecognizeWork, resetDiagnose, cancelRecognition, resetSubmission };
+  }
+
+  it("풀이 인식(recognizeWork)이 402면 결제 유도 팝업만 뜨고 '풀이를 인식하지 못했습니다' 팝업은 뜨지 않으며, 닫기(X)는 WORK 오류 정리 함수를 부른다", async () => {
+    const mocks = renderWorkError({
+      recognizeWorkStatus: "error",
+      recognizeWorkErrorKind: "subscription_required",
+      recognizeWorkErrorMessage: "구독이 필요합니다.",
+    });
+
+    const dialog = await screen.findByRole("dialog", { name: "Basic 구독이 필요해요" });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.queryByText("풀이를 인식하지 못했습니다")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "인식취소" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    expect(mocks.resetRecognizeWork).toHaveBeenCalledTimes(1);
+    expect(mocks.resetDiagnose).toHaveBeenCalledTimes(1);
+    expect(mocks.cancelRecognition).not.toHaveBeenCalled();
+    expect(mocks.resetSubmission).not.toHaveBeenCalled();
+  });
+
+  it("진단(diagnose)이 402면 결제 유도 팝업만 뜨고 '진단하지 못했습니다' 팝업은 뜨지 않으며, 닫기(X)는 WORK 오류 정리 함수를 부른다", async () => {
+    const mocks = renderWorkError({
+      recognizeWorkStatus: "success",
+      diagnoseStatus: "error",
+      diagnoseErrorKind: "subscription_required",
+      diagnoseErrorMessage: "구독이 필요합니다.",
+    });
+
+    const dialog = await screen.findByRole("dialog", { name: "Basic 구독이 필요해요" });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.queryByText("진단하지 못했습니다")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "인식취소" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    expect(mocks.resetRecognizeWork).toHaveBeenCalledTimes(1);
+    expect(mocks.resetDiagnose).toHaveBeenCalledTimes(1);
+    expect(mocks.cancelRecognition).not.toHaveBeenCalled();
+    expect(mocks.resetSubmission).not.toHaveBeenCalled();
+  });
+
+  it("대조군: 진단 실패가 402가 아니면(errorKind null) 기존 '진단하지 못했습니다' 팝업이 뜨고 결제 유도 팝업은 뜨지 않는다", () => {
+    renderWorkError({ recognizeWorkStatus: "success", diagnoseStatus: "error", diagnoseErrorKind: null });
+
+    expect(screen.getByText("진단하지 못했습니다")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Basic 구독이 필요해요" })).not.toBeInTheDocument();
   });
 });

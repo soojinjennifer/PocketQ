@@ -132,3 +132,37 @@ describe("useChatMessages — Stage 5 figureContext", () => {
     expect(vi.mocked(sendChatMessage).mock.calls[1]?.[0]).toMatchObject({ question: "둘째 질문", figureContext: { step: 2 } });
   });
 });
+
+describe("useChatMessages — errorKind(402·429)·dismissError", () => {
+  it("402 → subscription_required, dismissError는 이력을 두고 오류만 지운다", async () => {
+    vi.mocked(sendChatMessage).mockResolvedValueOnce({ answerMd: "첫 답" });
+    const { result } = renderHook(() => useChatMessages("problem-1"));
+    await act(async () => {
+      await result.current.sendMessage("첫 질문");
+    });
+
+    vi.mocked(sendChatMessage).mockRejectedValueOnce(new ApiError("subscription_required", "만료", 402));
+    await act(async () => {
+      await result.current.sendMessage("둘째 질문");
+    });
+    expect(result.current.status).toBe("error");
+    expect(result.current.errorKind).toBe("subscription_required");
+    expect(result.current.messages).toHaveLength(2);
+
+    act(() => result.current.dismissError());
+    expect(result.current.status).toBe("idle");
+    expect(result.current.errorMessage).toBeNull();
+    expect(result.current.errorKind).toBeNull();
+    expect(result.current.messages).toHaveLength(2);
+  });
+
+  it("429 → rate_limited(서버 문구 유지)", async () => {
+    vi.mocked(sendChatMessage).mockRejectedValueOnce(new ApiError("rate_limited", "요청이 너무 많아요.", 429));
+    const { result } = renderHook(() => useChatMessages("problem-1"));
+    await act(async () => {
+      await result.current.sendMessage("질문");
+    });
+    expect(result.current.errorKind).toBe("rate_limited");
+    expect(result.current.errorMessage).toBe("요청이 너무 많아요.");
+  });
+});

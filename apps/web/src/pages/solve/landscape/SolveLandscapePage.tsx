@@ -5,6 +5,7 @@ import {
   type HandwritingCanvasHandle,
 } from "../../../features/drawing-canvas/HandwritingCanvas";
 import { HandwritingHighlightOverlay } from "../../../features/drawing-canvas/HandwritingHighlightOverlay";
+import { SubscriptionRequiredModal } from "../../../features/billing/SubscriptionRequiredModal";
 import { PenRail } from "../../../features/drawing-canvas/PenRail";
 import {
   RECOGNIZE_CONNECTION_ERROR_DESCRIPTION,
@@ -100,8 +101,11 @@ export function SolveLandscapePage() {
     problemId,
     recognizeStatus,
     isRecognizeConnectionError,
+    recognizeErrorKind,
     recognizedText,
     solveStatus,
+    solveErrorKind,
+    submitErrorMessage,
     streamedText,
     solveResult,
     solveFiguresPhase,
@@ -110,6 +114,8 @@ export function SolveLandscapePage() {
     chatMessages,
     chatStatus,
     chatErrorMessage,
+    chatErrorKind,
+    dismissChatError,
     sendChatMessage,
     workLines,
     recognizeWorkStatus,
@@ -122,6 +128,7 @@ export function SolveLandscapePage() {
     resumeSolution,
     resumeFiguresPhase,
     resumeErrorMessage,
+    resumeErrorKind,
     startResume,
     resetResume,
     returnToWorkFromResult,
@@ -217,6 +224,21 @@ export function SolveLandscapePage() {
     diagnoseStatus === "loading";
   const isRecognizeError = recognizeStatus === "error";
   const hasError = isRecognizeError || solveStatus === "error";
+  // 실패 종류(`shared/api/aiErrorKind`) — 402(`subscription_required`)면 기존 오류 팝업·인라인 오류 대신 결제 유도
+  // 팝업 하나만 띄우고, 닫으면 그 요청의 기존 정리 함수를 부른다. 429(`rate_limited`)는 기존 제목 + 서버 문구.
+  const submitErrorKind = isRecognizeError ? recognizeErrorKind : solveErrorKind;
+  const submitRateLimitedMessage = submitErrorKind === "rate_limited" ? submitErrorMessage : null;
+  const isSubmitSubscriptionError = hasError && submitErrorKind === "subscription_required";
+  const isResumeSubscriptionError = resumeStatus === "error" && resumeErrorKind === "subscription_required";
+  const isChatSubscriptionError = chatStatus === "error" && chatErrorKind === "subscription_required";
+  const dismissSubscriptionError = isSubmitSubscriptionError
+    ? resetSubmission
+    : isResumeSubscriptionError
+      ? resetResume
+      : isChatSubscriptionError
+        ? dismissChatError
+        : null;
+  const chatInlineErrorMessage = isChatSubscriptionError ? null : chatErrorMessage;
   const isResultReady = solveStatus === "success" && solveResult !== null;
   // SOLVE-2(진단) 경로의 결과 준비 상태 — `isResultReady`(WORK-4/solve 경로)와 별개다.
   const isDiagnosisReady = diagnoseStatus === "success" && diagnosis !== null;
@@ -422,7 +444,7 @@ export function SolveLandscapePage() {
                   // 있는데, 이를 제외할지는 Figma에 근거가 없어 결정 필요(오너 확인 필요).
                   hashtags={solveResult.conceptTags}
                   status={chatStatus}
-                  errorMessage={chatErrorMessage}
+                  errorMessage={chatInlineErrorMessage}
                   onSend={(question) => sendChatMessage(question, ...chatFigureContextArgs(solveStep, "solve"))}
                   // 오너 확정 UX: 해시태그 pill도 `SuggestionPill`과 동일하게 입력창을 채우고
                   // 포커스만 한다(자동 전송 없음). 정확한 문구 템플릿은 Figma/오너가 확정한 바
@@ -526,7 +548,7 @@ export function SolveLandscapePage() {
                   // 문제"(고정, 항상 마지막).
                   hashtags={["개념설명", ...diagnosis.relatedConcepts, "비슷한 문제"]}
                   status={chatStatus}
-                  errorMessage={chatErrorMessage}
+                  errorMessage={chatInlineErrorMessage}
                   onSend={(question) => sendChatMessage(question, ...chatFigureContextArgs(resumeStep, "resume"))}
                   // "#개념설명"만 로컬 토글(관련 개념 카드 노출/숨김)로 처리하고, 그 외(개별 관련
                   // 개념 태그, "#비슷한 문제" 포함)는 기존 default 동작(입력창 채움+포커스)을 그대로
@@ -601,7 +623,9 @@ export function SolveLandscapePage() {
         </div>
       </div>
 
-      {hasError ? (
+      {dismissSubscriptionError ? <SubscriptionRequiredModal onDismiss={dismissSubscriptionError} /> : null}
+
+      {hasError && !isSubmitSubscriptionError ? (
         <Modal
           icon="error"
           title={
@@ -615,15 +639,15 @@ export function SolveLandscapePage() {
             isRecognizeError
               ? isRecognizeConnectionError
                 ? RECOGNIZE_CONNECTION_ERROR_DESCRIPTION
-                : "사진이나 손글씨가 선명하게 보이는지 확인하고 다시 시도해 주세요."
-              : "잠시 후 다시 시도해 주세요."
+                : (submitRateLimitedMessage ?? "사진이나 손글씨가 선명하게 보이는지 확인하고 다시 시도해 주세요.")
+              : (submitRateLimitedMessage ?? "잠시 후 다시 시도해 주세요.")
           }
           actionLabel="확인"
           onAction={resetSubmission}
         />
       ) : null}
 
-      {resumeStatus === "error" ? (
+      {resumeStatus === "error" && !isResumeSubscriptionError ? (
         <Modal
           icon="error"
           title="이어풀기를 만들지 못했습니다"

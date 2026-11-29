@@ -742,6 +742,15 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - 도형 저장·재조회(AI 재호출 0, 서버 재검증), 이어풀기 결과(진단에 쓴 줄 포함) 저장, 마이페이지에서 풀이 → 이어풀기 → 대화 + 그림·결과별 단계(`docs/FIGURE_DESIGN.md` §18), 오버레이 `h-dvh`·포커스 관리·배경 inert, "인식됨" 한 줄 배치(S5-V7~V10).
 - CHAT 도형 맥락(서버 on 전용, history 상한, 웹은 지금 보이는 단계만 전송). CHAT은 도형을 만들지 않는다.
 - R3 실제 호출 30회(텍스트 대표본). R1·R2 NOT RUN(오너 미승인). 상세·AC·재현 방법은 `docs/FIGURES_WORKFLOW_STATE.md` §8.
+
+### 3.42 풀이 화면 402 결제 유도 팝업 `SubscriptionRequiredModal` (2026-11-29, 미커밋)
+
+- 계획 `.omc/plans/subscription_required_modal.md`(오너 재결정 N-1~N-5·기본안 1~8). Figma BILL-2 `501:7693`(열림)·`519:897`(닫힘).
+- `shared/api/aiErrorKind.ts`(`toAiErrorKind`·`aiErrorKindFromCode`) → 훅 6개(useRecognizeProblem·useRecognizeWork·useDiagnose·useSolveStream·useResumeStream·useChatMessages)에 `errorKind` 추가(기존 `errorMessage`·`isConnectionError` 유지), chat에 `dismissError`. `ProblemInputContext`에 `*ErrorKind`·`dismissChatError` 노출.
+- pages 조립: 402면 기존 오류 Modal/채팅 인라인 오류 대신 결제 유도 팝업, 닫으면 기존 정리(resetSubmission·handleDismissWorkError·resetResume·dismissChatError). CTA는 상태를 지우지 않고 `/billing/subscribe`로 이동(가드 경쟁 방지). 429는 기존 제목 + 서버 문구. suggestions는 그대로 숨김.
+- 테스트: 단위(aiErrorKind·훅 402/429·스트림 열기 전 402·모달 상태/포커스/Escape/3초) + 통합 `apps/web/src/app/subscriptionRequiredModal.integration.test.tsx`(실제 routeConfig).
+- 남은 과제: Solve 배경 `inert`(N-5), 402 문구 분리(V-5, 이전 구독자에게도 "무료 체험 종료"), iOS 앱 CTA 경로(Q25). (Figma `519:897` InfoRows 제거·`501:7740` 이름 정정은 2026-11-29 사후 검수에서 완료. 빈 프레임 `501:7741` 삭제 여부는 오너 결정 대기)
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

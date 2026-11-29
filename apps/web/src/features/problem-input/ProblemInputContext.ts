@@ -16,6 +16,7 @@ import type { DiagnoseInput, DiagnoseStatus } from "../ai-solution/useDiagnose";
 import type { ResumeStreamStatus } from "../ai-solution/useResumeStream";
 import type { ChatStatus } from "../follow-up-chat/useChatMessages";
 import type { DrawingTool, Stroke } from "../../shared/lib/canvas/useDrawingStrokes";
+import type { AiErrorKind } from "../../shared/api/aiErrorKind";
 
 export interface CapturedImage {
   blob: Blob;
@@ -87,6 +88,9 @@ export interface ProblemInputContextValue {
    *  recognize와 마이페이지 "다시 풀기"(reopen) 실패에 공통으로 쓰인다. 에러 Modal이 연결 오류
    *  문구(`features/problem-recognition/connectionErrorMessage`)로 분기할 때만 참조한다. */
   isRecognizeConnectionError: boolean;
+  /** recognize/reopen 실패 종류(`shared/api/aiErrorKind`). 402(`subscription_required`)면 페이지가 기존 에러 Modal 대신
+   *  결제 유도 팝업을 조립한다. 실패 전·성공·reset 뒤 `null`. */
+  recognizeErrorKind: AiErrorKind | null;
   /** recognize 성공 시 채워지는 문제 ID. `follow-up-chat`(`POST /api/problems/:problemId/chat`)이
    *  참조한다. recognize 전/실패 시에는 `null`. */
   problemId: string | null;
@@ -98,6 +102,8 @@ export interface ProblemInputContextValue {
   /** 풀이 스트림의 도형 수신 단계(Stage 4, `features/ai-solution/figuresPhase.ts`): idle / waiting(done 뒤
    *  스트림이 열려 있음) / received(`solveResult.figures` 병합됨) / empty(도형 없이 종료). 화면 표시는 design 결정 후. */
   solveFiguresPhase: FiguresPhase;
+  /** solve 스트림 실패 종류(스트림을 열기 전 402·429 포함). */
+  solveErrorKind: AiErrorKind | null;
   /** 후속 질문 제안 pill 문구(Final QA MEDIUM-4) — 풀이 성공 직후 별도 AI 호출로 채워진다. 아직
    *  없거나 요청이 실패하면 `null`(별도 에러 UI 없이 pill 행 자체를 렌더링하지 않는다). */
   suggestedQuestions: string[] | null;
@@ -148,6 +154,10 @@ export interface ProblemInputContextValue {
   chatMessages: ChatMessage[];
   chatStatus: ChatStatus;
   chatErrorMessage: string | null;
+  /** 후속 질문 실패 종류. 402면 인라인 오류 대신 결제 유도 팝업. */
+  chatErrorKind: AiErrorKind | null;
+  /** 대화 이력은 두고 후속 질문 오류만 지운다(결제 유도 팝업 닫기). */
+  dismissChatError: () => void;
   /** 빈 질문/전송 중 중복 제출은 내부에서 차단한다. 성공하면 `true`, 실패/차단이면 `false`를
    *  반환한다(호출 측이 입력값을 초기화할지 유지할지 판단할 때 사용). `figureContext`(Stage 5)는 학생이 보고 있는
    *  결과의 단계 — `VITE_FIGURES_ENABLED` on일 때만 페이지가 넘긴다. */
@@ -161,12 +171,14 @@ export interface ProblemInputContextValue {
   recognizeWorkStatus: RecognizeWorkStatus;
   workLines: WorkLine[] | null;
   recognizeWorkErrorMessage: string | null;
+  recognizeWorkErrorKind: AiErrorKind | null;
   recognizeWork: (input: RecognizeWorkInput) => Promise<WorkLine[] | null>;
   /** `useRecognizeWork().reset` — 새 문제 인식 시점(예: 다음 WORK 재시도)에 이전 인식 결과를 지운다. */
   resetRecognizeWork: () => void;
   diagnoseStatus: DiagnoseStatus;
   diagnosis: Diagnosis | null;
   diagnoseErrorMessage: string | null;
+  diagnoseErrorKind: AiErrorKind | null;
   /** 성공하면 사진 Blob 참조를 정리한다(`clearCapturedImage()`, 오너 확정 §5) — 페이지가 아니라 이
    *  Provider가 소유한다. */
   diagnose: (input: DiagnoseInput) => Promise<Diagnosis | null>;
@@ -186,6 +198,7 @@ export interface ProblemInputContextValue {
   resumeStreamedText: string;
   resumeSolution: ResumeSolution | null;
   resumeErrorMessage: string | null;
+  resumeErrorKind: AiErrorKind | null;
   /** 이어풀기 스트림의 도형 수신 단계(Stage 4) — `solveFiguresPhase`와 같은 의미. */
   resumeFiguresPhase: FiguresPhase;
   /** `ResumeModeBar`의 버튼 클릭 시 호출한다 — `problemId`가 없으면 아무 동작도 하지 않는다. */

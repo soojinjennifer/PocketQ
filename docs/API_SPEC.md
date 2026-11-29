@@ -139,7 +139,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 - 판정 조회가 실패하면(DB 일시 오류 등) **허용**하고 서버 로그만 남긴다(오너 결정 O2). 결제 테이블이 아직 없으면 코드 기본값(유료 전환 off)으로 판정한다.
 - 무료 운영 중(`paid_mode_enabled = false` 또는 `[open_promo_start_at, open_promo_end_at)` 안)이면 사용자 행을 읽지 않고 바로 허용한다.
 - 허용(게이트 없음): `GET /api/problems`, `GET /api/problems/:problemId`, `POST /api/problems/:problemId/reopen`, `POST /api/problems/bulk-delete`, `DELETE /api/account/unconsented`, `GET /api/billing/status`.
-- 웹은 별도 처리 없이 기존 오류 모달에 서버 `message`를 그대로 보여준다(`parseApiErrorBody`).
+- 웹(2026-11-29): AI 훅 6개(recognize·work-lines·diagnose·solve·resume·chat)가 `ApiError.code`(스트림을 열기 전 응답과 SSE `error` 이벤트의 `code` 모두)를 `shared/api/aiErrorKind`의 `toAiErrorKind`로 나눠 `errorKind`(`subscription_required`/`rate_limited`/`connection`/`other`)로 노출한다. 풀이 화면(`/solve/pencilcanvas`·`/solve/landscape`)은 `subscription_required`면 기존 오류 모달·채팅 인라인 오류 대신 결제 유도 팝업 `SubscriptionRequiredModal`(Figma `501:7693`)을 띄운다 — 부제는 Figma 고정 문구라 서버 `message`는 표시하지 않고, 결제가 열려 있으면 "월 {금액}원으로 시작하기" → `/billing/subscribe`. `rate_limited`(429)는 기존 오류 모달 제목 + 서버 `message`. 그 밖의 실패는 기존 고정 문구 그대로다. 후속 질문 제안(suggestions) 실패는 지금처럼 조용히 숨긴다.
 - 권한이 있으면(체험 중·유료 Basic) AI 사용 횟수 한도는 없다(분당 요청 제한만 적용). `POST /api/problems/recognize` 성공 응답은 `problemId`·`recognizedText`·`recognizedLatex`·`createdAt`만 담는다 — 하루 사용량 카운트·상한 필드와 하루 10회 소프트 캡 경고는 Q16(2026-11-29)로 제거했다(`docs/prd/L1_BILLING.md` §1.4).
 
 ### GET `/api/billing/status`

@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { ChatFigureContextRequest, ChatMessage } from "shared-types";
+import { toAiErrorKind, type AiErrorKind } from "../../shared/api/aiErrorKind";
 import { ApiError } from "../../shared/api/ApiError";
 import { sendChatMessage } from "../../shared/api/chatMessage";
 
@@ -9,6 +10,8 @@ interface UseChatMessagesResult {
   messages: ChatMessage[];
   status: ChatStatus;
   errorMessage: string | null;
+  /** 마지막 실패의 종류(`shared/api/aiErrorKind`) — 402면 결제 유도 팝업으로 분기한다. 실패 전·성공·reset 뒤 `null`. */
+  errorKind: AiErrorKind | null;
   /**
    * 빈/공백 질문, `problemId`가 아직 없는 경우(풀이 완료 전), 이미 전송 중인 경우(중복 제출)에는
    * 아무 것도 하지 않고 `false`를 반환한다. 성공하면 `true`, 실패하면(대화 이력에서 실패한 질문을
@@ -18,6 +21,8 @@ interface UseChatMessagesResult {
    */
   sendMessage: (question: string, figureContext?: ChatFigureContextRequest) => Promise<boolean>;
   reset: () => void;
+  /** 대화 이력은 그대로 두고 오류 상태만 지운다(결제 유도 팝업을 닫을 때). */
+  dismissError: () => void;
 }
 
 /**
@@ -29,6 +34,7 @@ export function useChatMessages(problemId: string | null): UseChatMessagesResult
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [status, setStatus] = useState<ChatStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<AiErrorKind | null>(null);
   // 상태 업데이트(setStatus)의 비동기 커밋 타이밍에 의존하지 않고, 같은 이벤트 루프 틱 안에서 온
   // 중복 호출도 확실히 막기 위해 ref 기반 뮤텍스를 사용한다(`useSolveStream`의 requestIdRef와 같은
   // 이유).
@@ -44,6 +50,7 @@ export function useChatMessages(problemId: string | null): UseChatMessagesResult
       isSubmittingRef.current = true;
       setStatus("submitting");
       setErrorMessage(null);
+      setErrorKind(null);
 
       const history = messages;
       const userMessage: ChatMessage = { role: "user", content: trimmed };
@@ -65,6 +72,7 @@ export function useChatMessages(problemId: string | null): UseChatMessagesResult
         // 보고 판단한다.
         setMessages((prev) => prev.slice(0, -1));
         setErrorMessage(message);
+        setErrorKind(toAiErrorKind(error));
         setStatus("error");
         return false;
       } finally {
@@ -79,7 +87,14 @@ export function useChatMessages(problemId: string | null): UseChatMessagesResult
     setMessages([]);
     setStatus("idle");
     setErrorMessage(null);
+    setErrorKind(null);
   }, []);
 
-  return { messages, status, errorMessage, sendMessage, reset };
+  const dismissError = useCallback(() => {
+    setStatus((prev) => (prev === "error" ? "idle" : prev));
+    setErrorMessage(null);
+    setErrorKind(null);
+  }, []);
+
+  return { messages, status, errorMessage, errorKind, sendMessage, reset, dismissError };
 }

@@ -66,3 +66,28 @@ describe("useRecognizeWork", () => {
     expect(result.current.errorMessage).toBeNull();
   });
 });
+
+describe("useRecognizeWork — errorKind(402·429)", () => {
+  const blob = new Blob(["fake"], { type: "image/jpeg" });
+
+  it("402 → subscription_required, 429 → rate_limited, reset → null", async () => {
+    const { result } = renderHook(() => useRecognizeWork());
+
+    vi.mocked(recognizeWork).mockRejectedValue(new ApiError("subscription_required", "만료", 402));
+    await act(async () => {
+      await result.current.recognizeWork({ problemId: "problem-1", imageBlob: blob });
+    });
+    expect(result.current.status).toBe("error");
+    expect(result.current.errorKind).toBe("subscription_required");
+
+    vi.mocked(recognizeWork).mockRejectedValue(new ApiError("rate_limited", "요청이 너무 많아요.", 429));
+    await act(async () => {
+      await result.current.recognizeWork({ problemId: "problem-1", imageBlob: blob });
+    });
+    expect(result.current.errorKind).toBe("rate_limited");
+    expect(result.current.errorMessage).toBe("요청이 너무 많아요.");
+
+    act(() => result.current.reset());
+    expect(result.current.errorKind).toBeNull();
+  });
+});
