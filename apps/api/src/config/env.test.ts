@@ -127,6 +127,11 @@ describe("결제 Phase 2 env", () => {
     "BILLING_WEB_ORIGIN",
     "GUARDIAN_NOTIFIER",
     "TRUST_PROXY_HOPS",
+    "NCP_ACCESS_KEY",
+    "NCP_SECRET_KEY",
+    "NCP_MAIL_SENDER_ADDRESS",
+    "NCP_MAIL_SENDER_NAME",
+    "NCP_MAIL_API_URL",
   ] as const;
   const originals = Object.fromEntries(NAMES.map((name) => [name, process.env[name]]));
 
@@ -151,6 +156,25 @@ describe("결제 Phase 2 env", () => {
     expect(env.tossSecretKey).toBe("");
     expect(env.guardianNotifier).toBe("");
     expect(env.trustProxyHops).toBeUndefined();
+  });
+
+  it("보호자 메일(NCP) env: 기본 빈 값, 설정하면 그대로 읽는다(검사는 resolveGuardianNotifier에서)", async () => {
+    let { env } = await import("./env");
+    expect([env.ncpAccessKey, env.ncpSecretKey, env.ncpMailSenderAddress, env.ncpMailSenderName, env.ncpMailApiUrl]).toEqual(["", "", "", "", ""]);
+    vi.resetModules();
+    process.env["GUARDIAN_NOTIFIER"] = "ncp";
+    process.env["NCP_ACCESS_KEY"] = "test-access";
+    process.env["NCP_SECRET_KEY"] = "test-secret";
+    process.env["NCP_MAIL_SENDER_ADDRESS"] = "no-reply@groundmoyo.com";
+    process.env["NCP_MAIL_SENDER_NAME"] = "수풀잉";
+    process.env["NCP_MAIL_API_URL"] = "https://mail.apigw.ntruss.com/api/v1/mails";
+    ({ env } = await import("./env"));
+    expect(env.guardianNotifier).toBe("ncp");
+    expect(env.ncpAccessKey).toBe("test-access");
+    expect(env.ncpSecretKey).toBe("test-secret");
+    expect(env.ncpMailSenderAddress).toBe("no-reply@groundmoyo.com");
+    expect(env.ncpMailSenderName).toBe("수풀잉");
+    expect(env.ncpMailApiUrl).toBe("https://mail.apigw.ntruss.com/api/v1/mails");
   });
 
   it.each(["1", "TRUE", " true"])("BILLING_CHECKOUT_ENABLED=%j는 닫힘(정확히 \"true\"만)", async (value) => {

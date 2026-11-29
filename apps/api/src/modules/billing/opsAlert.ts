@@ -9,7 +9,7 @@
  *   (서로 다른 사용자·거래·작업의 알림을 합치지 않는다, 3-2 QA MEDIUM-1). 같은 키는 즉시 → 10분 → 1시간 → 6시간 → 24시간 간격으로만
  *   다시 내고, 그 사이 억제한 횟수는 다음 줄 또는 tick 끝 `flushBillingAlerts()` 요약 줄의 `repeat`로 붙는다(요약 줄은 그 키의 식별자를 그대로 싣는다).
  *   48시간 동안 없으면 처음부터 다시 센다.
- * - 집계: 소음이 큰 종류(job_failed·apple_api_error·webhook_signature_invalid)는 같은 키의 반복을 10분 창 단위로 한 줄에 모은다.
+ * - 집계: 소음이 큰 종류(job_failed·apple_api_error·webhook_signature_invalid·guardian_mail_failed)는 같은 키의 반복을 10분 창 단위로 한 줄에 모은다.
  * 시계는 주입한다(`setBillingAlertClock`, 테스트는 `resetBillingAlerts`).
  */
 import { maskForLog } from "./maskers";
@@ -65,7 +65,12 @@ export type BillingAlertKind =
   | "apple_notification_failed"
   | "apple_reconcile_drift"
   | "apple_api_error"
-  | "apple_config_invalid";
+  | "apple_config_invalid"
+  // 보호자 동의 메일(NCP, Q19): 설정 오류(critical)·일시 실패(warn, 집계)·거부/인증 실패(critical)·동의 완료 메일 실패(critical)
+  | "guardian_notifier_config_invalid"
+  | "guardian_mail_failed"
+  | "guardian_mail_rejected"
+  | "guardian_receipt_failed";
 
 export type BillingAlertLevel = "critical" | "warn";
 
@@ -86,10 +91,16 @@ export const WARN_ALERT_KINDS: ReadonlySet<BillingAlertKind> = new Set<BillingAl
   "apple_sandbox_not_allowed",
   "apple_price_increase",
   "apple_reconcile_drift",
+  "guardian_mail_failed",
 ]);
 
 /** 종류 단위로 10분 집계하는 소음 큰 종류. */
-export const AGGREGATED_ALERT_KINDS: ReadonlySet<BillingAlertKind> = new Set<BillingAlertKind>(["job_failed", "apple_api_error", "webhook_signature_invalid"]);
+export const AGGREGATED_ALERT_KINDS: ReadonlySet<BillingAlertKind> = new Set<BillingAlertKind>([
+  "job_failed",
+  "apple_api_error",
+  "webhook_signature_invalid",
+  "guardian_mail_failed",
+]);
 
 /** 같은 키 재알림 간격: 즉시, 10분, 1시간, 6시간, 24시간(이후 24시간마다). */
 export const ALERT_BACKOFF_MS: readonly number[] = [0, 10 * 60_000, 60 * 60_000, 6 * 60 * 60_000, 24 * 60 * 60_000];

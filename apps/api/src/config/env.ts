@@ -100,8 +100,21 @@ export const env = {
   billingEncryptionKey: process.env["BILLING_ENCRYPTION_KEY"] ?? "",
   /** successUrl·failUrl·보호자 링크를 만들 웹 origin(예: https://pocketq.groundmoyo.com, 끝 슬래시 없음). */
   billingWebOrigin: process.env["BILLING_WEB_ORIGIN"] ?? "",
-  /** 보호자 동의 발송기. "dev-outbox"(NODE_ENV≠production일 때만) 또는 비움(= 발송 불가, 503). */
+  /**
+   * 보호자 동의 발송기. "ncp"(NAVER Cloud Outbound Mailer, 아래 NCP_* 필요), "dev-outbox"(NODE_ENV≠production일 때만)
+   * 또는 비움(= 발송 불가, 503). 운영 "ncp"는 개인정보처리방침 위탁 항목 시행 뒤에만 켠다(docs/DEPLOYMENT.md).
+   */
   guardianNotifier: process.env["GUARDIAN_NOTIFIER"] ?? "",
+  /** NCP API 인증키(서브 계정 키 권장). Access Key는 요청 헤더로 나가지만 로그에 남기지 않는다. */
+  ncpAccessKey: process.env["NCP_ACCESS_KEY"] ?? "",
+  /** NCP Secret Key — 서명에만 쓴다. **비밀**: 로그·응답·오류 메시지에 절대 싣지 않는다. */
+  ncpSecretKey: process.env["NCP_SECRET_KEY"] ?? "",
+  /** 발신 주소(인증한 도메인, 예: no-reply@groundmoyo.com). 비우면 ncp 발송을 끈다. */
+  ncpMailSenderAddress: process.env["NCP_MAIL_SENDER_ADDRESS"] ?? "",
+  /** 발신자 이름. 비우면 "수풀잉"(69바이트 이하). */
+  ncpMailSenderName: process.env["NCP_MAIL_SENDER_NAME"] ?? "",
+  /** 발송 API URL. 비우면 https://mail.apigw.ntruss.com/api/v1/mails. https가 아니면 ncp 발송을 끈다. */
+  ncpMailApiUrl: process.env["NCP_MAIL_API_URL"] ?? "",
   /** 정수일 때만 `app.set("trust proxy", n)`(F8). 비우면 설정하지 않는다(기존 동작). */
   trustProxyHops: readOptionalNonNegativeInt(process.env["TRUST_PROXY_HOPS"]),
   /**

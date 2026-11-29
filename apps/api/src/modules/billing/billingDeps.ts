@@ -309,7 +309,21 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
     access: { cronSecret: env.cronSecret, adminToken: env.billingAdminToken, adminUserIds: env.billingAdminUserIds },
     tossWebhook: { secret: env.tossWebhookSecret, keyFormat: env.tossWebhookKeyFormat },
     guardianRepo: getDefaultGuardianConsentRepository(),
-    notifier: resolveGuardianNotifier({ nodeEnv: env.nodeEnv, guardianNotifier: env.guardianNotifier }),
+    notifier: resolveGuardianNotifier(
+      {
+        nodeEnv: env.nodeEnv,
+        guardianNotifier: env.guardianNotifier,
+        ncp: {
+          accessKey: env.ncpAccessKey,
+          secretKey: env.ncpSecretKey,
+          senderAddress: env.ncpMailSenderAddress,
+          senderName: env.ncpMailSenderName,
+          apiUrl: env.ncpMailApiUrl,
+        },
+      },
+      // 설정 오류는 이유 코드만 운영 알림으로 남긴다(키 값 없음). 이 상태면 보호자 동의 요청은 503이다.
+      { onConfigInvalid: (reason) => billingAlert("guardian_notifier_config_invalid", { code: reason }) },
+    ),
     tossFactory: createLazyTossClientFactory(),
     entitlement: entitlementService,
     clock: () => new Date(),

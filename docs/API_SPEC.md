@@ -232,8 +232,8 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 
 - 미성년 신고가 아니면 `409 age_declaration_required`.
 - 같은 조건(플랜·금액·주기) 승인 동의가 있으면 `200 { status: "approved", ... }`(재사용).
-- 발송기가 없으면(운영 기본) `503 guardian_notifier_unavailable`.
-- pending이 있으면 정보 수정 + 토큰 재발급(이전 링크 무효). 재발송 60초 쿨다운·KST 하루 5회 → 초과 `429 rate_limited`(쿨다운이면 `details.resendAvailableAt`).
+- `503 guardian_notifier_unavailable`: ① 발송기가 없을 때 — `GUARDIAN_NOTIFIER`가 비었거나(운영 기본) `ncp`인데 NCP 설정(키·발신 주소·https URL)이 틀렸을 때. ② 메일 발송이 실패했을 때 — NCP 타임아웃(10초)·연결 실패·5xx·인증/권한 오류·거부(4xx)·응답 형식 오류. 이때 발송 기록(`send_count`·`last_sent_at`)은 바뀌지 않아 쿨다운·하루 횟수에 세지 않는다. 자동 재시도는 없다(학생이 다시 누른다).
+- pending이 있으면 정보 수정 + 토큰 재발급. **새 토큰·정보는 발송에 성공한 뒤에만 저장한다**(성공하면 이전 링크 무효, 발송 실패 503이면 이전 링크·이전 보호자 정보 그대로 유효). 발송 뒤 그 행이 그사이 pending이 아니게 됐으면(이전 링크로 결정됨 등) `409 conflict`. 재발송 60초 쿨다운·KST 하루 5회 → 초과 `429 rate_limited`(쿨다운이면 `details.resendAvailableAt`).
 - 성공 `201 { status: "pending", guardianNameMasked, contactMasked, expiresAt(7일), resendAvailableAt }`. 링크 원문은 응답에 없다.
 
 ### GET `/api/billing/guardian-consents/current`

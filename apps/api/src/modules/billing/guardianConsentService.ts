@@ -9,20 +9,22 @@ import type {
 } from "shared-types";
 import type { BillingCheckoutRepository, PlanRecord } from "../../infrastructure/persistence/billingCheckoutRepository";
 import type { GuardianConsentRecord, GuardianConsentRepository } from "../../infrastructure/persistence/guardianConsentRepository";
-import type { GuardianNotifier } from "../../infrastructure/notify/guardianNotifier";
+import { GuardianNotifierSendError, type GuardianNotifier } from "../../infrastructure/notify/guardianNotifier";
 import { AppError } from "../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../shared/types/auth-user";
 import type { OpenCheckoutGate, RequestMeta } from "./billingContext";
 import { PLAN_ID } from "./checkoutService";
 import { kstDayNumber } from "./kstTime";
 import { maskEmail, maskName, normalizeNameForCompare } from "./maskers";
+import { billingAlert } from "./opsAlert";
 import { createSecretBox, guardianContactAad } from "./secretBox";
 import { generateLinkToken, isLinkTokenShape, sha256Hex } from "./tokens";
 
 /**
  * 만 19세 미만 보호자(법정대리인) 동의(L1_BILLING §4.5, 계획 Q-O4·Q-O5·F11).
  * - 토큰: randomBytes(32) base64url, sha256 해시만 저장, 유효 7일. 링크 원문은 발송기로만 나간다(응답·로그 금지).
- * - 재발송: 60초 쿨다운, KST 하루 5회(초과 429). pending이 있으면 정보 수정 + 토큰 재발급(이전 링크 무효).
+ * - 재발송: 60초 쿨다운, KST 하루 5회(초과 429). pending이 있으면 정보 수정 + 토큰 재발급 — 발송 성공 뒤에만 저장해
+ *   성공하면 이전 링크 무효, 실패하면 이전 링크 유지(오너 D3).
  * - 보호자 이름 재입력 대조(공백 정규화), 5회 실패 시 링크 만료. 철회 링크는 동의 완료 안내로만 보낸다.
  */
 
@@ -57,6 +59,24 @@ export interface GuardianConsentService {
   view(token: string, gate: OpenCheckoutGate): Promise<GuardianConsentView>;
   decide(token: string, gate: OpenCheckoutGate, input: { decision: "approve" | "decline"; guardianNameConfirm: string }, meta: RequestMeta): Promise<GuardianDecisionResponse>;
   revoke(token: string, meta: RequestMeta): Promise<GuardianRevokeResponse>;
+}
+
+function sendErrorCode(error: unknown): string {
+  return error instanceof GuardianNotifierSendError ? error.kind : "unknown";
+}
+
+/**
+ * 발송 실패 운영 알림. 둘 다 사용자 id 없이 kind(·업체 코드)·단계로만 묶는다 — 설정·업체 장애면 모든 요청이 같은 원인이라
+ * 사용자마다 따로 내지 않는다(학생은 503을 받고 다시 시도할 수 있다).
+ * - 거부·인증(설정 문제, 다시 해도 같다) → critical `guardian_mail_rejected`(같은 키는 즉시 → 10분 → 1시간 … 억제).
+ * - 일시 실패(timeout·network·server·invalid_response·알 수 없음) → warn `guardian_mail_failed`(10분 창 집계).
+ */
+function alertMailFailure(error: unknown, step: string): void {
+  if (error instanceof GuardianNotifierSendError && (error.kind === "rejected" || error.kind === "auth")) {
+    billingAlert("guardian_mail_rejected", { code: error.code ? `${error.kind}:${error.code}` : error.kind, step });
+    return;
+  }
+  billingAlert("guardian_mail_failed", { code: sendErrorCode(error), step });
 }
 
 const TOKEN_INVALID = () => new AppError("guardian_token_invalid", "링크를 찾을 수 없어요.", 404);
@@ -141,14 +161,38 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
         termsVersion: gate.settings.paidTermsVersion,
       };
 
+      const student = await guardianRepo.getStudent(user.id);
+      const deliver = async (): Promise<void> => {
+        try {
+          await notifier.sendConsentRequest({
+            to: email,
+            studentNickname: student?.nickname ?? null,
+            link: `${gate.config.webOrigin}/guardian-consent/${token}`,
+            expiresAt,
+          });
+        } catch (error) {
+          console.error("[guardianConsent] 동의 요청 발송 실패", error instanceof Error ? error.name : "unknown");
+          alertMailFailure(error, "consent_request");
+          throw new AppError("guardian_notifier_unavailable", "보호자에게 안내를 보내지 못했어요. 잠시 후 다시 시도해 주세요.", 503);
+        }
+      };
+      const conflict = () => new AppError("conflict", "보호자 동의 요청을 처리하고 있어요. 잠시 후 다시 시도해 주세요.", 409);
+
       let record: GuardianConsentRecord | null = null;
       if (pending) {
-        record = await guardianRepo.updatePending(pending.id, {
+        // 재발송·정보 수정(오너 D3): 새 토큰·정보는 발송에 성공한 뒤에만 저장한다. 발송이 실패하면 이전 pending 행과
+        // 이전 링크가 그대로 유효하다. 발송 뒤 행이 그사이 pending이 아니게 됐으면(이전 링크로 결정 등) 409 — 새 링크는 무효다.
+        const patch = {
           ...base,
           guardianContactEncrypted: box.seal(email, guardianContactAad(pending.id)),
           sendCount: pending.sendCount,
-        });
+        };
+        await deliver();
+        record = await guardianRepo.updatePending(pending.id, patch);
+        if (!record) throw conflict();
       } else {
+        // 처음 요청: 행을 먼저 만들어 학생당 pending 1건(23505)을 확보한 뒤 보낸다 — 동시 요청이 둘 다 메일을 보내지 않게.
+        // 발송이 실패해도 그 토큰은 아무에게도 가지 않았으므로 지킬 "이전 링크"가 없다. 다음 요청이 이 행을 새 토큰으로 갱신한다.
         const id = randomUUID();
         const inserted = await guardianRepo.insertPending({
           id,
@@ -159,20 +203,8 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
           sendCount: 0,
         });
         if ("record" in inserted) record = inserted.record;
-      }
-      if (!record) throw new AppError("conflict", "보호자 동의 요청을 처리하고 있어요. 잠시 후 다시 시도해 주세요.", 409);
-
-      const student = await guardianRepo.getStudent(user.id);
-      try {
-        await notifier.sendConsentRequest({
-          to: email,
-          studentNickname: student?.nickname ?? null,
-          link: `${gate.config.webOrigin}/guardian-consent/${token}`,
-          expiresAt,
-        });
-      } catch (error) {
-        console.error("[guardianConsent] 동의 요청 발송 실패", error instanceof Error ? error.name : "unknown");
-        throw new AppError("guardian_notifier_unavailable", "보호자에게 안내를 보내지 못했어요. 잠시 후 다시 시도해 주세요.", 503);
+        if (!record) throw conflict();
+        await deliver();
       }
       const sendCount = sameDay && pending ? pending.sendCount + 1 : 1;
       await guardianRepo.markSent(record.id, sendCount, now);
@@ -279,6 +311,12 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
         sent = true;
       } catch (error) {
         console.error("[guardianConsent] 동의 결과 안내 발송 실패", error instanceof Error ? error.name : "unknown");
+        if (state === "approved") {
+          // 철회 링크가 보호자에게 가지 않았다(L1 §4.5 철회 수단) — 오너 수동 대응(docs/DEPLOYMENT.md 런북).
+          billingAlert("guardian_receipt_failed", { userId: record.userId, code: sendErrorCode(error), step: "approved_receipt" });
+        } else {
+          alertMailFailure(error, "declined_receipt");
+        }
       }
       return { state, revokeAvailable: revokeToken !== null && sent };
     },

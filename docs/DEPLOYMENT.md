@@ -64,7 +64,11 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 | `TOSS_LIVE_KEYS_ALLOWED` | **설정하지 않음** | `live_` 키를 넣어도 이 값이 정확히 `true`가 아니면 결제가 닫힌다(실수로 실결제 방지) |
 | `BILLING_ENCRYPTION_KEY` | base64 32바이트 무작위 값 | 빌링키·보호자 연락처 암호화. **한 번 정하면 바꾸지 않는다**(바꾸면 저장된 빌링키를 못 연다). 생성 명령은 아래 절 참고 |
 | `BILLING_WEB_ORIGIN` | `https://pocketq.groundmoyo.com` | successUrl·failUrl·보호자 링크의 origin(끝 슬래시 없음) |
-| `GUARDIAN_NOTIFIER` | **설정하지 않음** | 운영 메일 발송 업체(Q19) 확정 전까지 비운다 → 만 19세 미만 보호자 동의 요청은 503. `dev-outbox`는 운영에서 무시된다 |
+| `GUARDIAN_NOTIFIER` | **설정하지 않음**(개인정보처리방침 위탁 항목 시행 뒤 `ncp`) | 비우면 만 19세 미만 보호자 동의 요청은 503. `ncp` = NAVER Cloud Outbound Mailer(아래 `NCP_*` 필요, 설정이 틀리면 발송을 끄고 `[billing-alert] guardian_notifier_config_invalid`). **처리방침에 NAVER Cloud 위탁 항목이 시행되기 전에는 켜지 않는다**(아래 "보호자 동의 메일(NCP) 적용"). `dev-outbox`는 운영에서 무시된다 |
+| `NCP_ACCESS_KEY` / `NCP_SECRET_KEY` | NCP **서브 계정** API 인증키 | `GUARDIAN_NOTIFIER=ncp`일 때만 필요. Secret Key는 서명에만 쓰고 로그·응답에 남기지 않는다. 이 대시보드에만 넣는다(저장소·채팅 금지) |
+| `NCP_MAIL_SENDER_ADDRESS` | `no-reply@groundmoyo.com` | 인증을 마친 도메인의 발신 주소(오너 결정 D1). 비우거나 형식이 틀리면 발송을 끈다 |
+| `NCP_MAIL_SENDER_NAME` | 비움(= `수풀잉`) | 69바이트 이하(한글 23자) |
+| `NCP_MAIL_API_URL` | 비움(= `https://mail.apigw.ntruss.com/api/v1/mails`) | https만 허용(아니면 발송을 끈다). 운영에서는 넣지 않는다(테스트·리전 변경 등 특수한 경우에만) |
 | `TRUST_PROXY_HOPS` | **결제를 열기 전 필수** — Render 홉 수 확인 후 정수(아래 "결제 열기" 2단계) | 비우면 기존 동작(trust proxy 미설정): `req.ip`가 Render 프록시 IP가 되어 ① 정기결제·보호자 동의 증빙 IP가 프록시 IP로 기록되고 ② 보호자 공개 링크 IP 제한(20회/10분)을 모든 이용자가 함께 써 한 사람의 시도로 다른 보호자가 429를 받는다. 결제 env가 유효한데 비어 있으면 서버가 기동 시 경고 1회(`[billing] … TRUST_PROXY_HOPS가 없습니다`) |
 | `CRON_SECRET` | **결제 3단계 적용 시 설정**(아래 "결제·구독 Phase 3-1 적용") | `/internal/billing/*` 호출 시크릿(Bearer). 비우면 내부 작업 엔드포인트는 503. Cron Job에도 같은 값 |
 | `BILLING_ADMIN_TOKEN` / `BILLING_ADMIN_USER_IDS` | **설정하지 않음(= 관리자 환불 닫힘)** | 관리자 수동 환불용 `X-Admin-Token` 값 / 관리자 사용자 id 허용 목록(쉼표 구분). 둘 다 있어야 열린다 |
@@ -500,7 +504,7 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://pocketq-api.groundmoyo
 
 한 줄 JSON `{"kind":…,"level":"critical|warn",…,"repeat":n?}`. **로그 알림 규칙: `[billing-alert]` + `"level":"critical"` → 즉시(메일·푸시), `"level":"warn"` → 일일 확인.**
 
-억제(프로세스 메모리, 재시작하면 초기화): **식별자가 모두 같은** 알림만 묶는다 — 키 `kind|orderId|subscriptionId|userId|otid|code|step`(step = 작업·단계 이름). 사용자·거래·주문·작업이 하나라도 다르면 즉시 따로 나간다(서로 다른 사용자의 critical을 합치지 않는다). 같은 키는 즉시 → 10분 → 1시간 → 6시간 → 24시간 간격으로만 다시 나가고, 그 사이 억제한 건수는 다음 줄의 `repeat`. `job_failed`·`apple_api_error`·`webhook_signature_invalid`는 같은 키의 반복을 10분 창으로 모은다(tick 끝 요약 줄 `"detail":"억제된 같은 알림 요약 (단계)"` — 그 키의 식별자를 그대로 싣는다).
+억제(프로세스 메모리, 재시작하면 초기화): **식별자가 모두 같은** 알림만 묶는다 — 키 `kind|orderId|subscriptionId|userId|otid|code|step`(step = 작업·단계 이름). 사용자·거래·주문·작업이 하나라도 다르면 즉시 따로 나간다(서로 다른 사용자의 critical을 합치지 않는다). 같은 키는 즉시 → 10분 → 1시간 → 6시간 → 24시간 간격으로만 다시 나가고, 그 사이 억제한 건수는 다음 줄의 `repeat`. `job_failed`·`apple_api_error`·`webhook_signature_invalid`·`guardian_mail_failed`는 같은 키의 반복을 10분 창으로 모은다(tick 끝 요약 줄 `"detail":"억제된 같은 알림 요약 (단계)"` — 그 키의 식별자를 그대로 싣는다).
 
 | level | 종류 | 뜻 / 할 일 |
 |---|---|---|
@@ -515,6 +519,9 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://pocketq-api.groundmoyo
 | critical | `webhook_retry_exhausted` | 웹훅 재처리 20회(`TOSS_WEBHOOK_MAX_ATTEMPTS`) 소진 — 자동 재처리 중지. `select * from toss_webhook_events where status = 'failed' and attempts >= 20;`로 원인(백필 미완·DB 오류) 확인 |
 | critical | `daily_reconcile_report_failed` | 일일 대조 보고서 저장 실패(대조 결과는 `[billing-reconcile-daily]` 로그에 먼저 남는다) |
 | critical | Apple `apple_*`(아래 3A 목록 중 warn 제외) | 3A 런북 |
+| critical | `guardian_notifier_config_invalid` | `GUARDIAN_NOTIFIER=ncp`인데 NCP 설정이 틀려 발송을 껐다(기동 시 1회, `code` = 이유: `access_key_missing`·`secret_key_missing`·`sender_address_missing`·`sender_address_invalid`·`sender_name_invalid`·`api_url_invalid`). 보호자 동의 요청은 503. "보호자 동의 메일(NCP) 적용 > 알림과 대응" |
+| critical | `guardian_mail_rejected` | NCP가 발송을 거부(`code` = `auth:77101` 인증·`auth:77201` 권한·`auth:77202` 상품 미신청·`rejected:77102` 요청 오류 등). 다시 해도 같다 — 키·권한·발신 주소 확인. 사용자 id 없이 묶는다 |
+| critical | `guardian_receipt_failed` | **보호자 동의 완료 메일(철회 링크) 발송 실패** — 동의는 기록됐지만 보호자에게 철회 수단이 가지 않았다(`user` 앞 4자). "런북: 승인 메일 실패" |
 | warn | `renewal_no_card`·`renewal_guardian_missing` | 카드 없음·보호자 동의 없음으로 past_due(사용자 조치 대기) |
 | warn | `billing_key_deleted` | 사용 중 카드의 빌링키가 토스에서 삭제됨(구독 화면 `noticeCode: card_deleted`, 다음 갱신 no_card) |
 | warn | `external_cancel_detected`·`refund_landed_late` | 토스 쪽 취소를 주문에 반영(권한은 수동 판단) |
@@ -523,6 +530,7 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://pocketq-api.groundmoyo
 | warn | `webhook_signature_invalid` | 서명 불일치·시각 초과(`code`) — 10분 집계. 계속되면 보안 키·`TOSS_WEBHOOK_KEY_FORMAT` 확인 |
 | warn | `duplicate_paid`·`duplicate_refund_pending`·`orphan_billing_key` | 3-1과 같음(카드 변경 뒤 이전 빌링키 삭제 실패도 `orphan_billing_key`, `detail`로 구분) |
 | warn | `apple_unbound_notification`·`apple_sandbox_not_allowed`·`apple_price_increase`·`apple_reconcile_drift` | 3A 런북 |
+| warn | `guardian_mail_failed` | 보호자 메일 일시 실패(`code` = `timeout`·`network`·`server`·`invalid_response`, `step` = `consent_request`·`declined_receipt`) — 10분 집계. 학생은 503을 받고 다시 시도한다. 계속되면 NCP 상태 확인 |
 
 `refund_unresolved_released`는 3-2에서 없어졌다(같은 키 재전송으로 대체).
 
@@ -744,6 +752,99 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 - Apple 알림 재전송 정책(횟수·간격, 샌드박스 재전송 여부)과 알림 이력 조회 기간(코드는 최대 180일 전까지만 요청)·API 호출 한도.
 - StoreKit 거래에 `appAccountToken`이 비는 경우(앱 밖 재구독 등) — 코드는 이미 연결된 otid만 허용(DA-2).
 - OCSP 온라인 확인의 Render 지연·실패율(위험 R-A2).
+
+## 보호자 동의 메일(NCP) 적용 (L1_BILLING §4.5·Q19 — NAVER Cloud Outbound Mailer)
+
+만 19세 미만 학생의 보호자(법정대리인) 동의 안내 메일을 NAVER Cloud Platform(NCP) Cloud Outbound Mailer로 보낸다. 코드: `apps/api/src/infrastructure/notify/ncp/*`, `guardianMailTemplates.ts`, `guardianNotifier.ts`(`GUARDIAN_NOTIFIER=ncp`). 계획·오너 결정: `.omc/plans/guardian_mail_ncp.md`(D1~D8).
+
+- 메일 3종: ① 동의 요청(처음·재발송·정보 수정) ② 동의 완료(철회 링크) ③ 거절 안내. 철회 완료 메일·반송 웹훅·결제 메일(Q7)은 없다.
+- 발신 `no-reply@groundmoyo.com`(발신 전용, 회신 주소 없음), 발신자 이름 "수풀잉", 정보성(`advertising: false`), 수신자 이름 안 보냄. 금액·해지·환불은 메일에 없고 보호자 화면에서 안내한다(D4).
+- 동의 요청 발송이 실패하면 학생은 `503 guardian_notifier_unavailable`을 받는다(자동 재시도 없음 — NCP에 멱등키가 없어 중복 발송을 피한다). **재발송·정보 수정이 실패하면 이전 링크와 이전 보호자 정보가 그대로 유효하다**(새 토큰은 발송 성공 뒤에만 저장, D3). 실패한 시도는 쿨다운·하루 5회에 세지 않는다.
+- 동의 완료 메일이 실패해도 동의는 기록된다(응답 `revokeAvailable: false`) — 보호자에게 철회 링크가 가지 않았으므로 아래 "런북: 승인 메일 실패"로 오너가 처리한다(D5).
+- 타임아웃 10초. 서명 v2(`POST /api/v1/mails\n{timestamp ms}\n{accessKey}` → HMAC-SHA256 → Base64). 서버 시각이 NCP와 5분 이상 차이 나면 거부되니 Render 시각은 따로 건드리지 않는다.
+
+### 운영 적용 조건 (D8 — 지킬 것)
+
+**개인정보처리방침의 처리 위탁 항목에 NAVER Cloud(보호자 동의 안내 메일 발송)가 시행되기 전에는 운영에서 `GUARDIAN_NOTIFIER=ncp`를 켜지 않는다.** 보호자 이메일 주소가 NCP로 넘어가기 때문이다. 처리방침(`apps/web/public/privacy.html`) 개정은 오너 작업이며 개정 공지·시행일을 지난 뒤 켠다. 그 전까지 운영은 `GUARDIAN_NOTIFIER`를 비워 두고(보호자 동의 요청 503), 테스트 발송은 로컬에서 오너 본인 주소로만 한다.
+
+### 1. NCP 가입·상품 신청 (오너)
+
+1. NCP(ncloud.com) 회원 가입 → 결제 수단 등록.
+2. 콘솔 Services > Application Services > **Cloud Outbound Mailer** 이용 신청. 신청하지 않으면 발송 시 403 `77202`(→ `[billing-alert] guardian_mail_rejected` `auth:77202`).
+3. 기본 월 한도는 1,000,000건. 1,000건 초과 단가·공공 리전 여부는 문서로 확인하지 못했다 — 콘솔 요금 안내를 확인한다.
+
+### 2. 서브 계정 최소 권한 키 (오너)
+
+메인 계정 키를 쓰지 않는다.
+
+1. 콘솔 Sub Account에서 서브 계정(예: `pocketq-mailer`)을 만들고 **API Gateway 접근(Access Key)만** 허용한다(콘솔 로그인 불필요).
+2. 정책은 **Cloud Outbound Mailer 관련 권한만** 붙인다(정확한 정책 이름은 콘솔 목록에서 고른다 — 문서로 확인하지 못했다). 권한이 없으면 403 `77201`.
+3. 가능하면 접근 허용 IP를 Render 아웃바운드 IP로 제한한다(Render 대시보드에서 아웃바운드 IP를 확인할 수 있을 때만 — 모르면 제한하지 않는다).
+4. 그 서브 계정의 Access Key·Secret Key를 발급해 **Render 대시보드에만** `NCP_ACCESS_KEY`·`NCP_SECRET_KEY`로 넣는다(저장소·채팅·스크린샷 금지).
+
+### 3. 발신 도메인 `groundmoyo.com` 인증 — SPF·DKIM·DMARC (오너)
+
+콘솔 Cloud Outbound Mailer의 도메인 관리에서 `groundmoyo.com`을 등록하면 넣을 DNS 값을 알려 준다(콘솔 절차·미인증 도메인 발송 가능 여부는 문서로 확인하지 못했다 — 콘솔 안내를 따른다). 값은 도메인 DNS(현재 `pocketq.groundmoyo.com`·`pocketq-api.groundmoyo.com`을 관리하는 곳)에 넣는다.
+
+- **SPF**: `groundmoyo.com`의 TXT. **이미 `v=spf1 …` TXT가 있으면 새 줄을 추가하지 말고 하나로 합친다**(한 도메인에 SPF가 둘이면 둘 다 무효가 된다). 예: 기존 `v=spf1 include:_spf.example.com ~all` → `v=spf1 include:_spf.example.com include:<NCP가 안내한 값> ~all`. include는 DNS 조회 10회 한도가 있으니 늘리지 않는다.
+- **DKIM**: NCP가 주는 셀렉터 이름의 TXT(예: `<selector>._domainkey.groundmoyo.com`) 그대로.
+- **DMARC**: `_dmarc.groundmoyo.com` TXT. 없으면 `v=DMARC1; p=none; rua=mailto:<오너 수신 주소>`로 시작해 1~2주 보고서를 본 뒤 `p=quarantine`으로 올린다. 이미 있으면 그대로 둔다(다른 발송 서비스에 영향).
+- DNS 반영 뒤 NCP 콘솔에서 인증 상태가 완료로 바뀌는지 확인한다.
+
+### 4. 테스트 발송 (오너, 로컬)
+
+1. 로컬 `apps/api/.env`에만 `GUARDIAN_NOTIFIER=ncp`, `NCP_ACCESS_KEY`, `NCP_SECRET_KEY`, `NCP_MAIL_SENDER_ADDRESS=no-reply@groundmoyo.com`을 넣고 API를 재시작한다(결제 Phase 2 로컬 시험 설정은 위 "로컬에서 테스트 키로 시험하기"와 같다).
+2. 기동 로그에 `[guardianNotifier] GUARDIAN_NOTIFIER=ncp이지만 설정이 올바르지 않아` 경고와 `guardian_notifier_config_invalid`가 없는지 본다.
+3. 미성년 신고한 테스트 계정으로 보호자 이메일에 **오너 본인 주소**를 넣어 동의 요청을 보낸다 → 로그 `[guardianNotifier] NCP에 동의 요청 메일 발송을 요청했습니다(수신 마스킹, requestId …)`.
+4. 받은편지함·**스팸함**을 확인한다. Gmail이면 "원본 보기"에서 `SPF: PASS`, `DKIM: PASS`, `DMARC: PASS`를 확인한다. 스팸함에 있거나 FAIL이면 3단계를 다시 본다.
+5. 메일의 버튼과 원문 주소가 모두 열리는지, 만료 시각이 한국 시간으로 맞는지 본다. 승인까지 해서 동의 완료 메일(철회 링크)도 받는다. 거절 메일은 다른 테스트 계정으로 확인한다.
+6. 끝나면 로컬 `.env`에서 키를 지우거나 그대로 로컬에만 둔다.
+
+### 5. 운영 적용 (오너 — "운영 적용 조건"을 만족한 뒤)
+
+1. Render `pocketq-api` Environment에 `NCP_ACCESS_KEY`·`NCP_SECRET_KEY`·`NCP_MAIL_SENDER_ADDRESS=no-reply@groundmoyo.com`을 넣고 마지막에 `GUARDIAN_NOTIFIER=ncp`로 저장 → 재배포.
+   운영에서는 `NCP_MAIL_API_URL`을 넣지 않는다(비워 기본값 `https://mail.apigw.ntruss.com/api/v1/mails` 사용 — 인증 헤더가 다른 주소로 가지 않게).
+2. 로그에 `guardian_notifier_config_invalid`가 없는지 확인한다.
+3. 운영에서 오너 본인 주소로 1회 동의 요청을 보내 수신·인증 헤더를 다시 확인한다.
+
+### 6. 키 교체·원복
+
+- **키 교체**: 같은 서브 계정에서 새 키 발급 → Render의 `NCP_ACCESS_KEY`·`NCP_SECRET_KEY` 교체 → 재배포 → 본인 주소로 1회 발송 확인 → 콘솔에서 이전 키 비활성화·삭제. 키가 유출됐다고 의심되면 먼저 이전 키를 비활성화한다(그동안 발송은 401·`77101` → 503).
+- **원복(발송 끄기)**: `GUARDIAN_NOTIFIER`를 지우고 재배포. 새 동의 요청은 503이 되고, 이미 보낸 동의 링크·승인·철회 링크는 계속 동작한다(DB만 쓴다). 코드 되돌림은 필요 없다.
+  단, 원복 중에 이미 보낸 동의 링크로 보호자가 승인하면 동의는 기록되지만 동의 완료(철회 링크) 메일이 나가지 못해 critical `guardian_receipt_failed`가 난다 — 아래 "런북: 승인 메일(동의 완료·철회 링크) 실패"를 따른다.
+
+### 7. 알림과 대응 (`[billing-alert]`, 위 "운영 알림 목록"에도 있음)
+
+| level | 종류 | 대응 |
+|---|---|---|
+| critical | `guardian_notifier_config_invalid` | 기동 시 1회. `code` 이유대로 env를 고친다(`access_key_missing`·`secret_key_missing`·`sender_address_missing`·`sender_address_invalid`·`sender_name_invalid`(69바이트 초과·줄바꿈)·`api_url_invalid`(https 아님)). 고치기 전까지 보호자 동의 요청은 503 |
+| critical | `guardian_mail_rejected` | `code`: `auth:77101`(키·서명 — 키 값·공백 확인, 서버 시각), `auth:77201`(서브 계정 권한), `auth:77202`(상품 미신청), `rejected:77102`(요청 형식 — 발신 주소·도메인 인증 확인), `rejected:77301`(기본 프로젝트 없음 — 콘솔 확인). 다시 해도 같으니 고칠 때까지 동의 요청은 503. 급하면 6의 "원복" |
+| critical | `guardian_receipt_failed` | 아래 런북 |
+| warn | `guardian_mail_failed` | `code`: `timeout`·`network`·`server`(NCP 5xx)·`invalid_response`(2xx인데 형식이 다름 — 실제로는 발송됐을 수 있다). 학생이 다시 누르면 된다. 10분 집계가 계속 쌓이면 NCP 상태 페이지를 확인한다. `step: declined_receipt`는 거절 안내 메일 실패(조치 불필요) |
+
+### 런북: 승인 메일(동의 완료·철회 링크) 실패 — `guardian_receipt_failed` (오너 수동 대응, D5)
+
+동의는 기록됐고 학생은 결제할 수 있지만, 보호자는 철회 링크를 받지 못했다(L1 §4.5 철회 수단). 재발송 기능은 없다. 보호자 화면은 "동의 완료 안내 메일의 철회 링크를 이용해 주세요"라고 안내하므로 보호자가 메일을 찾지 못해 문의할 수 있다.
+
+1. 알림의 `user`(앞 4자)와 시각으로 행을 찾는다(Supabase SQL Editor):
+   ```sql
+   select id, user_id, guardian_name, guardian_contact_masked, decided_at, revoke_token_hash is not null as has_revoke
+     from guardian_consents
+    where status = 'approved' and user_id::text like '<앞4자>%'
+      and decided_at > now() - interval '2 days'
+    order by decided_at desc;
+   ```
+2. NCP 콘솔 발송 이력에서 그 시각에 마스킹된 주소(`guardian_contact_masked`)로 발송 요청이 있는지 본다. `code`가 `invalid_response`·`timeout`이면 실제로는 발송됐을 수 있다 — 발송 성공이면 더 할 일이 없다.
+3. 발송되지 않았으면 보호자의 문의를 기다리거나(처리방침의 문의 연락처) 학생 계정 이메일로 "보호자 동의 완료 안내 메일이 발송되지 않아, 철회가 필요하면 문의해 달라"고 알린다. 보호자 이메일 원문은 암호화돼 있어 SQL로 볼 수 없다 — 복호화 도구를 따로 만들지 않는다.
+4. 보호자가 문의하면 이름·관계·마스킹된 주소가 1의 행과 맞는지 확인한 뒤, 새 철회 링크를 만들어 **오너 메일함에서 그 보호자 주소로 직접** 보낸다:
+   ```bash
+   node -e "const c=require('crypto');const t=c.randomBytes(32).toString('base64url');console.log('token',t);console.log('hash',c.createHash('sha256').update(t,'utf8').digest('hex'))"
+   ```
+   ```sql
+   update guardian_consents set revoke_token_hash = '<hash>' where id = '<1의 id>' and status = 'approved';
+   ```
+   링크: `https://pocketq.groundmoyo.com/guardian-consent/revoke/<token>`. 토큰은 메일 본문 외에 어디에도(채팅·티켓·로그) 남기지 않는다. 이전 철회 해시(보호자에게 가지 않은 값)는 이 update로 무효가 된다.
+5. 보호자가 바로 철회를 원하면 4의 링크를 보호자가 직접 누르게 한다(철회 시점·IP 증빙이 보호자 쪽으로 남는다).
 
 ## AI 키·모델 교체 (Runyour)
 

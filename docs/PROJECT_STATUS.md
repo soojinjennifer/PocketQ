@@ -784,6 +784,14 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - M1: 미확정 `revoke_now`가 갱신 뒤 반영되면 `billing_apply_refund`(같은 마이그레이션)·in-memory store가 구독을 `refunded`로 바꾸지 않고 `none`으로 낮춤(`error_code = REVOKE_PAST_PERIOD_DOWNGRADED`, `[billing-alert] refund_revoke_downgraded` critical). 이 가드는 SQL 적용 뒤에만 동작 — API 배포 직후 적용. 사전 검사 판정 순서를 RPC와 맞춤(같은 키 existing·not_refundable 먼저). 런북 `docs/DEPLOYMENT.md` 갱신, 검증 SQL V4 추가.
 - M2: 구 RPC 스텁 테스트(사전 검사가 RPC 0회로 409). L1: 웹 `STALE_CODES`에 `cancel_not_undoable`.
 
+### 3.47 보호자 동의 메일 — NAVER Cloud Outbound Mailer(Q19) (2026-11-29, 미커밋)
+
+- 계획 `.omc/plans/guardian_mail_ncp.md`(오너 결정 D1~D8), API 사실 `.omc/research/ncp_outbound_mailer_facts.md`. 새 의존성 없음(내장 fetch·crypto).
+- 신규 `apps/api/src/infrastructure/notify/ncp/{ncpMailerConfig,ncpSignature,ncpMailClient}.ts`, `infrastructure/notify/guardianMailTemplates.ts`. `guardianNotifier.ts`에 `NcpOutboundMailerGuardianNotifier`·`GuardianNotifierSendError`·resolve `ncp` 분기(설정 오류 → Disabled + `guardian_notifier_config_invalid`).
+- env `GUARDIAN_NOTIFIER=ncp`, `NCP_ACCESS_KEY`, `NCP_SECRET_KEY`, `NCP_MAIL_SENDER_ADDRESS`, `NCP_MAIL_SENDER_NAME`(기본 수풀잉), `NCP_MAIL_API_URL`(https만). 운영 알림 4종 추가(`guardian_notifier_config_invalid`·`guardian_mail_rejected`·`guardian_receipt_failed` critical, `guardian_mail_failed` warn·10분 집계).
+- D3: 재발송·정보 수정은 발송 성공 뒤에만 새 토큰·정보 저장(서버 순서 변경만, 마이그레이션 없음). 처음 요청은 행을 먼저 만든 뒤 발송(학생당 pending 1건 확보 — 실패해도 그 토큰은 아무에게도 가지 않음).
+- 오너 할 일: NCP 가입·상품 신청·서브 계정 키, `groundmoyo.com` SPF/DKIM/DMARC, 테스트 발송, **개인정보처리방침 위탁 항목 시행 뒤에만 운영 `GUARDIAN_NOTIFIER=ncp`**(`docs/DEPLOYMENT.md` "보호자 동의 메일(NCP) 적용").
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

@@ -104,6 +104,8 @@ export interface HarnessOptions {
   webhook?: { secret?: string; keyFormat?: "utf8" | "hex" };
   /** 3-2 가짜 토스 옵션(빌링키 삭제 웹훅 흉내 등). */
   toss?: { onBillingKeyDeleted?: (billingKey: string) => void };
+  /** 보호자 안내 발송기 교체(예: fetch를 주입한 NCP 발송기). 기본은 RecordingNotifier(`h.notifier`). */
+  guardianNotifier?: GuardianNotifier;
   /** 3A Apple을 연다(테스트 루트·가짜 App Store·온라인 검사 끔). 기본 닫힘. */
   apple?: {
     acceptedEnvironments?: string;
@@ -179,7 +181,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     renewalsEnabled: options.renewalsEnabled ?? true,
     access: options.access ?? { cronSecret: TEST_CRON_SECRET, adminToken: TEST_ADMIN_TOKEN, adminUserIds: options.adminUserIds ?? [] },
     guardianRepo: store.guardianRepo,
-    notifier,
+    notifier: options.guardianNotifier ?? notifier,
     tossFactory,
     entitlement: createEntitlementService({ repo: store.entitlementRepo, clock }),
     clock,
