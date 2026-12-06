@@ -799,6 +799,7 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - `ncpMailClient.ts`: 수신자 `type: "TO"`, 성공 202 `{requestId, requestCount}`(`requestCount` → `count`), 오류는 `error.errorCode` 영문 코드만 남김(message·detail·fieldErrors 버림, 키와 겹치는 코드도 버림). 분류: Unauthorized/401·Forbidden/403 auth, NotFound/404·ResourceQuotaExceeded·그 밖 4xx rejected, ThrottlingExceeded/429·5xx server(재시도 가능 표시만 — 자동 재시도 없음). 옛 77xxx 표 제거. 타임아웃 10초·`redirect: "error"` 유지.
 - 문서: `docs/DEPLOYMENT.md` NCP 절(SENS, 진행 상태 표, serviceId 찾는 곳, `NCP_SENS_MANAGER`/`Execute/sendMessage`, DNS 완료, 401/403 점검 순서), `.env.example`, L1_BILLING Q19·처리 위탁 한 줄.
 - 오너 상태: NCP 사업자 가입·`groundmoyo.com` 도메인 인증(SPF `include:email.ncloud.com` 하이웍스와 합침, DKIM `ncpcompubkr._domainkey`, DMARC `p=none`) **완료(2026-11-30)**. 남은 일: 서브 계정 정책·키, SENS 콘솔에서 serviceId 확인, 로컬 env·본인 주소 테스트 발송(401이 계속되면 serviceId 인코딩 문제일 수 있음 — 개발자에게), 처리방침 위탁 행 시행, Render env + `GUARDIAN_NOTIFIER=ncp`.
+- **실발송 확인(2026-12-06, 커밋 34f6493 기준 코드 무수정)**: 서브 계정 키·serviceId 로컬 `.env` 설정 완료. 1차(12-04) 202 접수 후 Gmail 인증 정책 위반으로 발송실패 → 원인은 NCP 콘솔 도메인 관리의 SPF·DKIM "사용" 미설정. 켠 뒤 2차(12-06) 오너 Gmail 받은편지함 도착, SPF·DKIM·DMARC 모두 PASS. serviceId는 **인코딩 없이** 동작 확인(D3 확정). 202는 접수일 뿐 도착이 아니며 실패 사유는 콘솔 발송 내역에서만 보인다(`docs/DEPLOYMENT.md` NCP 4 "테스트 결과"). 남은 일: 앱 화면을 거친 실제 흐름 확인(링크·만료 시각·승인/거절 메일), 처리방침 위탁 행 시행, Render env.
 
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 

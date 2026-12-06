@@ -765,15 +765,16 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 - 동의 완료 메일이 실패해도 동의는 기록된다(응답 `revokeAvailable: false`) — 보호자에게 철회 링크가 가지 않았으므로 아래 "런북: 승인 메일 실패"로 오너가 처리한다(D5).
 - 타임아웃 10초, 리다이렉트는 따라가지 않는다. 서명 v2(`POST /mail/v2/services/{serviceId}/requests\n{timestamp ms}\n{accessKey}` → HMAC-SHA256 → Base64). serviceId는 문서 예시대로 **인코딩하지 않고** 요청 URL과 서명에 같은 문자열을 쓴다. 성공은 202 `{requestId, requestCount, createDateTime}`. 서버 시각이 NCP와 5분 이상 차이 나면 거부되니 Render 시각은 따로 건드리지 않는다.
 
-### 진행 상태 (2026-11-30)
+### 진행 상태 (2026-12-06)
 
 | 단계 | 상태 |
 |---|---|
 | NCP 사업자 계정 가입 | 완료 |
 | `groundmoyo.com` 도메인 인증(인증 토큰·SPF `include:email.ncloud.com`를 하이웍스 SPF와 합침·DKIM 호스트 `ncpcompubkr._domainkey`·DMARC `p=none`), DNS 검증 | **완료(2026-11-30)** |
-| 서브 계정·정책(`NCP_SENS_MANAGER` 또는 `Execute/sendMessage`)·API 키 | 남음 (아래 2) |
-| SENS 콘솔 프로젝트에서 메일 serviceId 확인 | 남음 (아래 1) |
-| 로컬 env 설정·본인 주소 테스트 발송 | 남음 (아래 4) |
+| 서브 계정·정책(`NCP_SENS_MANAGER` 또는 `Execute/sendMessage`)·API 키 | 완료 |
+| SENS 콘솔 프로젝트에서 메일 serviceId 확인 | 완료 (프로젝트 "supuling") |
+| 콘솔 도메인 관리에서 SPF·DKIM **"사용"** 켜기 | **완료(2026-12-06)** — 안 켜면 Gmail이 거부한다(아래 3) |
+| 로컬 env 설정·본인 주소 테스트 발송 | **완료(2026-12-06)** — Gmail 받은편지함, SPF·DKIM·DMARC 모두 PASS |
 | 개인정보처리방침 처리 위탁 행(NAVER Cloud) 시행 | 남음 ("운영 적용 조건") |
 | Render env + `GUARDIAN_NOTIFIER=ncp` | 남음 (아래 5) |
 
@@ -805,6 +806,7 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 - **DKIM**: 호스트 `ncpcompubkr._domainkey`(= `ncpcompubkr._domainkey.groundmoyo.com`) TXT, NCP가 준 공개키 그대로.
 - **DMARC**: `_dmarc.groundmoyo.com` TXT `p=none`. 1~2주 보고서·테스트 결과를 본 뒤 `p=quarantine`으로 올린다(하이웍스 메일에도 영향 — 올리기 전에 하이웍스 발송도 SPF/DKIM PASS인지 확인).
 - NCP 콘솔 인증 상태 완료, DNS 검증 완료.
+- **콘솔에서 SPF·DKIM을 "사용"으로 켜야 한다(2026-12-06 확인).** SENS > Mail > 도메인 관리 > `groundmoyo.com` 펼치기 > "SPF / DKIM 인증"에서 두 줄 모두 "사용 중"이어야 한다. 도메인 인증·DNS가 다 맞아도 이게 꺼져 있으면 NCP가 DKIM 서명 없이 보내고, Gmail이 거부한다. 이때 API는 202로 접수되지만 콘솔 발송 내역은 **발송실패**, 실패 사유는 `Email rejected due to authentication policy violation (SPF, DKIM, DMARC).`로 나온다(2026-12-04 첫 테스트에서 실제 발생).
 
 ### 4. 테스트 발송 (오너, 로컬)
 
@@ -815,6 +817,14 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 5. 메일의 버튼과 원문 주소가 모두 열리는지, 만료 시각이 한국 시간으로 맞는지 본다. 승인까지 해서 동의 완료 메일(철회 링크)도 받는다. 거절 메일은 다른 테스트 계정으로 확인한다.
 6. 끝나면 로컬 `.env`에서 키를 지우거나 그대로 로컬에만 둔다.
 
+#### 테스트 결과 (2026-12-06)
+
+- 일회성 스크립트로 같은 발송 코드(`createNcpMailClient` + 동의 요청 메일 양식, 제목 앞 `[테스트]`, 링크는 동작하지 않는 예시 주소)를 오너 본인 Gmail로 보냈다. DB 기록 없음.
+- 1차(12-04): 202 접수 → 콘솔 **발송실패**(인증 정책 위반). 원인은 콘솔 SPF·DKIM "사용" 미설정(위 3).
+- 2차(12-06, SPF·DKIM "사용" 켠 뒤): 202 접수 → Gmail **받은편지함** 도착, "원본 보기" `SPF: PASS`·`DKIM: PASS`·`DMARC: PASS`.
+- 확인 포인트: **202 접수는 도착을 뜻하지 않는다** — 실패는 콘솔 SENS > Mail > 발송 내역(요청별 목록 → 메일별 목록보기 → 발송 실패 사유)에서만 보인다. 앱은 접수까지만 알 수 있다.
+- 남은 확인: 앱 화면을 거친 실제 흐름(위 3·5 — 버튼 링크·만료 시각·승인/거절 메일).
+
 #### 401/403이 나올 때 (`auth:Unauthorized`·`auth:Forbidden`)
 
 순서대로 확인한다.
@@ -822,7 +832,7 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 1. **키**: `NCP_ACCESS_KEY`·`NCP_SECRET_KEY`가 같은 서브 계정의 한 쌍인지, 앞뒤 공백·줄바꿈이 섞이지 않았는지, 키가 활성 상태인지. 서버 시각이 5분 이상 틀리지 않은지.
 2. **serviceId**: `NCP_MAIL_SERVICE_ID`가 SENS 콘솔 프로젝트의 **메일** serviceId(`ncp:mail:…`)인지(SMS·푸시 serviceId 아님), 키를 만든 계정의 프로젝트인지.
 3. **정책**: 서브 계정에 `NCP_SENS_MANAGER`(또는 `Execute/sendMessage` 커스텀 정책)가 붙어 있는지. 403 `Forbidden`은 대개 serviceId 권한 문제다.
-4. 위가 모두 맞는데도 **401이 계속되면** serviceId의 콜론(`:`)을 URL 인코딩해야 하는 경우일 수 있다(문서에 인코딩 여부가 없어 코드는 문서 예시대로 인코딩하지 않는다). 직접 바꾸지 말고 로그의 `code`·시각을 적어 **개발자에게 알린다**.
+4. serviceId 인코딩은 원인이 아니다 — 2026-12-04·12-06 실발송에서 **인코딩하지 않은 serviceId로 202 접수가 확인됐다**. 위가 모두 맞는데도 401이 계속되면 로그의 `code`·시각을 적어 **개발자에게 알린다**.
 
 ### 5. 운영 적용 (오너 — "운영 적용 조건"을 만족한 뒤)
 
