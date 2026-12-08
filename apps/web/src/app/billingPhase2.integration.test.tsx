@@ -585,10 +585,32 @@ describe("결제 Phase 2 — 웹 통합", () => {
       vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue(RETRY_PREVIEW);
       renderApp(["/billing/subscribe"]);
       expect(
-        await screen.findByRole("heading", { level: 1, name: "결제를 다시 시도해 주세요" }),
+        await screen.findByRole("heading", { level: 3, name: "결제를 다시 시도해 주세요" }),
       ).toBeInTheDocument();
       expect(screen.getByText("신한 ****123*")).toBeInTheDocument();
     }
+
+    it("재결제 화면은 checkout과 같은 틀: h1 '구독 결제' > h2 '구독 관리' > [현재 플랜 h3, 재결제 카드 h3] 같은 2열(DOM 순서)", async () => {
+      await openRetry();
+      expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual(["구독 결제"]);
+      expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["구독 관리"]);
+      expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
+        "현재 플랜",
+        "결제를 다시 시도해 주세요",
+      ]);
+      const retryCard = screen.getByRole("region", { name: "결제를 다시 시도해 주세요" });
+      const plan = screen.getByRole("heading", { level: 3, name: "현재 플랜" }).closest("section");
+      const grid = retryCard.parentElement;
+      expect(plan?.parentElement).toBe(grid);
+      expect(grid).toHaveClass("grid", "grid-cols-1", "lg:grid-cols-[minmax(0,424fr)_minmax(0,600fr)]");
+      expect(Array.from(grid?.children ?? [])).toEqual([plan, retryCard]);
+      expect(retryCard).toHaveClass("max-w-[600px]");
+      // 섹션 제목은 2열 바로 앞, checkout과 같은 폭 묶음(600 → lg 1040).
+      const section = screen.getByRole("region", { name: "구독 관리" });
+      expect(grid?.previousElementSibling).toBe(screen.getByRole("heading", { level: 2, name: "구독 관리" }));
+      expect(grid?.parentElement).toBe(section);
+      expect(section).toHaveClass("max-w-[600px]", "lg:max-w-[1040px]", "gap-3");
+    });
 
     it("재결제 성공: 동의 재사용({}) → 성공 모달", async () => {
       vi.mocked(billing.retryCheckout).mockResolvedValue({
@@ -1071,7 +1093,7 @@ describe("구독 결제 Figma 정합(BILL-3A `504:968` / 3B `504:1562`, `/billin
     );
   });
 
-  it("다른 단계(연령·보호자 입력)도 같은 '‹ 설정' 헤더, 각 카드 제목이 유일한 h1이고 현재 플랜 카드는 없다", async () => {
+  it("연령 단계도 같은 '‹ 설정' 헤더, 카드 제목이 유일한 h1이고 현재 플랜 카드는 없다", async () => {
     startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
     vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue({
       ...OPEN_PREVIEW,
@@ -1086,7 +1108,7 @@ describe("구독 결제 Figma 정합(BILL-3A `504:968` / 3B `504:1562`, `/billin
     expect(screen.queryByRole("heading", { name: "현재 플랜" })).not.toBeInTheDocument();
   });
 
-  it("보호자 입력(5A) 단계도 '‹ 설정' 헤더 + h1 하나", async () => {
+  it("보호자 입력(5A): '‹ 설정' 헤더 + h1 '보호자 동의' > h2 '보호자 동의 요청'(폭 560) > 카드 h3, 카드는 연녹 토큰·입력칸 흰색", async () => {
     startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
     vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue({
       ...OPEN_PREVIEW,
@@ -1094,9 +1116,26 @@ describe("구독 결제 Figma 정합(BILL-3A `504:968` / 3B `504:1562`, `/billin
       ageDeclaration: "minor_under_19",
     });
     renderApp(["/billing/subscribe"]);
-    await screen.findByRole("heading", { level: 1, name: "보호자 동의를 요청해 주세요" });
-    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    const cardTitle = await screen.findByRole("heading", { level: 3, name: "보호자 동의를 요청해 주세요" });
+    expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual(["보호자 동의"]);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveClass("text-[28px]", "leading-[34px]", "font-bold");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
+      "보호자 동의 요청",
+    ]);
     expectBackHeaderWithoutTabs();
     expect(screen.queryByRole("heading", { name: "현재 플랜" })).not.toBeInTheDocument();
+
+    const section = screen.getByRole("region", { name: "보호자 동의 요청" });
+    expect(section).toHaveClass("w-full", "max-w-[560px]", "gap-3");
+    const card = screen.getByRole("region", { name: "보호자 동의를 요청해 주세요" });
+    expect(card.parentElement).toBe(section);
+    expect(card).toContainElement(cardTitle);
+    expect(card).toHaveClass("bg-fill-light-green");
+    expect(card).not.toHaveClass("bg-bg-elevated");
+    // 입력칸은 흰 표면(연녹 카드 위에서 구분된다).
+    expect(screen.getByLabelText("보호자 이름").parentElement).toHaveClass("bg-bg-elevated");
+    // 관계 선택은 흰 카드형(chip) 라디오, 터치 44px.
+    const relation = screen.getByRole("radio", { name: "모" }).nextElementSibling;
+    expect(relation).toHaveClass("bg-bg-elevated", "rounded-[8px]", "min-h-11");
   });
 });

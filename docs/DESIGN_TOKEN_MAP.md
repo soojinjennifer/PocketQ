@@ -42,6 +42,7 @@
 | (Figma azure 14%, DS 밖 변수) | `#007aff24` | `--color-plan-summary-basic` | 신규. 2026-12-08 오너 결정 — 설정 Plan Summary 상자 배경, 구독 계열 BILL-10C/10D/10E(`507:3381`). Tailwind `bg-plan-summary-basic`. 설정 플랜 요약 전용(§5 `#007AFF` 금지의 예외 — 이 토큰으로만 쓴다) |
 | (Figma 변수 미연결) | `#ebf6f2` | `--color-plan-summary-free` | 신규. 2026-12-08 오너 결정 — 설정 Plan Summary 상자 배경, 무료 운영·체험 BILL-10A(`494:491`). `bg-plan-summary-free` |
 | (Figma 변수 미연결) | `#f8e6e2` | `--color-plan-summary-ended` | 신규. 2026-12-08 오너 결정 — 설정 Plan Summary 상자 배경, 이용 종료 BILL-10B(`507:2958`). `bg-plan-summary-ended` |
+| `light green` | `#9ebcb42e` (rgba(158,188,180,0.18)) | `--color-fill-light-green` | 신규. 2026-12-08 오너 결정(Q-2) — 보호자 정보 입력 카드 배경 BILL-5A `Guardian Form`(`507:3071`). Tailwind `bg-fill-light-green`(`PanelCard tone="light-green"`). 흰 입력칸·흰 관계 카드가 카드와 구분된다(D-2 해소). 보호자 정보 입력 카드 전용 |
 | `glass/fill` | `#fbfaf6f5` | `--color-glass-fill` | — |
 | `glass/border` | `#ffffffd9` | `--color-glass-border` | — |
 | `kakao/yellow` | `#fee500` | `--color-kakao-bg` | 신규 (소셜 로그인 전용) |

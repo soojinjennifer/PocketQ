@@ -404,7 +404,8 @@ describe("결제 3A — 미성년 Apple 구독자 보호자 동의 안내(W4)", 
     expectNoTossButtons();
 
     fireEvent.click(within(plan).getByRole("button", { name: "보호자 동의 요청하기" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "보호자 동의를 요청해 주세요" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 3, name: "보호자 동의를 요청해 주세요" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "보호자 동의" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/billing/subscribe");
   });
 

@@ -7,7 +7,7 @@ import { TextField } from "../../shared/ui/input/TextField";
 import { InlineAlert } from "../../shared/ui/inline-alert/InlineAlert";
 import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
 import { billingErrorMessage } from "./billingErrors";
-import { CENTERED_PILL, FLOW_CARD, FOOTNOTE_LABEL } from "../../shared/ui/page-shell/layoutStyles";
+import { CENTERED_PILL, FOOTNOTE_LABEL } from "../../shared/ui/page-shell/layoutStyles";
 
 const RELATIONS: readonly ChoiceOption<GuardianRelation>[] = [
   { value: "father", title: "부" },
@@ -23,7 +23,11 @@ interface GuardianRequestFormProps {
   onCancel?: () => void;
 }
 
-/** 보호자 정보 입력(Figma `507:3062` BILL-5A, L1 §4.5 2단계). 카드 하나 안에 모든 요소. 연락처는 이메일(Q19), 형식 오류는 칸을 떠난 뒤에. */
+/**
+ * 보호자 정보 입력(Figma `507:3062` BILL-5A `Guardian Form` `507:3071`, L1 §4.5 2단계). 카드 하나 안에 모든 요소. 연락처는 이메일(Q19),
+ * 형식 오류는 칸을 떠난 뒤에. 페이지 틀(`TitledPage` "보호자 동의" > "보호자 동의 요청")이 폭(560)을 정하고 카드는 `w-full`,
+ * 배경은 연녹 `light green` 토큰, 카드 제목은 `<h3>`.
+ */
 export function GuardianRequestForm({ onSubmit, onCancel }: GuardianRequestFormProps) {
   const titleId = useId();
   const relationLabelId = useId();
@@ -54,7 +58,7 @@ export function GuardianRequestForm({ onSubmit, onCancel }: GuardianRequestFormP
   };
 
   return (
-    <PanelCard variant="form" as="section" aria-labelledby={titleId} className={FLOW_CARD}>
+    <PanelCard variant="form" tone="light-green" as="section" aria-labelledby={titleId}>
       <form
         className="flex flex-col gap-4"
         aria-labelledby={titleId}
@@ -62,6 +66,7 @@ export function GuardianRequestForm({ onSubmit, onCancel }: GuardianRequestFormP
       >
         <ScreenTitle
           id={titleId}
+          as="h3"
           title="보호자 동의를 요청해 주세요"
           description="만 19세 미만은 결제 전에 보호자(법정대리인)의 동의가 필요해요. 입력한 이메일로 동의 링크를 보내요."
         />
@@ -80,7 +85,7 @@ export function GuardianRequestForm({ onSubmit, onCancel }: GuardianRequestFormP
             관계
           </p>
           <ChoiceGroup
-            variant="pill"
+            variant="chip"
             labelledBy={relationLabelId}
             options={RELATIONS}
             value={relation}

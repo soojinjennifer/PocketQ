@@ -243,6 +243,19 @@ describe("결제 Phase 3-1 — 구독 관리(/billing/manage)", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "구독 결제" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "구독 관리" })).toBeInTheDocument();
+    // 공통 틀(TitledPage): h1 하나 > h2 섹션 제목 하나(폭 1040) > 카드 h3 두 개, 알림 status는 틀 밖 형제.
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["구독 관리"]);
+    expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      "현재 플랜",
+      "결제내역",
+    ]);
+    const manageSection = screen.getByRole("region", { name: "구독 관리" });
+    expect(manageSection).toHaveClass("w-full", "max-w-[1040px]", "gap-3");
+    expect(manageSection).toContainElement(screen.getByRole("heading", { level: 3, name: "현재 플랜" }));
+    const status = manageSection.parentElement?.nextElementSibling;
+    expect(status).toHaveAttribute("role", "status");
+    expect(manageSection).not.toContainElement(status as HTMLElement);
     expect(screen.getByRole("link", { name: "설정" })).toHaveAttribute("href", "/settings");
     // NavTabBar 없음(DN-1).
     expect(screen.queryByRole("link", { name: "문제풀기" })).not.toBeInTheDocument();
@@ -804,6 +817,12 @@ describe("결제 Phase 3-1 — 결제 내역·청구서(/billing/payments)", () 
 
     expect(await screen.findByRole("heading", { level: 1, name: "결제 내역·청구서" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "설정" })).toHaveAttribute("href", "/settings");
+    // 공통 틀(TitledPage): h1 하나 > h2 "결제 내역"(폭 720, 표와 같은 폭) > 표.
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["결제 내역"]);
+    const historySection = screen.getByRole("region", { name: "결제 내역" });
+    expect(historySection).toHaveClass("w-full", "max-w-[720px]", "gap-3");
+    expect(historySection).toContainElement(screen.getByRole("table", { name: "결제 내역·청구서" }));
     const table = screen.getByRole("table", { name: "결제 내역·청구서" });
     expect(within(table).getAllByRole("row")).toHaveLength(3);
     expect(within(table).getByText("실패")).toBeInTheDocument();

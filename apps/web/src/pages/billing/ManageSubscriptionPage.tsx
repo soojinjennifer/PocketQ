@@ -6,12 +6,13 @@ import { ManageStatusView } from "../../features/billing/ManageStatusView";
 import { RecentPaymentsCard } from "../../features/billing/RecentPaymentsCard";
 import { useManageSubscription } from "../../features/billing/useManageSubscription";
 import { AppPageShell } from "../../shared/ui/page-shell/AppPageShell";
-import { PAGE_STACK, TITLE3, TWO_COLUMN_EQUAL, WIDE_CONTENT } from "../../shared/ui/page-shell/layoutStyles";
-import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
+import { TWO_COLUMN_EQUAL } from "../../shared/ui/page-shell/layoutStyles";
+import { TitledPage } from "../../shared/ui/page-shell/TitledPage";
 
 /**
  * `/billing/manage`(BILL-8A `507:3480` / 8B `491:398` / 8C `491:446` / 8D `491:487` / 8E `513:822` / 8F `513:874`). 조립만 한다 —
- * 상태·동작은 `useManageSubscription`, 상태별 표시는 `deriveManageView`. 헤더는 로고 + "설정" 뒤로 가기(DN-1), 제목 Title 1 가운데.
+ * 상태·동작은 `useManageSubscription`, 상태별 표시는 `deriveManageView`. 헤더는 로고 + "설정" 뒤로 가기(DN-1), 본문은 공통 틀
+ * `TitledPage`(h1 "구독 결제" > h2 "구독 관리" > 카드 `<h3>`). 알림용 `role="status"`는 틀 밖 형제(DOM 순서 불변).
  */
 export function ManageSubscriptionPage() {
   const manage = useManageSubscription();
@@ -50,10 +51,8 @@ export function ManageSubscriptionPage() {
       }
     >
       {pageState.kind === "ready" ? (
-        <div className={PAGE_STACK}>
-          <ScreenTitle size="title1" align="center" title="구독 결제" />
-          <div className={`${WIDE_CONTENT} flex flex-col gap-3`}>
-            <h2 className={TITLE3}>구독 관리</h2>
+        <>
+          <TitledPage title="구독 결제" sectionTitle="구독 관리" width="wide">
             <div className={TWO_COLUMN_EQUAL}>
               <CurrentPlanCard
                 rows={pageState.view.planRows}
@@ -72,11 +71,11 @@ export function ManageSubscriptionPage() {
                 footnote={pageState.view.paymentsFootnote}
               />
             </div>
-          </div>
+          </TitledPage>
           <p role="status" className="sr-only">
             {manage.announcement ?? ""}
           </p>
-        </div>
+        </>
       ) : pageState.kind === "error" ? (
         <ManageStatusView kind="error" message={pageState.message} onRetry={() => void manage.reload()} />
       ) : (

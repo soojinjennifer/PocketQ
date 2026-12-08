@@ -17,8 +17,11 @@ interface ChoiceGroupProps<V extends string> {
   /** null이면 아무것도 고르지 않은 상태(미리 선택 없음, L1 §4.5). */
   value: V | null;
   onChange: (value: V) => void;
-  /** card: 연령 선택(Figma Grade Card `35:35`, 연령 확인 `517:1209`), pill: 보호자 관계(`507:3062`). */
-  variant: "card" | "pill";
+  /**
+   * card: 연령 선택(Figma Grade Card `35:35`, 연령 확인 `517:1209`), pill: FilterPill 모양(둥근 pill),
+   * chip: 보호자 관계(BILL-5A `507:3062` — 흰 작은 Grade Card: `radius 8`·`px 10`·`Elevation/Card` 그림자).
+   */
+  variant: "card" | "pill" | "chip";
   disabled?: boolean;
 }
 
@@ -34,11 +37,15 @@ const PEER_FOCUS =
 const OPTION_STYLES: Record<ChoiceGroupProps<string>["variant"], string> = {
   card: `bg-bg-elevated flex h-[84px] flex-1 flex-col items-center justify-center gap-[3px] rounded-[16px] px-2.5 py-5 ${ELEVATED_CARD_SHADOW} ${SELECTED_RING} ${PEER_FOCUS}`,
   pill: `${FILTER_PILL_SHAPE} min-h-11 bg-bg-elevated text-label-secondary peer-checked:bg-brand peer-checked:text-label-on-dark ${PEER_FOCUS}`,
+  // Figma Grade Card(`507:3080`): 글자 16 Regular `label/primary`, "부"·"모" 폭 46 → `min-w-[46px]`. 높이 34는 터치 44px 미달 →
+  // `min-h-11` 유지(메모 `492:491` 결정). 선택 색은 pill과 같다(D-3: Figma 선택 상태 없음).
+  chip: `inline-flex shrink-0 items-center justify-center min-h-11 min-w-[46px] rounded-[8px] px-2.5 text-[16px] font-normal bg-bg-elevated text-label-primary ${ELEVATED_CARD_SHADOW} peer-checked:bg-brand peer-checked:text-label-on-dark ${PEER_FOCUS}`,
 };
 
 const GROUP_STYLES: Record<ChoiceGroupProps<string>["variant"], string> = {
   card: "flex flex-col gap-4 sm:flex-row",
   pill: "flex flex-wrap gap-2",
+  chip: "flex flex-wrap gap-2",
 };
 
 export function ChoiceGroup<V extends string>({

@@ -30,7 +30,7 @@ export const INLINE_LINK_TOUCH = "inline-flex min-h-11 items-center -my-3";
 
 /**
  * Title 1 가운데 제목이 있는 페이지 본문 묶음 — 제목·콘텐츠를 가운데 세로로 쌓고 Figma Body `gap 24`
- * (구독 결제 BILL-8A·결제 내역 BILL-11·설정 BILL-10A~E).
+ * (구독 결제 BILL-3A/3B·8A·보호자 동의 5A·결제 내역 BILL-11·설정 BILL-10A~E). 페이지 파일에서 직접 쓰지 않고 `TitledPage`를 쓴다(설정 제외).
  */
 export const PAGE_STACK = "flex w-full flex-col items-center gap-6";
 
@@ -56,7 +56,18 @@ export const CHECKOUT_PAGE_CONTENT = "w-full max-w-[600px] lg:max-w-[1040px]";
 export const PLAN_CHECKOUT_COLUMNS =
   "grid w-full grid-cols-1 gap-4 lg:grid-cols-[minmax(0,424fr)_minmax(0,600fr)] lg:items-start";
 
-/** Title 3(20/25 590) primary — 화면 안 섹션 제목(구독 결제 "구독 관리" `<h2>`). */
+/**
+ * 결제 내역·청구서(BILL-11 `494:841`) 콘텐츠 폭 — Figma History Card `494:854` 720 실측(기존 `PaymentHistoryList` 값 이동).
+ */
+export const HISTORY_CONTENT = "w-full max-w-[720px]";
+
+/**
+ * 섹션 제목(Title 3 `<h2>`) → 콘텐츠 간격 12px(Figma 3A·8A `Cards` y 37 − 25). Q-15 오너 결정(2026-12-08): 5A·11도 12로 통일
+ * (Figma 5A·11의 24는 섹션 제목이 Body 직속이라 생긴 값 — Figma 수정 요청).
+ */
+export const SECTION_GAP = "gap-3";
+
+/** Title 3(20/25 590) primary — 화면 안 섹션 제목(구독 결제 "구독 관리" `<h2>`). `TitledPage` 안에서만 쓴다. */
 export const TITLE3 = "text-label-primary text-[20px] leading-[25px] font-[590]";
 
 /** Footnote(13/18 Regular) secondary — 카드 아래 안내 문구(BILL-8D·BILL-11). */

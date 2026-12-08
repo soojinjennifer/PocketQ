@@ -61,6 +61,9 @@
   --color-plan-summary-basic: #007aff24;
   --color-plan-summary-free: #ebf6f2;
   --color-plan-summary-ended: #f8e6e2;
+  /* (2026-12-08 오너 결정 Q-2) BILL-5A `Guardian Form` `507:3071` Figma 변수 `light green`(rgba(158,188,180,0.18)).
+     보호자 정보 입력 카드 전용 — 흰 입력칸·흰 관계 카드가 카드 위에서 구분된다(D-2 해소). */
+  --color-fill-light-green: #9ebcb42e;
   --color-glass-fill: #fbfaf6f5;
   --color-glass-border: #ffffffd9;
 
