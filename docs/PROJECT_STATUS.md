@@ -801,6 +801,13 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - 오너 상태: NCP 사업자 가입·`groundmoyo.com` 도메인 인증(SPF `include:email.ncloud.com` 하이웍스와 합침, DKIM `ncpcompubkr._domainkey`, DMARC `p=none`) **완료(2026-11-30)**. 남은 일: 서브 계정 정책·키, SENS 콘솔에서 serviceId 확인, 로컬 env·본인 주소 테스트 발송(401이 계속되면 serviceId 인코딩 문제일 수 있음 — 개발자에게), 처리방침 위탁 행 시행, Render env + `GUARDIAN_NOTIFIER=ncp`.
 - **실발송 확인(2026-12-06, 커밋 34f6493 기준 코드 무수정)**: 서브 계정 키·serviceId 로컬 `.env` 설정 완료. 1차(12-04) 202 접수 후 Gmail 인증 정책 위반으로 발송실패 → 원인은 NCP 콘솔 도메인 관리의 SPF·DKIM "사용" 미설정. 켠 뒤 2차(12-06) 오너 Gmail 받은편지함 도착, SPF·DKIM·DMARC 모두 PASS. serviceId는 **인코딩 없이** 동작 확인(D3 확정). 202는 접수일 뿐 도착이 아니며 실패 사유는 콘솔 발송 내역에서만 보인다(`docs/DEPLOYMENT.md` NCP 4 "테스트 결과"). 남은 일: 앱 화면을 거친 실제 흐름 확인(링크·만료 시각·승인/거절 메일), 처리방침 위탁 행 시행, Render env.
 
+### 3.49 결제 Figma 정합 S2 — 보호자 동의 서버 필드 + 승인 직후 1회 철회 토큰 (2026-12-09, 미커밋)
+
+- 계획: `.omc/plans/billing_figma_alignment.md` §6.6·§6.7. 마이그레이션 없음(기존 컬럼 `guardian_relation`·`created_at`·`last_sent_at`·`decided_at`·`revoked_at`).
+- 응답 필드: 요청·현재 동의 `relation`·`requestedAt`, 보호자 조회 `decidedAt`·`revokedAt`, 결정 `decidedAt`, 철회 `revokedAt`. 결정·철회 뒤 행을 다시 읽어 시각을 채운다(읽기 실패 시 서버 시계).
+- 오너 결정 Q-16 = A안(2026-12-08): 승인 응답에만 `revokeToken`(메일과 같은 철회 토큰, 승인 처리 때 만든 평문을 그대로 재사용, DB엔 해시만). 거절·재조회·철회 응답에는 없고, 동의 토큰으로 철회하는 권한은 없다. L1 §4.5·§8 한 줄 개정, `docs/API_SPEC.md` 갱신. L0 `PRD_WHYMATH.md` BILL-11("보호자는 동의를 철회할 수 있다")과 충돌 없음. `docs/DEPLOYMENT.md` 변경 없음.
+- 테스트: API 보호자 라우트·NCP 라우트 테스트 확장(새 필드, 승인 응답에만 토큰, console·알림 누출 없음), 웹 `shared/api/guardianConsent.test.ts` 신규. 화면 표시는 S3(5B 팝업)·S4(6A~6D)에서.
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

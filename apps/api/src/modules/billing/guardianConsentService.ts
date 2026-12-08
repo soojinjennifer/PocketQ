@@ -22,10 +22,10 @@ import { generateLinkToken, isLinkTokenShape, sha256Hex } from "./tokens";
 
 /**
  * 만 19세 미만 보호자(법정대리인) 동의(L1_BILLING §4.5, 계획 Q-O4·Q-O5·F11).
- * - 토큰: randomBytes(32) base64url, sha256 해시만 저장, 유효 7일. 링크 원문은 발송기로만 나간다(응답·로그 금지).
+ * - 토큰: randomBytes(32) base64url, sha256 해시만 저장, 유효 7일. 동의 링크 원문은 발송기로만 나간다(응답·로그 금지). 철회 토큰 원문은 발송기와 승인 응답(revokeToken, 1회)으로만 나간다(로그 금지).
  * - 재발송: 60초 쿨다운, KST 하루 5회(초과 429). pending이 있으면 정보 수정 + 토큰 재발급 — 발송 성공 뒤에만 저장해
  *   성공하면 이전 링크 무효, 실패하면 이전 링크 유지(오너 D3).
- * - 보호자 이름 재입력 대조(공백 정규화), 5회 실패 시 링크 만료. 철회 링크는 동의 완료 안내로만 보낸다.
+ * - 보호자 이름 재입력 대조(공백 정규화), 5회 실패 시 링크 만료. 철회 링크는 동의 완료 안내 메일과 승인 응답에서만 준다(조회·재결정으로는 다시 얻을 수 없음).
  */
 
 export const GUARDIAN_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -123,6 +123,8 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
             contactMasked: approved.guardianContactMasked,
             expiresAt: null,
             resendAvailableAt: null,
+            relation: approved.guardianRelation,
+            requestedAt: null,
           },
         };
       }
@@ -217,6 +219,8 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
           contactMasked: record.guardianContactMasked,
           expiresAt: expiresAt.toISOString(),
           resendAvailableAt: new Date(now.getTime() + GUARDIAN_RESEND_COOLDOWN_MS).toISOString(),
+          relation: record.guardianRelation,
+          requestedAt: now.toISOString(),
         },
       };
     },
@@ -234,6 +238,8 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
         status,
         guardianNameMasked: maskName(latest.guardianName),
         ...(latest.guardianContactMasked ? { contactMasked: latest.guardianContactMasked } : {}),
+        relation: latest.guardianRelation,
+        requestedAt: (latest.lastSentAt ?? latest.createdAt).toISOString(),
         ...(latest.decidedAt ? { decidedAt: latest.decidedAt.toISOString() } : {}),
         ...(status === "pending" ? { expiresAt: latest.tokenExpiresAt.toISOString() } : {}),
         ...(status === "pending" && latest.lastSentAt
@@ -265,6 +271,8 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
         termsVersion: record.termsVersion ?? gate.settings.paidTermsVersion,
         minorContractNotice: GUARDIAN_MINOR_CONTRACT_NOTICE,
         guardianNameMasked: maskName(record.guardianName),
+        ...(record.decidedAt ? { decidedAt: record.decidedAt.toISOString() } : {}),
+        ...(record.status === "revoked" && record.revokedAt ? { revokedAt: record.revokedAt.toISOString() } : {}),
       };
     },
 
@@ -318,7 +326,11 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
           alertMailFailure(error, "declined_receipt");
         }
       }
-      return { state, revokeAvailable: revokeToken !== null && sent };
+      // RPC는 시각을 돌려주지 않아 다시 읽는다. 읽기가 실패해도 결정은 이미 적용됐으므로 응답 시각으로 대신한다.
+      const decidedRecord = await guardianRepo.findByTokenHash(record.tokenHash).catch(() => null);
+      const decidedAt = (decidedRecord?.decidedAt ?? clock()).toISOString();
+      // 철회 토큰 평문은 이 승인 응답에만 한 번 실린다(Q-16 A안) — 저장소엔 해시만, 메일 링크와 같은 값. 로그·알림에는 넣지 않는다.
+      return { state, revokeAvailable: revokeToken !== null && sent, decidedAt, ...(revokeToken ? { revokeToken } : {}) };
     },
 
     async revoke(token, meta) {
@@ -328,9 +340,11 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
         if (result.status === null) throw TOKEN_INVALID();
         throw new AppError("conflict", result.status === "revoked" ? "이미 철회된 동의예요." : "철회할 수 없는 상태예요.", 409, { state: result.status });
       }
+      const revokedRecord = await guardianRepo.findByRevokeHash(sha256Hex(token)).catch(() => null);
       return {
         state: "revoked",
         provider: result.provider,
+        revokedAt: (revokedRecord?.revokedAt ?? clock()).toISOString(),
         ...(result.subscriptionStatus === "cancel_scheduled" && result.currentPeriodEnd
           ? { usableUntil: result.currentPeriodEnd.toISOString() }
           : {}),

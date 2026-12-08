@@ -636,6 +636,10 @@ export interface GuardianConsentRequestResponse {
   expiresAt: string | null;
   /** 다시 보내기를 누를 수 있는 시각(60초 쿨다운). */
   resendAvailableAt: string | null;
+  /** 학생이 입력한 보호자 관계 코드(마스킹 대상 아님). */
+  relation: GuardianRelation | null;
+  /** pending일 때 이번 발송 시각(= 요청 일시). approved 재사용이면 null. */
+  requestedAt: string | null;
 }
 
 /** `GET /api/billing/guardian-consents/current` */
@@ -646,6 +650,10 @@ export interface GuardianConsentCurrentResponse {
   decidedAt?: string;
   expiresAt?: string;
   resendAvailableAt?: string;
+  /** 보호자 관계 코드. */
+  relation?: GuardianRelation;
+  /** 요청 일시 = 마지막 발송 시각(없으면 생성 시각). 다시 보내면 갱신된다. */
+  requestedAt?: string;
 }
 
 /** `POST /api/billing/checkout/start` — 금액은 보내지 않는다(보내도 무시). */
@@ -707,6 +715,10 @@ export interface GuardianConsentView {
   termsVersion: string;
   minorContractNotice: string;
   guardianNameMasked: string;
+  /** approved·declined·revoked일 때 결정 시각. */
+  decidedAt?: string;
+  /** revoked일 때 철회 시각. */
+  revokedAt?: string;
 }
 
 /** `POST /api/guardian-consents/:token/decision` */
@@ -718,8 +730,15 @@ export interface GuardianDecisionRequest {
 
 export interface GuardianDecisionResponse {
   state: "approved" | "declined";
-  /** 철회 링크를 동의 완료 메일로 보냈는지. 링크 원문은 응답에 넣지 않는다. */
+  /** 철회 링크를 동의 완료 메일로 보냈는지("철회 가능 여부"가 아님). 철회 토큰 원문은 승인 응답의 revokeToken에만 한 번 싣는다(Q-16 A안). */
   revokeAvailable: boolean;
+  /** 결정 시각. */
+  decidedAt: string;
+  /**
+   * 승인 응답에만, 한 번 — 동의 완료 메일과 같은 철회 토큰(Q-16 A안). 거절·재조회 응답에는 없다.
+   * 브라우저 메모리에만 두고 URL·storage·로그에 남기지 않는다.
+   */
+  revokeToken?: string;
 }
 
 /** `POST /api/guardian-consents/:token/revoke` — 여기서 :token은 동의 토큰이 아니라 철회 토큰이다. */
@@ -729,6 +748,8 @@ export interface GuardianRevokeResponse {
   provider: BillingProvider | null;
   /** 토스 구독이 해지 예약으로 바뀌었으면 이용 가능 종료 시각. */
   usableUntil?: string;
+  /** 철회 시각. */
+  revokedAt: string;
 }
 
 // ───────────────────────────────────────────────────────────────────────────

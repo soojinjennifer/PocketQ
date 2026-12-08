@@ -472,6 +472,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
       vi.mocked(guardianApi.decideGuardianConsent).mockResolvedValue({
         state: "approved",
         revokeAvailable: true,
+        decidedAt: "2026-12-30T01:20:00.000Z",
       });
 
       renderApp(["/guardian-consent/tok-123"]);
@@ -543,6 +544,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
         state: "revoked",
         provider: "toss",
         usableUntil: "2027-01-29T15:00:00.000Z",
+        revokedAt: "2026-12-30T01:30:00.000Z",
       });
 
       renderApp(["/guardian-consent/revoke/rv-1"]);

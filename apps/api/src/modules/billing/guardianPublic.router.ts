@@ -14,8 +14,8 @@ export const GUARDIAN_PUBLIC_RATE_LIMIT = { max: 20, windowMs: 10 * 60 * 1000 } 
  * 보호자 공개 API(로그인 없음, 토큰 = 권한, L1 §4.5·§8).
  * 체인: no-store 헤더 → IP rate limit(20회/10분) → requireBillingOpenPublic(닫힘 404) → validate → handler.
  * - `GET /guardian-consents/:token`, `POST /guardian-consents/:token/decision`의 :token은 **동의 토큰**
- * - `POST /guardian-consents/:token/revoke`의 :token은 **철회 토큰**(동의 완료 안내 메일로만 받는다)
- * 응답에 보호자·학생 전체 이메일, 토큰 원문을 넣지 않는다. 캐시·Referer로 토큰이 새지 않도록 헤더를 건다.
+ * - `POST /guardian-consents/:token/revoke`의 :token은 **철회 토큰**(동의 완료 안내 메일 링크, 또는 승인 응답의 revokeToken으로 한 번 받는다 — Q-16 A안)
+ * 응답에 보호자·학생 전체 이메일, 동의 토큰 원문을 넣지 않는다(예외: 승인 응답의 철회 토큰 1회). 캐시·Referer로 토큰이 새지 않도록 헤더를 건다.
  */
 export function createGuardianPublicRouter(deps: BillingPhase2Deps, options: { nowMs?: () => number } = {}): Router {
   const router = Router();

@@ -68,7 +68,7 @@ export async function decideGuardianConsent(
   return data;
 }
 
-/** `:token`은 **철회 토큰**(동의 완료 메일로만 받는다). 이미 철회 409, 없음 404. */
+/** `:token`은 **철회 토큰**(동의 완료 메일 링크, 또는 승인 응답의 revokeToken — 메모리에만 보관). 이미 철회 409, 없음 404. */
 export async function revokeGuardianConsent(revokeToken: string): Promise<GuardianRevokeResponse> {
   const { data } = await requestBillingJson({
     path: tokenPath(revokeToken, "/revoke"),

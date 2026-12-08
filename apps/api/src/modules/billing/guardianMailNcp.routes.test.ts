@@ -136,7 +136,7 @@ describe("보호자 동의 메일 — NCP 발송기 + 실제 라우터", () => {
 
     const decided = await request(h.app).post(`/api/guardian-consents/${token}/decision`).send({ decision: "approve", guardianNameConfirm: "김보호" });
     expect(decided.status).toBe(200);
-    expect(decided.body).toEqual({ state: "approved", revokeAvailable: true });
+    expect(decided.body).toEqual({ state: "approved", revokeAvailable: true, decidedAt: expect.any(String), revokeToken: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
     expect(sent[1]?.payload.title).toBe("[수풀잉] 보호자 동의 완료 안내");
     const revokeToken = tokenFrom(sent[1], "revoke");
     expect(alerts()).toEqual([]);
@@ -190,7 +190,7 @@ describe("보호자 동의 메일 — NCP 발송기 + 실제 라우터", () => {
     queue = [fail(500, "InternalServerError")];
     const decided = await request(h.app).post(`/api/guardian-consents/${token}/decision`).send({ decision: "approve", guardianNameConfirm: "김 보호" });
     expect(decided.status).toBe(200);
-    expect(decided.body).toEqual({ state: "approved", revokeAvailable: false });
+    expect(decided.body).toEqual({ state: "approved", revokeAvailable: false, decidedAt: expect.any(String), revokeToken: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
     expect(h.store.guardians()[0]?.status).toBe("approved");
     expect(alerts()).toEqual([{ kind: "guardian_receipt_failed", level: "critical", user: `${MINOR.slice(0, 4)}****`, code: "server", step: "approved_receipt" }]);
     expectNoSecretsInConsole(token, MINOR, tokenFrom(sent[1], "revoke"));
@@ -201,7 +201,7 @@ describe("보호자 동의 메일 — NCP 발송기 + 실제 라우터", () => {
     queue = [() => new Response("", { status: 200 })];
     const decided = await request(h.app).post(`/api/guardian-consents/${tokenFrom(sent[0], "consent")}/decision`).send({ decision: "decline", guardianNameConfirm: "김 보호" });
     expect(decided.status).toBe(200);
-    expect(decided.body).toEqual({ state: "declined", revokeAvailable: false });
+    expect(decided.body).toEqual({ state: "declined", revokeAvailable: false, decidedAt: expect.any(String) });
     expect(alerts()).toEqual([{ kind: "guardian_mail_failed", level: "warn", code: "invalid_response", step: "declined_receipt" }]);
   });
 
@@ -273,7 +273,7 @@ describe("보호자 동의 메일 — NCP 발송기 + 실제 라우터", () => {
       const token = tokenFrom(sent[0], "consent");
       queue = [respond];
       const decided = await request(h.app).post(`/api/guardian-consents/${token}/decision`).send({ decision: "approve", guardianNameConfirm: "김 보호" });
-      expect(decided.body).toEqual({ state: "approved", revokeAvailable: false });
+      expect(decided.body).toEqual({ state: "approved", revokeAvailable: false, decidedAt: expect.any(String), revokeToken: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
       expect(alerts().map((a) => a["kind"])).toEqual(["guardian_receipt_failed"]);
       expectNoSecretsInConsole("POISON_LINK_TOKEN", token, tokenFrom(sent[1], "revoke"), "guardian-consent/", MINOR);
     });

@@ -78,6 +78,8 @@ describe("학생 쪽 보호자 동의 요청", () => {
       contactMasked: `gu${"*".repeat(13)}@example.com`,
       expiresAt: new Date(h.now().getTime() + 7 * 24 * 3600 * 1000).toISOString(),
       resendAvailableAt: new Date(h.now().getTime() + 60_000).toISOString(),
+      relation: "mother",
+      requestedAt: h.now().toISOString(),
     });
     const token = h.notifier.lastConsentToken();
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -92,6 +94,32 @@ describe("학생 쪽 보호자 동의 요청", () => {
 
     const current = await request(h.app).get("/api/billing/guardian-consents/current").set(auth("tok-minor"));
     expect(current.body).toMatchObject({ status: "pending", guardianNameMasked: "김**호", contactMasked: res.body.contactMasked });
+    expect(current.body).toMatchObject({ relation: "mother", requestedAt: h.now().toISOString() });
+    expect(JSON.stringify(current.body)).not.toContain(GUARDIAN_EMAIL);
+  });
+
+  it("current: 재발송하면 requestedAt 갱신, none이면 relation·requestedAt 없음, 승인 뒤에도 relation", async () => {
+    const none = await request(h.app).get("/api/billing/guardian-consents/current").set(auth("tok-minor"));
+    expect(none.body).toEqual({ status: "none" });
+
+    await minorRequested();
+    const firstAt = h.now().toISOString();
+    h.setNow(new Date(h.now().getTime() + 61_000));
+    const resend = await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-minor")).send({ ...REQUEST_BODY, relation: "father" });
+    expect(resend.status).toBe(201);
+    expect(resend.body).toMatchObject({ relation: "father", requestedAt: h.now().toISOString() });
+    const current = await request(h.app).get("/api/billing/guardian-consents/current").set(auth("tok-minor"));
+    expect(current.body.relation).toBe("father");
+    expect(current.body.requestedAt).toBe(h.now().toISOString());
+    expect(current.body.requestedAt).not.toBe(firstAt);
+
+    await decide(h.notifier.lastConsentToken(), "approve", "김 보호");
+    const approved = await request(h.app).get("/api/billing/guardian-consents/current").set(auth("tok-minor"));
+    expect(approved.body).toMatchObject({ status: "approved", relation: "father", decidedAt: h.now().toISOString() });
+    // 승인된 같은 조건 재요청(재사용): relation 채움, requestedAt null
+    const again = await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-minor")).send(REQUEST_BODY);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ status: "approved", relation: "father", requestedAt: null });
   });
 
   it("성인(미성년 아님)이면 409 age_declaration_required", async () => {
@@ -167,6 +195,35 @@ describe("⑫ 보호자 공개 링크", () => {
     const text = JSON.stringify(res.body);
     expect(text).not.toContain(STUDENT_EMAIL);
     expect(text).not.toContain(GUARDIAN_EMAIL);
+    expect(res.body).not.toHaveProperty("decidedAt");
+    expect(res.body).not.toHaveProperty("revokedAt");
+    expect(res.body).not.toHaveProperty("relation");
+  });
+
+  it("조회: approved·declined는 decidedAt, revoked는 revokedAt도 — 이메일·토큰·IP 없음", async () => {
+    const token = await minorRequested();
+    await decide(token, "approve", "김보호", "203.0.113.55");
+    const approvedAt = h.now().toISOString();
+    const approved = await request(h.app).get(`/api/guardian-consents/${token}`);
+    expect(approved.body).toMatchObject({ state: "approved", decidedAt: approvedAt });
+    expect(approved.body).not.toHaveProperty("revokedAt");
+    expect(approved.body).not.toHaveProperty("revokeToken");
+
+    const revokeToken = h.notifier.lastRevokeToken();
+    h.setNow(new Date(h.now().getTime() + 5 * 60_000));
+    await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
+    const revoked = await request(h.app).get(`/api/guardian-consents/${token}`);
+    expect(revoked.body).toMatchObject({ state: "revoked", decidedAt: approvedAt, revokedAt: h.now().toISOString() });
+    const text = JSON.stringify(revoked.body);
+    for (const secret of [STUDENT_EMAIL, GUARDIAN_EMAIL, token, revokeToken, "203.0.113.55"]) expect(text).not.toContain(secret);
+  });
+
+  it("조회: declined는 decidedAt만", async () => {
+    const token = await minorRequested();
+    await decide(token, "decline", "김보호");
+    const res = await request(h.app).get(`/api/guardian-consents/${token}`);
+    expect(res.body).toMatchObject({ state: "declined", decidedAt: h.now().toISOString() });
+    expect(res.body).not.toHaveProperty("revokedAt");
   });
 
   it("잘못된 토큰 404, 형식이 다른 토큰도 404", async () => {
@@ -217,17 +274,23 @@ describe("⑫ 보호자 공개 링크", () => {
     const token = await minorRequested();
     const approved = await decide(token, "approve", " 김보호 ");
     expect(approved.status).toBe(200);
-    expect(approved.body).toEqual({ state: "approved", revokeAvailable: true });
     const revokeToken = h.notifier.lastRevokeToken();
     expect(revokeToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // Q-16 A안: 승인 응답에만 메일과 같은 철회 토큰이 한 번 실린다.
+    expect(approved.body).toEqual({ state: "approved", revokeAvailable: true, decidedAt: h.now().toISOString(), revokeToken });
+    expect(approved.headers["cache-control"]).toBe("no-store");
+    expect(approved.headers["referrer-policy"]).toBe("no-referrer");
     expect(h.notifier.receipts[0]).toMatchObject({ to: GUARDIAN_EMAIL, decision: "approved", revokeLink: `https://pocketq.test/guardian-consent/revoke/${revokeToken}` });
-    expect(JSON.stringify(approved.body)).not.toContain(revokeToken);
+    expect(JSON.stringify(h.store.guardians())).not.toContain(revokeToken);
     expect(h.store.guardians()[0]?.revokeTokenHash).toMatch(/^[0-9a-f]{64}$/);
 
     const reused = await decide(token, "decline", "김보호");
     expect(reused.status).toBe(409);
     expect(reused.body.error.details).toEqual({ state: "approved" });
-    expect((await request(h.app).get(`/api/guardian-consents/${token}`)).body.state).toBe("approved");
+    expect(JSON.stringify(reused.body)).not.toContain(revokeToken);
+    const reread = await request(h.app).get(`/api/guardian-consents/${token}`);
+    expect(reread.body.state).toBe("approved");
+    expect(JSON.stringify(reread.body)).not.toContain(revokeToken);
 
     // 승인된 같은 조건이면 다시 요청해도 200 approved(재사용)
     const again = await request(h.app).post("/api/billing/guardian-consents").set(auth("tok-minor")).send(REQUEST_BODY);
@@ -251,9 +314,13 @@ describe("⑫ 보호자 공개 링크", () => {
 
     const revoked = await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
     expect(revoked.status).toBe(200);
-    expect(revoked.body).toEqual({ state: "revoked", provider: "toss", usableUntil: "2027-02-10T15:00:00.000Z" });
+    expect(revoked.body).toEqual({ state: "revoked", provider: "toss", usableUntil: "2027-02-10T15:00:00.000Z", revokedAt: h.now().toISOString() });
+    expect(JSON.stringify(revoked.body)).not.toContain(revokeToken);
     expect(h.store.subscriptions()[0]).toMatchObject({ status: "cancel_scheduled", nextBillingAt: null });
-    expect((await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`)).status).toBe(409);
+    const rerevoked = await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
+    expect(rerevoked.status).toBe(409);
+    expect(rerevoked.body.error.details).toEqual({ state: "revoked" });
+    expect(rerevoked.body).not.toHaveProperty("revokedAt");
     // 동의 토큰으로는 철회할 수 없다(토큰 종류가 다름)
     expect((await request(h.app).post(`/api/guardian-consents/${token}/revoke`)).status).toBe(404);
     // 철회 뒤에는 다시 결제할 수 없다
@@ -274,14 +341,15 @@ describe("⑫ 보호자 공개 링크", () => {
     await request(h.app).post("/api/billing/checkout/confirm").set(auth("tok-minor")).send({ checkoutId, authKey: "auth-key-minor-2", customerKey });
     expect(h.store.subscriptions()[0]?.status).toBe("incomplete");
     const revoked = await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
-    expect(revoked.body).toEqual({ state: "revoked", provider: "toss" });
+    expect(revoked.body).toEqual({ state: "revoked", provider: "toss", revokedAt: h.now().toISOString() });
     expect(h.store.subscriptions()[0]?.status).toBe("expired");
   });
 
   it("거절 → declined, 철회 링크 없음", async () => {
     const token = await minorRequested();
     const res = await decide(token, "decline", "김보호");
-    expect(res.body).toEqual({ state: "declined", revokeAvailable: false });
+    expect(res.body).toEqual({ state: "declined", revokeAvailable: false, decidedAt: h.now().toISOString() });
+    expect(res.body).not.toHaveProperty("revokeToken");
     expect(h.notifier.receipts[0]).toEqual({ to: GUARDIAN_EMAIL, decision: "declined" });
   });
 
@@ -308,5 +376,29 @@ describe("⑫ 보호자 공개 링크", () => {
     expect(joined).not.toContain(token);
     expect(joined).not.toContain(revokeToken);
     expect(joined).not.toContain(GUARDIAN_EMAIL);
+  });
+
+  it("⑬-2 승인 응답의 revokeToken은 console·ops 알림 어디에도 남지 않는다(메일 실패 경로 포함)", async () => {
+    const token = await minorRequested();
+    vi.spyOn(h.notifier, "sendDecisionReceipt").mockRejectedValueOnce(new Error("mail down"));
+    const approved = await decide(token, "approve", "김보호");
+    expect(approved.status).toBe(200);
+    const issued = approved.body.revokeToken as string;
+    expect(issued).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(approved.body.revokeAvailable).toBe(false);
+    const joined = consoleOutput.join("\n");
+    expect(joined).not.toContain(issued);
+    expect(joined).not.toContain(token);
+    // 응답으로 받은 토큰으로 실제 철회된다(메일을 못 받았어도 그 자리에서 철회 가능)
+    expect((await request(h.app).post(`/api/guardian-consents/${issued}/revoke`)).status).toBe(200);
+  });
+
+  it("승인 응답 본문의 revokeToken은 서버 로그·알림 payload에 쓰이지 않는다(승인 흐름 전체 console 스파이)", async () => {
+    const token = await minorRequested();
+    const approved = await decide(token, "approve", "김보호");
+    const issued = approved.body.revokeToken as string;
+    await request(h.app).post(`/api/guardian-consents/${issued}/revoke`);
+    await request(h.app).post(`/api/guardian-consents/${issued}/revoke`); // 409 에러 경로
+    expect(consoleOutput.join("\n")).not.toContain(issued);
   });
 });

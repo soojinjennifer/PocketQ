@@ -234,11 +234,11 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 - 같은 조건(플랜·금액·주기) 승인 동의가 있으면 `200 { status: "approved", ... }`(재사용).
 - `503 guardian_notifier_unavailable`: ① 발송기가 없을 때 — `GUARDIAN_NOTIFIER`가 비었거나(운영 기본) `ncp`인데 NCP 설정(키·발신 주소·https URL)이 틀렸을 때. ② 메일 발송이 실패했을 때 — NCP 타임아웃(10초)·연결 실패·5xx·인증/권한 오류·거부(4xx)·응답 형식 오류. 이때 발송 기록(`send_count`·`last_sent_at`)은 바뀌지 않아 쿨다운·하루 횟수에 세지 않는다. 자동 재시도는 없다(학생이 다시 누른다).
 - pending이 있으면 정보 수정 + 토큰 재발급. **새 토큰·정보는 발송에 성공한 뒤에만 저장한다**(성공하면 이전 링크 무효, 발송 실패 503이면 이전 링크·이전 보호자 정보 그대로 유효). 발송 뒤 그 행이 그사이 pending이 아니게 됐으면(이전 링크로 결정됨 등) `409 conflict`. 재발송 60초 쿨다운·KST 하루 5회 → 초과 `429 rate_limited`(쿨다운이면 `details.resendAvailableAt`).
-- 성공 `201 { status: "pending", guardianNameMasked, contactMasked, expiresAt(7일), resendAvailableAt }`. 링크 원문은 응답에 없다.
+- 성공 `201 { status: "pending", guardianNameMasked, contactMasked, expiresAt(7일), resendAvailableAt, relation, requestedAt }`(`relation`은 관계 코드 father|mother|legal_guardian, `requestedAt` = 이번 발송 시각). 승인 재사용 `200`은 `relation`만 채우고 `requestedAt`은 null. 링크 원문은 응답에 없다.
 
 ### GET `/api/billing/guardian-consents/current`
 
-`200 { status: none|pending|approved|declined|expired|revoked, guardianNameMasked?, contactMasked?, decidedAt?, expiresAt?, resendAvailableAt? }`. 만료된 pending은 조회 시 expired로 바뀐다.
+`200 { status: none|pending|approved|declined|expired|revoked, guardianNameMasked?, contactMasked?, decidedAt?, expiresAt?, resendAvailableAt?, relation?, requestedAt? }`(`requestedAt` = 마지막 발송 시각, 없으면 생성 시각 — 다시 보내면 갱신). 만료된 pending은 조회 시 expired로 바뀐다.
 
 ### POST `/api/billing/checkout/start`
 
@@ -271,13 +271,13 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 
 ### 보호자 공개 API (로그인 없음)
 
-체인: `Cache-Control: no-store`·`Referrer-Policy: no-referrer` → IP rate limit(20회/10분, 초과 429) → 결제 열림(닫힘 404) → validate. 토큰은 32바이트 base64url(43자), DB에는 sha256만. 응답에 보호자·학생 전체 이메일, 토큰 원문을 넣지 않는다. **토큰이 두 종류다** — 동의 토큰(동의 요청 메일)과 철회 토큰(동의 완료 메일).
+체인: `Cache-Control: no-store`·`Referrer-Policy: no-referrer` → IP rate limit(20회/10분, 초과 429) → 결제 열림(닫힘 404) → validate. 토큰은 32바이트 base64url(43자), DB에는 sha256만. 응답에 보호자·학생 전체 이메일, 토큰 원문을 넣지 않는다(예외: 승인 응답의 `revokeToken` 1회 — Q-16 A안). **토큰이 두 종류다** — 동의 토큰(동의 요청 메일)과 철회 토큰(동의 완료 메일).
 
 | 경로 | :token | 설명 |
 |---|---|---|
-| `GET /api/guardian-consents/:token` | 동의 토큰 | `200 GuardianConsentView { state, service, studentNickname, studentEmailMasked, plan{name,amount,interval}, paymentMethods:["card","app_store"], cancelGuide, refundNotice, refundPolicyUrl, termsVersion, minorContractNotice, guardianNameMasked }`. 없음 404, 만료 410 |
-| `POST /api/guardian-consents/:token/decision` | 동의 토큰 | 본문 `{ decision: approve|decline, guardianNameConfirm }`. pending 아니면 `409 conflict`(`details.state`). 이름 불일치(공백 정규화) `400 validation_error`(`details.remainingAttempts`), 5회째 링크 만료 `410`. 성공 `200 { state: approved|declined, revokeAvailable }` — 승인 시 철회 링크는 동의 완료 메일로만 보낸다 |
-| `POST /api/guardian-consents/:token/revoke` | **철회 토큰** | `200 { state: "revoked", provider: toss|apple|null, usableUntil? }`. 토스 active·past_due → 해지 예약(cancel_scheduled, 이미 결제한 기간까지 이용), incomplete → expired, Apple → 기록만. 이미 철회 409, 없음 404 |
+| `GET /api/guardian-consents/:token` | 동의 토큰 | `200 GuardianConsentView { state, service, studentNickname, studentEmailMasked, plan{name,amount,interval}, paymentMethods:["card","app_store"], cancelGuide, refundNotice, refundPolicyUrl, termsVersion, minorContractNotice, guardianNameMasked, decidedAt?(approved·declined·revoked), revokedAt?(revoked) }`. 없음 404, 만료 410 |
+| `POST /api/guardian-consents/:token/decision` | 동의 토큰 | 본문 `{ decision: approve|decline, guardianNameConfirm }`. pending 아니면 `409 conflict`(`details.state`). 이름 불일치(공백 정규화) `400 validation_error`(`details.remainingAttempts`), 5회째 링크 만료 `410`. 성공 `200 { state: approved|declined, revokeAvailable, decidedAt, revokeToken? }` — 철회 링크는 동의 완료 메일로 보내고, **승인 응답에만** 같은 철회 토큰을 `revokeToken`으로 한 번 돌려준다(Q-16 A안, 메일 발송 실패여도 포함). 거절·재조회(409)·조회 응답에는 없다. 토큰은 서버 로그·알림에 남기지 않고 저장소엔 해시만 둔다 |
+| `POST /api/guardian-consents/:token/revoke` | **철회 토큰** | `200 { state: "revoked", provider: toss|apple|null, usableUntil?, revokedAt }`. 토스 active·past_due → 해지 예약(cancel_scheduled, 이미 결제한 기간까지 이용), incomplete → expired, Apple → 기록만. 이미 철회 409, 없음 404 |
 
 
 ---
