@@ -13,10 +13,17 @@ interface PanelDialogProps {
   titleId?: string;
   /** 설명 문단 id(`aria-describedby`). */
   describedBy?: string;
-  /** X(닫기)·Escape. 배경 클릭으로는 닫지 않는다. */
-  onClose: () => void;
+  /**
+   * X(닫기)·Escape. 배경 클릭으로는 닫지 않는다. 없으면 X·Escape가 없는 팝업(보호자 동의 대기 5B `507:3128`·결제 처리 중 7A
+   * `504:2654`) — 나갈 길은 카드 안 버튼이 맡는다.
+   */
+  onClose?: () => void;
   /** 저장 중처럼 닫으면 안 될 때 — X 비활성, Escape 무시. */
   closeDisabled?: boolean;
+  /** 제목·설명 정렬. 기본 `"start"`(기존 DOM 그대로), `"center"`는 결제 처리 중(7A) 가운데 카드(카드 글자 가운데). */
+  align?: "start" | "center";
+  /** 제목 위 장식 그림(7A 로고 76, 스크린리더에서 숨김). `align="center"`면 가운데. */
+  media?: ReactNode;
   children: ReactNode;
 }
 
@@ -25,6 +32,7 @@ interface PanelDialogProps {
  * 결제 유도 팝업(Figma `501:7694`)·연령 확인 팝업(`517:1209`)이 공유한다.
  *
  * 접근성: `role="dialog"` + `aria-modal` + 제목 `aria-labelledby`, 마운트 시 X에 포커스(덜 파괴적인 쪽), Escape로 닫는다.
+ * `onClose`가 없으면 X·Escape 없음 — 마운트 시 카드 안 첫 활성 버튼에, 없으면 카드 자체(`tabIndex=-1`)에 포커스.
  * 배경 `inert`: `ModalScope` 안이면 오버레이가 `useModalPresence`로 등록돼 배경 래퍼가 자동으로 `inert`가 된다(N-5).
  * `ModalScope` 밖에서는 no-op — 그 화면은 기존처럼 페이지 틀의 `inert` prop을 쓴다.
  */
@@ -34,6 +42,8 @@ export function PanelDialog({
   describedBy,
   onClose,
   closeDisabled = false,
+  align = "start",
+  media,
   children,
 }: PanelDialogProps) {
   const autoTitleId = useId();
@@ -42,12 +52,20 @@ export function PanelDialog({
   const overlayRef = useRef<HTMLDivElement>(null);
   useModalPresence(overlayRef);
 
+  const closable = onClose !== undefined;
+
   useEffect(() => {
-    closeButtonRef.current?.focus();
+    if (closeButtonRef.current) {
+      closeButtonRef.current.focus();
+      return;
+    }
+    const card = overlayRef.current?.querySelector<HTMLElement>('[role="dialog"]');
+    const firstEnabled = card?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    (firstEnabled ?? card)?.focus();
   }, []);
 
   useEffect(() => {
-    if (closeDisabled) return;
+    if (closeDisabled || !onClose) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
@@ -64,24 +82,39 @@ export function PanelDialog({
         aria-modal="true"
         aria-labelledby={headingId}
         aria-describedby={describedBy}
-        className={`${FLOW_CARD} max-h-[calc(100dvh-2rem)] overflow-y-auto`}
+        tabIndex={closable ? undefined : -1}
+        className={[
+          FLOW_CARD,
+          "max-h-[calc(100dvh-2rem)] overflow-y-auto",
+          closable ? null : "outline-none",
+          align === "center" ? "text-center" : null,
+        ]
+          .filter(Boolean)
+          .join(" ")}
       >
+        {media ? (
+          <div aria-hidden="true" className={align === "center" ? "flex justify-center" : "flex"}>
+            {media}
+          </div>
+        ) : null}
         <div className="flex items-center gap-2">
           <h2 id={headingId} className="text-label-primary flex-1 text-[22px] leading-[28px] font-bold break-keep">
             {title}
           </h2>
-          <button
-            ref={closeButtonRef}
-            type="button"
-            aria-label="닫기"
-            onClick={onClose}
-            disabled={closeDisabled}
-            className={`text-icon-default flex size-11 shrink-0 items-center justify-center ${FOCUS_RING}`}
-          >
-            <span aria-hidden="true" className="text-[15px] leading-[20px] font-[590]">
-              ✕
-            </span>
-          </button>
+          {closable ? (
+            <button
+              ref={closeButtonRef}
+              type="button"
+              aria-label="닫기"
+              onClick={onClose}
+              disabled={closeDisabled}
+              className={`text-icon-default flex size-11 shrink-0 items-center justify-center ${FOCUS_RING}`}
+            >
+              <span aria-hidden="true" className="text-[15px] leading-[20px] font-[590]">
+                ✕
+              </span>
+            </button>
+          ) : null}
         </div>
         {children}
       </PanelCard>

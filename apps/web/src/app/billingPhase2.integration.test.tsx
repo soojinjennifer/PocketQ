@@ -6,6 +6,7 @@ import type {
   BillingStatusResponse,
   CheckoutPreviewOpen,
   CheckoutPreviewResponse,
+  GuardianConsentCurrentResponse,
   GuardianConsentView,
 } from "shared-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -367,13 +368,28 @@ describe("결제 Phase 2 — 웹 통합", () => {
 
     renderApp([SUCCESS_URL]);
 
-    const title = await screen.findByRole("heading", { level: 1, name: "결제를 확인하고 있어요" });
-    // 알림은 카드 루트 한 곳만(LoadingMark는 announce=false), aria-busy 없음.
-    const statusCard = title.closest('[role="status"]');
-    expect(statusCard).toHaveAttribute("aria-live", "polite");
-    expect(statusCard).not.toHaveAttribute("aria-busy");
-    expect(screen.getAllByRole("status")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "동의하고 카드 등록·결제하기" })).toBeDisabled();
+    // 7A: 구독 결제 틀(배경, 헤더 포함 inert) 위 X 없는 처리 중 팝업.
+    const dialog = await screen.findByRole("dialog", { name: "결제를 확인하고 있어요" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveClass("text-center");
+    expect(within(dialog).getByRole("heading", { level: 2, name: "결제를 확인하고 있어요" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "닫기" })).not.toBeInTheDocument();
+    expect(dialog).toHaveFocus();
+    // 로고는 Figma `Logo`(223:311) 76 타일 그대로 — 공통 Logo size="large".
+    expect(within(dialog).getByAltText("수풀잉 로고").parentElement).toHaveStyle({ width: "76px", height: "76px" });
+    const background = screen.getByRole("heading", { level: 1, name: "구독 결제" });
+    expect(screen.getByRole("heading", { level: 2, name: "구독 관리" })).toBeInTheDocument();
+    expect(background.closest("main")).toHaveAttribute("inert");
+    expect(screen.getByRole("banner")).toHaveAttribute("inert");
+    expect(within(screen.getByRole("banner")).getByRole("link", { name: /설정/ })).toHaveAttribute("href", "/settings");
+    // 알림은 팝업 설명 한 곳만(로고는 aria-hidden 래퍼 안), aria-busy 없음.
+    const status = screen.getByRole("status");
+    expect(dialog).toContainElement(status);
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status).not.toHaveAttribute("aria-busy");
+    expect(status).toHaveTextContent("화면을 닫지 말고 잠시만 기다려 주세요.");
+    expect(dialog).toHaveAccessibleDescription("화면을 닫지 말고 잠시만 기다려 주세요.");
+    expect(within(dialog).getByRole("button", { name: "동의하고 카드 등록·결제하기" })).toBeDisabled();
     await waitFor(() => expect(billing.confirmCheckout).toHaveBeenCalledTimes(1));
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     await waitFor(() => expect(billing.confirmCheckout).toHaveBeenCalledTimes(2));
@@ -381,6 +397,9 @@ describe("결제 Phase 2 — 웹 통합", () => {
     expect(
       await screen.findByRole("dialog", { name: "Basic 구독이 시작되었어요" }),
     ).toBeInTheDocument();
+    // 7B도 같은 배경 위, 처리 중 팝업은 사라진다.
+    expect(screen.queryByRole("dialog", { name: "결제를 확인하고 있어요" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "구독 결제" }).closest("main")).toHaveAttribute("inert");
     expect(billing.confirmCheckout).toHaveBeenCalledTimes(3);
     for (const call of vi.mocked(billing.confirmCheckout).mock.calls) {
       expect(call[0]).toEqual({ checkoutId: "chk-1", authKey: "auth-abc", customerKey: "cust-1" });
@@ -397,6 +416,9 @@ describe("결제 Phase 2 — 웹 통합", () => {
     const router = renderApp([SUCCESS_URL]);
     const dialog = await screen.findByRole("alertdialog", { name: "결제가 완료되지 않았어요" });
     expect(dialog).toHaveTextContent("카드사에서 결제를 거절했어요.");
+    // 7C도 7A와 같은 구독 결제 배경(inert) 위.
+    expect(screen.getByRole("heading", { level: 1, name: "구독 결제" }).closest("main")).toHaveAttribute("inert");
+    expect(screen.queryByRole("dialog", { name: "결제를 확인하고 있어요" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "결제 다시 시도" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/billing/subscribe"));
   });
@@ -657,11 +679,19 @@ describe("결제 Phase 2 — 웹 통합", () => {
       await openRetry();
       fireEvent.click(screen.getByRole("button", { name: "결제 다시 시도" }));
       expect(await screen.findByRole("button", { name: "결제를 확인하고 있어요" })).toBeDisabled();
+      // Q-19: 재결제 처리 중에도 같은 7A 팝업(재결제 화면 위, 배경 inert, 비활성 "결제 다시 시도").
+      const processing = screen.getByRole("dialog", { name: "결제를 확인하고 있어요" });
+      expect(within(processing).getByRole("button", { name: "결제 다시 시도" })).toBeDisabled();
+      expect(within(processing).getByRole("status")).toHaveTextContent("화면을 닫지 말고 잠시만 기다려 주세요.");
+      expect(screen.getAllByRole("status")).toHaveLength(1);
+      expect(screen.getByRole("heading", { level: 1, name: "구독 결제" }).closest("main")).toHaveAttribute("inert");
+      expect(screen.getByRole("banner")).toHaveAttribute("inert");
       await waitFor(() => expect(billing.retryCheckout).toHaveBeenCalledTimes(1));
       await act(() => vi.advanceTimersByTimeAsync(3_000));
       expect(
         await screen.findByRole("dialog", { name: "Basic 구독이 시작되었어요" }),
       ).toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "결제를 확인하고 있어요" })).not.toBeInTheDocument();
       expect(billing.retryCheckout).toHaveBeenCalledTimes(2);
       expect(vi.mocked(billing.retryCheckout).mock.calls).toEqual([[{}], [{}]]);
     });
@@ -814,7 +844,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
       const approve = guardianPendingThenApproved();
       renderApp(["/billing/subscribe"]);
       expect(
-        await screen.findByRole("heading", { level: 1, name: "보호자 동의를 기다리고 있어요" }),
+        await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" }),
       ).toBeInTheDocument();
       await waitFor(() => expect(billing.fetchGuardianConsentCurrent).toHaveBeenCalledTimes(1));
       expect(await screen.findByText("g***@example.com")).toBeInTheDocument();
@@ -832,7 +862,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
     it("보호자 대기: 탭이 다시 보이면(visibilitychange) 바로 조회해 approved면 구독 신청 화면으로", async () => {
       const approve = guardianPendingThenApproved();
       renderApp(["/billing/subscribe"]);
-      await screen.findByRole("heading", { level: 1, name: "보호자 동의를 기다리고 있어요" });
+      await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" });
       await waitFor(() => expect(billing.fetchGuardianConsentCurrent).toHaveBeenCalledTimes(1));
 
       approve();
@@ -1139,5 +1169,179 @@ describe("구독 결제 Figma 정합(BILL-3A `504:968` / 3B `504:1562`, `/billin
     // 관계 선택은 흰 카드형(chip) 라디오, 터치 44px.
     const relation = screen.getByRole("radio", { name: "모" }).nextElementSibling;
     expect(relation).toHaveClass("bg-bg-elevated", "rounded-[8px]", "min-h-11");
+  });
+});
+
+describe("보호자 동의 대기 팝업(BILL-5B `507:3128`, `/billing/subscribe` guardianWaiting)", () => {
+  const PENDING_PREVIEW: CheckoutPreviewOpen = {
+    ...OPEN_PREVIEW,
+    ageDeclaration: "minor_under_19",
+    blocker: "guardian_pending",
+  };
+  const CURRENT: GuardianConsentCurrentResponse = {
+    status: "pending",
+    guardianNameMasked: "김*희",
+    contactMasked: "g***@example.com",
+    relation: "mother",
+    // KST 12월 30일 10:12 / 1월 6일 10:12
+    requestedAt: "2026-12-30T01:12:00.000Z",
+    expiresAt: "2027-01-06T01:12:00.000Z",
+    resendAvailableAt: "2099-01-01T00:00:00.000Z",
+  };
+
+  beforeEach(() => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(billing.fetchGuardianConsentCurrent).mockReset();
+    vi.mocked(billing.requestGuardianConsent).mockReset();
+  });
+
+  function rowsOf(container: HTMLElement): [string, string][] {
+    return within(container)
+      .getAllByRole("term")
+      .map((term) => [term.textContent ?? "", term.nextElementSibling?.textContent ?? ""]);
+  }
+
+  it("5A 틀 위 팝업: 이름·X/Escape 없음·첫 포커스 '정보 수정'·배경(헤더 포함) inert·4행(관계·요청 일시)", async () => {
+    vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue(PENDING_PREVIEW);
+    vi.mocked(billing.fetchGuardianConsentCurrent).mockResolvedValue(CURRENT);
+    renderApp(["/billing/subscribe"]);
+
+    const dialog = await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(within(dialog).getByRole("heading", { level: 2, name: "보호자 동의를 기다리고 있어요" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "닫기" })).not.toBeInTheDocument();
+    const edit = within(dialog).getByRole("button", { name: "정보 수정" });
+    expect(edit).toHaveFocus();
+    expect(edit).toHaveClass("bg-brand", "flex-1");
+
+    await within(dialog).findByText("김*희 (모)");
+    expect(rowsOf(dialog)).toEqual([
+      ["보호자", "김*희 (모)"],
+      ["보낸 곳", "g***@example.com"],
+      ["요청 일시", "12월 30일 10:12"],
+      ["링크 만료", "1월 6일 10:12"],
+    ]);
+    // 쿨다운 중이라 다시 보내기는 비활성(primary 비활성 모양), 포커스는 그대로 정보 수정.
+    expect(within(dialog).getByRole("button", { name: "다시 보내기" })).toBeDisabled();
+    expect(edit).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "보호자 동의를 기다리고 있어요" })).toBeInTheDocument();
+
+    // 배경 = 5A 틀(h1 "보호자 동의" > h2 "보호자 동의 요청" > 빈 입력 카드), 위쪽 정렬, 헤더 "‹ 설정"까지 inert.
+    const title = screen.getByRole("heading", { level: 1, name: "보호자 동의" });
+    expect(screen.getByRole("heading", { level: 2, name: "보호자 동의 요청" })).toBeInTheDocument();
+    const main = title.closest("main");
+    expect(main).toHaveAttribute("inert");
+    expect(main).not.toHaveClass("justify-center");
+    expect(main?.contains(dialog)).toBe(false);
+    const banner = screen.getByRole("banner");
+    expect(banner).toHaveAttribute("inert");
+    expect(within(banner).getByRole("link", { name: /설정/ })).toHaveAttribute("href", "/settings");
+    expect(screen.getByLabelText("보호자 이름")).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "돌아가기" })).not.toBeInTheDocument();
+  });
+
+  it("서버가 관계·요청 일시를 안 주거나 잘못된 타입이면 그 부분만 생략", async () => {
+    vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue(PENDING_PREVIEW);
+    vi.mocked(billing.fetchGuardianConsentCurrent).mockResolvedValue({
+      ...CURRENT,
+      relation: "uncle",
+      requestedAt: 1_767_000_000_000,
+    } as unknown as GuardianConsentCurrentResponse);
+    renderApp(["/billing/subscribe"]);
+
+    const dialog = await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" });
+    await within(dialog).findByText("김*희");
+    expect(rowsOf(dialog)).toEqual([
+      ["보호자", "김*희"],
+      ["보낸 곳", "g***@example.com"],
+      ["링크 만료", "1월 6일 10:12"],
+    ]);
+  });
+
+  it("정보 수정 → 5A 폼(팝업 닫힘·inert 해제) → '돌아가기'로 다시 대기 팝업", async () => {
+    vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue(PENDING_PREVIEW);
+    vi.mocked(billing.fetchGuardianConsentCurrent).mockResolvedValue(CURRENT);
+    renderApp(["/billing/subscribe"]);
+
+    const dialog = await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "정보 수정" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    const cardTitle = screen.getByRole("heading", { level: 3, name: "보호자 동의를 요청해 주세요" });
+    expect(cardTitle.closest("main")).not.toHaveAttribute("inert");
+    expect(screen.getByRole("banner")).not.toHaveAttribute("inert");
+    expect(screen.getByRole("button", { name: "보호자에게 동의 요청 보내기" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "돌아가기" }));
+    expect(await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" })).toBeInTheDocument();
+  });
+
+  it("새로고침 뒤(보낸 요청 없음) 쿨다운이 지났으면 '다시 보내기'는 정보 입력으로", async () => {
+    vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue(PENDING_PREVIEW);
+    vi.mocked(billing.fetchGuardianConsentCurrent).mockResolvedValue({
+      ...CURRENT,
+      resendAvailableAt: "2020-01-01T00:00:00.000Z",
+    });
+    renderApp(["/billing/subscribe"]);
+
+    const dialog = await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" });
+    const resend = within(dialog).getByRole("button", { name: "다시 보내기" });
+    await waitFor(() => expect(resend).toBeEnabled());
+    fireEvent.click(resend);
+    expect(await screen.findByRole("heading", { level: 3, name: "보호자 동의를 요청해 주세요" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(billing.requestGuardianConsent).not.toHaveBeenCalled();
+  });
+
+  it("5A에서 보내면 대기 팝업 → 60초 쿨다운 뒤 '다시 보내기'가 같은 요청을 다시 보내고 대기 정보를 다시 조회", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let sent = false;
+    vi.mocked(billing.fetchCheckoutPreview).mockImplementation(() =>
+      Promise.resolve<CheckoutPreviewResponse>(
+        sent ? PENDING_PREVIEW : { ...PENDING_PREVIEW, blocker: "guardian_consent_required" },
+      ),
+    );
+    const resendAt = new Date(Date.now() + 60_000).toISOString();
+    vi.mocked(billing.fetchGuardianConsentCurrent).mockResolvedValue({ ...CURRENT, resendAvailableAt: resendAt });
+    vi.mocked(billing.requestGuardianConsent).mockImplementation(() => {
+      sent = true;
+      return Promise.resolve({
+        status: "pending",
+        guardianNameMasked: "김*희",
+        contactMasked: "g***@example.com",
+        expiresAt: CURRENT.expiresAt ?? null,
+        resendAvailableAt: resendAt,
+        relation: "mother",
+        requestedAt: CURRENT.requestedAt ?? null,
+      });
+    });
+    renderApp(["/billing/subscribe"]);
+
+    fireEvent.change(await screen.findByLabelText("보호자 이름"), { target: { value: "김민희" } });
+    fireEvent.click(screen.getByRole("radio", { name: "모" }));
+    fireEvent.change(screen.getByLabelText("보호자 이메일"), { target: { value: "guardian@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "보호자에게 동의 요청 보내기" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" });
+    await waitFor(() => expect(billing.fetchGuardianConsentCurrent).toHaveBeenCalledTimes(1));
+    // 배경 폼은 새로 마운트된 빈 폼(보낸 값·전송 중 상태가 남지 않는다).
+    expect(screen.getByLabelText("보호자 이름")).toHaveValue("");
+    const resend = within(dialog).getByRole("button", { name: "다시 보내기" });
+    expect(resend).toBeDisabled();
+
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await waitFor(() => expect(resend).toBeEnabled());
+    const currentCalls = vi.mocked(billing.fetchGuardianConsentCurrent).mock.calls.length;
+    fireEvent.click(resend);
+    await waitFor(() => expect(billing.requestGuardianConsent).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(billing.requestGuardianConsent).mock.calls).toEqual([
+      [{ guardianName: "김민희", relation: "mother", email: "guardian@example.com" }],
+      [{ guardianName: "김민희", relation: "mother", email: "guardian@example.com" }],
+    ]);
+    await waitFor(() =>
+      expect(vi.mocked(billing.fetchGuardianConsentCurrent).mock.calls.length).toBeGreaterThan(currentCalls),
+    );
+    expect(screen.getByRole("dialog", { name: "보호자 동의를 기다리고 있어요" })).toBeInTheDocument();
   });
 });

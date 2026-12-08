@@ -425,7 +425,7 @@ describe("결제 3A — 미성년 Apple 구독자 보호자 동의 안내(W4)", 
     // past_due 안내도 그대로 함께.
     expect(plan).toHaveTextContent("App Store에서 결제 수단을 확인하거나 구독을 해지해 주세요.");
     fireEvent.click(within(plan).getByRole("button", { name: "보호자 동의 요청하기" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "보호자 동의를 기다리고 있어요" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" })).toBeInTheDocument();
   });
 
   it("철회(revoked): 해지 방법 안내만, 버튼 없음", async () => {

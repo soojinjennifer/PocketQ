@@ -52,9 +52,11 @@ export function deriveSubscribeView({
   }
 }
 
-/** 가운데 정렬로 보여 줄 단계(디자인 사전 검토 "레이아웃": 연령·대기·처리 중·다른 결제사). */
+/**
+ * 가운데 정렬로 보여 줄 단계(디자인 사전 검토 "레이아웃": 연령·처리 중·다른 결제사). 대기(5B)는 팝업이고 배경이 5A 페이지라 위쪽 정렬.
+ */
 export function isCenteredSubscribeView(view: SubscribeView): boolean {
-  return view !== "checkout" && view !== "retry" && view !== "guardianForm";
+  return view !== "checkout" && view !== "retry" && view !== "guardianForm" && view !== "guardianWaiting";
 }
 
 /** 9A Notice(`491:563`) 문구 — iPad 설정 경로. */

@@ -1,4 +1,4 @@
-import type { GuardianConsentStatus } from "shared-types";
+import type { GuardianConsentStatus, GuardianRelation } from "shared-types";
 import { formatKstMonthDay } from "../../shared/lib/format/billingFormat";
 
 /** 학생 화면의 보호자 동의 상태 글자(설정 "보호자 동의 상태" 행·구독 관리 "보호자 동의" 행). */
@@ -27,4 +27,22 @@ export function guardianSummaryLabel(guardian: {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/**
+ * 보호자 관계 짧은 표기(BILL-5B 보호자 행 "김*희 (모)"). 법정대리인은 Q-17 권장안 "법정대리인".
+ * 서버 응답 값은 런타임 검사 없이 들어오므로 `unknown`을 받아 허용 값이 아니면 null(그 표기만 생략).
+ */
+const RELATION_SHORT_LABEL: Record<GuardianRelation, string> = {
+  father: "부",
+  mother: "모",
+  legal_guardian: "법정대리인",
+};
+
+function isGuardianRelation(value: unknown): value is GuardianRelation {
+  return value === "father" || value === "mother" || value === "legal_guardian";
+}
+
+export function relationShortLabel(relation: unknown): string | null {
+  return isGuardianRelation(relation) ? RELATION_SHORT_LABEL[relation] : null;
 }

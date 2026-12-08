@@ -19,8 +19,8 @@ interface TitledPageProps {
   sectionTitle?: string;
   /** 콘텐츠(섹션 제목 포함) 폭. */
   width: TitledPageWidth;
-  /** 콘텐츠. 안의 카드 제목은 `<h3>`(`ScreenTitle as="h3"`)로 쓴다. */
-  children: ReactNode;
+  /** 콘텐츠. 안의 카드 제목은 `<h3>`(`ScreenTitle as="h3"`)로 쓴다. 없으면 제목만(팝업 뒤 배경 — 결제 처리 중 7A). */
+  children?: ReactNode;
 }
 
 /**
