@@ -188,7 +188,7 @@ describe("결제 유도 팝업 → 연령 확인 팝업 — 통합", () => {
     fireEvent.click(screen.getByRole("radio", { name: /만 19세 이상이에요/ }));
     fireEvent.click(screen.getByRole("button", { name: "다음" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Basic 구독 신청" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 3, name: "Basic 구독 신청" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/billing/subscribe");
     expect(postAgeDeclaration).toHaveBeenCalledTimes(1);
     expect(postAgeDeclaration).toHaveBeenCalledWith("adult_19_plus");
@@ -212,7 +212,7 @@ describe("결제 유도 팝업 → 연령 확인 팝업 — 통합", () => {
     const { router } = await openPaywallOnPencilcanvas();
 
     fireEvent.click(await screen.findByRole("button", { name: CTA }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Basic 구독 신청" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 3, name: "Basic 구독 신청" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/billing/subscribe");
     expect(screen.queryByRole("dialog", { name: AGE_TITLE })).toBeNull();
     expect(postAgeDeclaration).not.toHaveBeenCalled();
@@ -238,7 +238,7 @@ describe("결제 유도 팝업 → 연령 확인 팝업 — 통합", () => {
     fireEvent.click(screen.getByRole("radio", { name: /만 19세 이상이에요/ }));
     fireEvent.click(screen.getByRole("button", { name: "다음" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Basic 구독 신청" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 3, name: "Basic 구독 신청" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/billing/subscribe");
     expect(router.state.location.pathname).not.toBe("/camera");
   });

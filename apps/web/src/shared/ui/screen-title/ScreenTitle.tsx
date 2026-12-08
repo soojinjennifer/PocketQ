@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 type ScreenTitleSize = "title2" | "title1";
-type ScreenTitleTag = "h1" | "h2";
+type ScreenTitleTag = "h1" | "h2" | "h3";
 
 interface ScreenTitleProps {
   title: string;
@@ -15,7 +15,7 @@ interface ScreenTitleProps {
    */
   size?: ScreenTitleSize;
   /**
-   * 제목 태그. 기본 `"h1"`(기존 DOM 그대로). 페이지에 Title 1 `<h1>`이 따로 있는 카드 제목(구독 신청 카드 등)은 `"h2"`로
+   * 제목 태그. 기본 `"h1"`(기존 DOM 그대로). 페이지에 Title 1 `<h1>`이 따로 있는 카드 제목(구독 신청 카드 등)은 `"h2"`·`"h3"`로
    * 써서 한 화면에 `<h1>`이 둘 생기지 않게 한다. 글자 크기는 `size`가 정한다.
    */
   as?: ScreenTitleTag;

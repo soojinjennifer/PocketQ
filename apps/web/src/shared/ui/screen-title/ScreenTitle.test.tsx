@@ -31,4 +31,11 @@ describe("ScreenTitle", () => {
     expect(card).toHaveAttribute("id", "checkout-title");
     expect(card).toHaveClass("text-label-primary", "text-[22px]", "leading-[28px]", "font-bold");
   });
+
+  it("as='h3'면 같은 Title 2 스타일의 h3(섹션 제목 아래 카드 제목)", () => {
+    render(<ScreenTitle title="Basic 구독 신청" as="h3" />);
+    const card = screen.getByRole("heading", { level: 3, name: "Basic 구독 신청" });
+    expect(card.tagName).toBe("H3");
+    expect(card).toHaveClass("text-[22px]", "leading-[28px]", "font-bold");
+  });
 });

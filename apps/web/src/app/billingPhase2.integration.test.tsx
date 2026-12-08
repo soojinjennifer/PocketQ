@@ -265,7 +265,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
     fireEvent.click(next);
 
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Basic 구독 신청" }),
+      await screen.findByRole("heading", { level: 3, name: "Basic 구독 신청" }),
     ).toBeInTheDocument();
     expect(billing.postAgeDeclaration).toHaveBeenCalledWith("adult_19_plus");
     expect(screen.getByText("2027년 1월 29일", { selector: "dd" })).toBeInTheDocument();
@@ -678,7 +678,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
     async function openCheckoutAndAgree() {
       vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue(OPEN_PREVIEW);
       renderApp(["/billing/subscribe"]);
-      await screen.findByRole("heading", { level: 1, name: "Basic 구독 신청" });
+      await screen.findByRole("heading", { level: 3, name: "Basic 구독 신청" });
       fireEvent.click(
         screen.getByRole("checkbox", { name: "(필수) 정기결제(자동결제)에 동의합니다" }),
       );
@@ -800,7 +800,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
       expect(billing.fetchGuardianConsentCurrent).toHaveBeenCalledTimes(1);
       await act(() => vi.advanceTimersByTimeAsync(1_000));
       expect(
-        await screen.findByRole("heading", { level: 1, name: "Basic 구독 신청" }),
+        await screen.findByRole("heading", { level: 3, name: "Basic 구독 신청" }),
       ).toBeInTheDocument();
       expect(billing.fetchGuardianConsentCurrent).toHaveBeenCalledTimes(2);
     });
@@ -817,7 +817,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
         document.dispatchEvent(new Event("visibilitychange"));
       });
       expect(
-        await screen.findByRole("heading", { level: 1, name: "Basic 구독 신청" }),
+        await screen.findByRole("heading", { level: 3, name: "Basic 구독 신청" }),
       ).toBeInTheDocument();
       expect(billing.fetchGuardianConsentCurrent).toHaveBeenCalledTimes(2);
       visibility.mockRestore();
@@ -951,5 +951,152 @@ describe("설정 화면 Figma 정합(BILL-10A~10E, `/settings`)", () => {
     const account = sectionOf("계정");
     expect(account.parentElement?.children).toHaveLength(1);
     expect(account.parentElement).toHaveClass("lg:grid-cols-2");
+  });
+});
+
+describe("구독 결제 Figma 정합(BILL-3A `504:968` / 3B `504:1562`, `/billing/subscribe` checkout)", () => {
+  const BUTTONS_HINT = "구독을 시작한 뒤에 카드 변경과 구독 해지를 할 수 있어요.";
+
+  function planCard(): HTMLElement {
+    const section = screen.getByRole("heading", { level: 3, name: "현재 플랜" }).closest("section");
+    if (!section) throw new Error("현재 플랜 카드 없음");
+    return section;
+  }
+
+  /** 현재 플랜 카드 InfoRows(`<dt>`/`<dd>`) → [이름, 값] 목록. */
+  function planRows(): [string, string][] {
+    return within(planCard())
+      .getAllByRole("term")
+      .map((term) => [term.textContent ?? "", term.nextElementSibling?.textContent ?? ""]);
+  }
+
+  function expectBackHeaderWithoutTabs() {
+    const banner = screen.getByRole("banner");
+    expect(within(banner).getByRole("link", { name: "설정" })).toHaveAttribute("href", "/settings");
+    expect(within(banner).getByRole("img", { name: "수풀잉 로고" })).toBeInTheDocument();
+    expect(within(banner).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "마이페이지" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "문제풀기" })).not.toBeInTheDocument();
+  }
+
+  it("헤더 로고 + '‹ 설정'(탭 없음), Title 1 '구독 결제' 가운데 h1 하나 → h2 '구독 관리' → [현재 플랜 h3, Basic 구독 신청 h3] 2열(DOM 순서)", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    renderApp(["/billing/subscribe"]);
+
+    const title = await screen.findByRole("heading", { level: 1, name: "구독 결제" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(title).toHaveClass("text-[28px]", "leading-[34px]", "font-bold");
+    expect(title.parentElement).toHaveClass("text-center");
+    expectBackHeaderWithoutTabs();
+
+    // 헤딩 개요: h1 구독 결제 > h2 구독 관리 > h3 현재 플랜 · h3 Basic 구독 신청(두 카드는 "구독 관리"의 형제 하위, 8A와 같은 단계).
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["구독 관리"]);
+    expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      "현재 플랜",
+      "Basic 구독 신청",
+    ]);
+    const checkoutCard = screen.getByRole("region", { name: "Basic 구독 신청" });
+    const plan = planCard();
+    // 두 카드는 같은 2열 grid의 자식이고, 왼쪽(현재 플랜)이 DOM에서 먼저(lg 미만 1열 읽기 순서).
+    const grid = plan.parentElement;
+    expect(grid).toBe(checkoutCard.parentElement);
+    expect(grid).toHaveClass("grid", "grid-cols-1", "lg:grid-cols-[minmax(0,424fr)_minmax(0,600fr)]");
+    expect(Array.from(grid?.children ?? [])).toEqual([plan, checkoutCard]);
+    // 섹션 제목 "구독 관리"는 카드 묶음 바로 앞, 같은 폭 묶음 안.
+    expect(grid?.previousElementSibling).toBe(screen.getByRole("heading", { level: 2, name: "구독 관리" }));
+    expect(grid?.parentElement).toHaveClass("max-w-[600px]", "lg:max-w-[1040px]");
+  });
+
+  it("현재 플랜 4행(무료 체험·없음·없음·필요 없음) + '카드 변경'·'구독 해지'는 보이지만 비활성이고 이유가 설명으로 연결된다", async () => {
+    vi.mocked(fetchBillingStatus).mockResolvedValue(
+      statusOf({ entitlement: "trial", canUseAi: true, notice: null, checkoutAvailable: true }),
+    );
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    renderApp(["/billing/subscribe"]);
+
+    await screen.findByRole("heading", { level: 1, name: "구독 결제" });
+    await waitFor(() =>
+      expect(planRows()).toEqual([
+        ["현재 플랜", "무료 체험"],
+        ["다음 결제일", "없음"],
+        ["등록 카드", "없음"],
+        ["보호자 동의", "필요 없음"],
+      ]),
+    );
+    expect(billing.fetchGuardianConsentCurrent).not.toHaveBeenCalled();
+
+    const buttons = within(planCard()).getAllByRole("button");
+    expect(buttons.map((button) => button.textContent)).toEqual(["카드 변경", "구독 해지"]);
+    for (const button of buttons) {
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(BUTTONS_HINT);
+    }
+    // 구독 신청 카드 결제 버튼은 기존대로 동의 전 비활성 + 동의 안내(현재 플랜 카드 문구와 섞이지 않는다).
+    expect(screen.getByRole("button", { name: "동의하고 카드 등록·결제하기" })).not.toHaveAccessibleDescription(
+      BUTTONS_HINT,
+    );
+  });
+
+  it("이용 종료(expired) 사용자는 현재 플랜 '이용 종료'", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    renderApp(["/billing/subscribe"]);
+    await screen.findByRole("heading", { level: 1, name: "구독 결제" });
+    await waitFor(() => expect(planRows()[0]).toEqual(["현재 플랜", "이용 종료"]));
+  });
+
+  it("만 19세 미만은 보호자 동의 행에 현재 동의 상태(완료 · 이름 · 동의일)", async () => {
+    vi.mocked(fetchBillingStatus).mockResolvedValue(
+      statusOf({ entitlement: "open_promo", canUseAi: true, notice: null, checkoutAvailable: true }),
+    );
+    vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue({
+      ...OPEN_PREVIEW,
+      ageDeclaration: "minor_under_19",
+    });
+    vi.mocked(billing.fetchGuardianConsentCurrent).mockResolvedValue({
+      status: "approved",
+      guardianNameMasked: "김*수",
+      decidedAt: "2026-12-01T03:00:00.000Z",
+    });
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    renderApp(["/billing/subscribe"]);
+
+    await screen.findByRole("heading", { level: 1, name: "구독 결제" });
+    await waitFor(() =>
+      expect(planRows()).toEqual([
+        ["현재 플랜", "오픈 무료"],
+        ["다음 결제일", "없음"],
+        ["등록 카드", "없음"],
+        ["보호자 동의", "완료 · 김*수 · 12월 1일"],
+      ]),
+    );
+  });
+
+  it("다른 단계(연령·보호자 입력)도 같은 '‹ 설정' 헤더, 각 카드 제목이 유일한 h1이고 현재 플랜 카드는 없다", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue({
+      ...OPEN_PREVIEW,
+      blocker: "age_declaration_required",
+      ageDeclaration: null,
+    });
+    renderApp(["/billing/subscribe"]);
+    await screen.findByRole("heading", { level: 1, name: "구독을 시작하기 전에 나이를 확인할게요" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expectBackHeaderWithoutTabs();
+    expect(screen.queryByRole("heading", { name: "구독 결제" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "현재 플랜" })).not.toBeInTheDocument();
+  });
+
+  it("보호자 입력(5A) 단계도 '‹ 설정' 헤더 + h1 하나", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue({
+      ...OPEN_PREVIEW,
+      blocker: "guardian_consent_required",
+      ageDeclaration: "minor_under_19",
+    });
+    renderApp(["/billing/subscribe"]);
+    await screen.findByRole("heading", { level: 1, name: "보호자 동의를 요청해 주세요" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expectBackHeaderWithoutTabs();
+    expect(screen.queryByRole("heading", { name: "현재 플랜" })).not.toBeInTheDocument();
   });
 });

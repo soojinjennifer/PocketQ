@@ -43,6 +43,19 @@ export const WIDE_CONTENT = "w-full max-w-[1040px]";
  */
 export const TWO_COLUMN_EQUAL = `grid ${WIDE_CONTENT} grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start`;
 
+/**
+ * 구독 결제(BILL-3A/3B `504:968`) 콘텐츠 폭 — `lg`(1024) 이상 Figma `Cards` 1040(두 칸), 미만(iPad 세로·Split View)은
+ * 구독 신청 카드 폭 600으로 한 열. 섹션 제목 "구독 관리"와 카드 묶음이 같은 폭을 쓴다.
+ */
+export const CHECKOUT_PAGE_CONTENT = "w-full max-w-[600px] lg:max-w-[1040px]";
+
+/**
+ * 구독 결제 두 칸 — 왼쪽 Plan Card 424(`501:7931`) + gap 16 + 오른쪽 Subscribe Card 600(`504:1366`) Figma 비율.
+ * `lg` 미만은 1열(DOM 순서 = 읽기 순서: 현재 플랜 → 구독 신청). 카드 높이는 각자(`items-start`).
+ */
+export const PLAN_CHECKOUT_COLUMNS =
+  "grid w-full grid-cols-1 gap-4 lg:grid-cols-[minmax(0,424fr)_minmax(0,600fr)] lg:items-start";
+
 /** Title 3(20/25 590) primary — 화면 안 섹션 제목(구독 결제 "구독 관리" `<h2>`). */
 export const TITLE3 = "text-label-primary text-[20px] leading-[25px] font-[590]";
 

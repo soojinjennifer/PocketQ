@@ -32,6 +32,11 @@ interface CurrentPlanCardProps {
    */
   focusTarget: ManageFocusTarget | null;
   onFocused: () => void;
+  /**
+   * 넘기면 모든 버튼을 보이되 비활성으로 그리고, 이 문구(sr-only)를 `aria-describedby`로 이유로 알린다.
+   * 구독 결제 화면(BILL-3A/3B) 구독 전 사용자용(Q-8). 없으면 기존 8A 동작 그대로.
+   */
+  disabledReason?: string;
 }
 
 /** 버튼 묶음(Figma 8A `justify-end gap space/12`). DOM 순서 = Figma 왼→오. */
@@ -41,6 +46,7 @@ const BUTTON_ROW_END = "flex flex-wrap justify-end gap-3";
  * BILL-8A/8B/8D Plan Card(`507:3492`·`491:414`·`491:502`) — `<h3>` "현재 플랜" + InfoRows + (보호자 안내) + (안내 상자) + 버튼 행.
  * 버튼은 서버 `actions`로 정해진 목록만 그린다. 요청 중인 버튼은 `disabled` + `aria-busy`(중복 호출은 훅 ref 가드가 막는다)이고,
  * `busyLabel`이 있으면 라벨을 바꿔 오래 걸리는 대기(최대 120초)를 보여 준다(3-2 D-3).
+ * 구독 결제 화면(BILL-3A/3B `501:7931`)도 `SubscribePlanCard`가 이 카드를 `disabledReason`과 함께 재사용한다.
  */
 export function CurrentPlanCard({
   rows,
@@ -53,9 +59,11 @@ export function CurrentPlanCard({
   retryConsentRequired,
   focusTarget,
   onFocused,
+  disabledReason,
 }: CurrentPlanCardProps) {
   const titleId = useId();
   const hintId = useId();
+  const disabledReasonId = useId();
   const buttonRefs = useRef(new Map<ManageButtonId, HTMLButtonElement>());
   const titleRef = useRef<HTMLHeadingElement>(null);
   const [consent, setConsent] = useState(EMPTY_CHECKOUT_CONSENT);
@@ -88,6 +96,11 @@ export function CurrentPlanCard({
         />
       ) : null}
       <InlineAlert message={error} />
+      {disabledReason && buttons.length > 0 ? (
+        <p id={disabledReasonId} className="sr-only">
+          {disabledReason}
+        </p>
+      ) : null}
       {buttons.length > 0 ? (
         <div className={BUTTON_ROW_END}>
           {buttons.map((button) => {
@@ -102,9 +115,11 @@ export function CurrentPlanCard({
                 }}
                 variant={button.variant}
                 className={PILL_TOUCH}
-                disabled={isBusy || blockedByConsent}
+                disabled={disabledReason !== undefined || isBusy || blockedByConsent}
                 aria-busy={isBusy || undefined}
-                aria-describedby={blockedByConsent ? hintId : undefined}
+                aria-describedby={
+                  disabledReason !== undefined ? disabledReasonId : blockedByConsent ? hintId : undefined
+                }
                 onClick={() => onButton(button.id)}
               >
                 {isBusy && button.busyLabel ? button.busyLabel : button.label}

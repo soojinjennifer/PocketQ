@@ -154,7 +154,7 @@ describe("풀이 화면 402 결제 유도 팝업 — 통합", () => {
     expect(screen.queryByText("문제를 인식하지 못했습니다")).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: CTA }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Basic 구독 신청" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 3, name: "Basic 구독 신청" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/billing/subscribe");
   });
 
@@ -193,7 +193,7 @@ describe("풀이 화면 402 결제 유도 팝업 — 통합", () => {
     expect(screen.queryByText("풀이를 만들지 못했습니다")).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: CTA }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Basic 구독 신청" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 3, name: "Basic 구독 신청" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/billing/subscribe");
   });
 

@@ -1,13 +1,12 @@
 import type { BillingSubscriptionResponse, GuardianConsentStatus } from "shared-types";
 import {
-  formatKstMonthDay,
   formatKstMonthDayTime,
   formatMonthDay,
   formatYmd,
 } from "../../shared/lib/format/billingFormat";
 import type { InfoRowItem } from "../../shared/ui/info-row/InfoRows";
 import type { PaymentTableRow } from "../../shared/ui/payment-table/PaymentTable";
-import { GUARDIAN_STATUS_LABEL } from "./guardianStatusLabel";
+import { guardianSummaryLabel } from "./guardianStatusLabel";
 import { APPLE_RECEIPT_FOOTNOTE, toPaymentTableRows } from "./paymentRows";
 
 /**
@@ -123,6 +122,12 @@ const BUTTON = {
   requestGuardian: { id: "requestGuardian", label: "보호자 동의 요청하기", variant: "pill-primary" },
 } as const satisfies Record<string, ManageButton>;
 
+/**
+ * 구독 결제 화면(BILL-3A/3B `501:7931`) 현재 플랜 카드의 버튼 — 8A와 같은 "카드 변경"(primary)·"구독 해지"(glass), Figma 왼→오.
+ * 구독 전 사용자 화면이라 항상 비활성으로 그린다(Q-8 오너 결정 2026-12-08).
+ */
+export const SUBSCRIBE_PREVIEW_BUTTONS: readonly ManageButton[] = [BUTTON.changeCard, BUTTON.cancel];
+
 function appleStatusKind(sub: BillingSubscriptionResponse): ManageStatusKind | null {
   switch (sub.status) {
     case "active":
@@ -182,14 +187,7 @@ export function cardLabel(sub: BillingSubscriptionResponse): string | null {
 
 /** "완료 · 김*희 · 12월 30일" — 만 19세 미만(서버가 guardian을 줄 때)만. */
 function guardianLabel(sub: BillingSubscriptionResponse): string | null {
-  if (!sub.guardian) return null;
-  return [
-    GUARDIAN_STATUS_LABEL[sub.guardian.status],
-    sub.guardian.nameMasked,
-    sub.guardian.decidedAt ? formatKstMonthDay(sub.guardian.decidedAt) : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return sub.guardian ? guardianSummaryLabel(sub.guardian) : null;
 }
 
 function usableUntil(sub: BillingSubscriptionResponse): InfoRowItem | null {
