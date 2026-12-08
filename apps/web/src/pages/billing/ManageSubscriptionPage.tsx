@@ -6,7 +6,7 @@ import { ManageStatusView } from "../../features/billing/ManageStatusView";
 import { RecentPaymentsCard } from "../../features/billing/RecentPaymentsCard";
 import { useManageSubscription } from "../../features/billing/useManageSubscription";
 import { AppPageShell } from "../../shared/ui/page-shell/AppPageShell";
-import { TITLE3, TWO_COLUMN_EQUAL, WIDE_CONTENT } from "../../shared/ui/page-shell/layoutStyles";
+import { PAGE_STACK, TITLE3, TWO_COLUMN_EQUAL, WIDE_CONTENT } from "../../shared/ui/page-shell/layoutStyles";
 import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
 
 /**
@@ -50,7 +50,7 @@ export function ManageSubscriptionPage() {
       }
     >
       {pageState.kind === "ready" ? (
-        <div className="flex w-full flex-col items-center gap-6">
+        <div className={PAGE_STACK}>
           <ScreenTitle size="title1" align="center" title="구독 결제" />
           <div className={`${WIDE_CONTENT} flex flex-col gap-3`}>
             <h2 className={TITLE3}>구독 관리</h2>

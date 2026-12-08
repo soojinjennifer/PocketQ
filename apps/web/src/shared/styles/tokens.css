@@ -55,6 +55,12 @@
   --color-fill-tint-green: #6fa8982e;
   /* 2026-09-05 `Solve/Work Line`(`248:53`) Figma 실측, `docs/COMPONENT_MAP.md` §1 참고 */
   --color-fill-tint-red: rgba(201, 123, 110, 0.2);
+  /* (2026-12-08 오너 결정, 결제 설정 BILL-10A~10E Figma 정합) 설정 화면 Plan Summary 상자 배경 3종.
+     Figma `507:3381`(10C)·10D·10E: azure 14% `#007AFF24`(DS 밖 변수), 10A(무료 운영/체험) `#EBF6F2`,
+     10B(이용 종료) `#F8E6E2`(둘 다 Figma 변수 미연결). 설정 플랜 요약 전용 — 다른 화면에 쓰지 않는다. */
+  --color-plan-summary-basic: #007aff24;
+  --color-plan-summary-free: #ebf6f2;
+  --color-plan-summary-ended: #f8e6e2;
   --color-glass-fill: #fbfaf6f5;
   --color-glass-border: #ffffffd9;
 

@@ -17,4 +17,18 @@ describe("ScreenTitle", () => {
     expect(heading).not.toHaveClass("text-[22px]");
     expect(heading.parentElement).toHaveClass("text-center");
   });
+
+  it("기본 태그는 h1, as='h2'면 같은 스타일의 h2(한 화면에 h1 하나)", () => {
+    render(
+      <>
+        <ScreenTitle title="구독 결제" size="title1" align="center" />
+        <ScreenTitle title="Basic 구독 신청" as="h2" id="checkout-title" />
+      </>,
+    );
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    const card = screen.getByRole("heading", { level: 2, name: "Basic 구독 신청" });
+    expect(card.tagName).toBe("H2");
+    expect(card).toHaveAttribute("id", "checkout-title");
+    expect(card).toHaveClass("text-label-primary", "text-[22px]", "leading-[28px]", "font-bold");
+  });
 });

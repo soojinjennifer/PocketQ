@@ -23,11 +23,13 @@ type MenuRowTarget =
 
 type MenuRowProps = MenuRowBaseProps & MenuRowTarget;
 
-const ROW_STYLE = "border-separator flex w-full items-center gap-3 border-b py-3 text-left";
+/** 카드의 마지막 행은 구분선이 없다(Figma BILL-10A~E `507:3387`·`507:3394`·`507:3398`). */
+const ROW_STYLE = "border-separator flex w-full items-center gap-3 border-b py-3 text-left last:border-b-0";
 const INTERACTIVE_STYLE = `${ROW_STYLE} cursor-pointer ${FOCUS_RING_INSET}`;
 
 /**
- * Figma `493:482` 메뉴 행(설정 화면 `494:491`) — 17/22 라벨 + 15/20 값 + 24px 쉐브론, 위아래 12px(46px), 마지막 행도 구분선.
+ * Figma `493:482` 메뉴 행(설정 화면 `494:491`) — 17/22 라벨 + 15/20 값 + 24px 쉐브론, 위아래 12px(46px), 행 사이 구분선.
+ * 카드의 마지막 행(부모의 마지막 자식)은 구분선을 그리지 않는다(BILL-10A~E).
  */
 export function MenuRow({ label, value, showChevron, to, href, onClick }: MenuRowProps) {
   const isLink = to !== undefined || href !== undefined;

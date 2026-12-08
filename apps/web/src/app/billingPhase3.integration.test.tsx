@@ -871,8 +871,11 @@ describe("결제 Phase 3-1 — 설정 행(BILL-10C/10D)", () => {
     expect(manage).toHaveAttribute("href", "/billing/manage");
     expect(screen.getByText("다음 결제일 2027년 1월 30일")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "결제 내역·청구서" })).toHaveAttribute("href", "/billing/payments");
-    // 2단계 헤더(탭)는 그대로(DN-1).
-    expect(screen.getByRole("link", { name: "마이페이지" })).toBeInTheDocument();
+    // 헤더는 로고 + "‹ 마이페이지" 한 행, 탭 없음(BILL-10C, DN-1 해제). 플랜 요약은 Basic 상자.
+    expect(within(screen.getByRole("banner")).getByRole("link", { name: "마이페이지" })).toHaveAttribute("href", "/mypage");
+    expect(screen.queryByRole("button", { name: "마이페이지" })).not.toBeInTheDocument();
+    expect(screen.getByText("다음 결제일 2027년 1월 30일").parentElement).toHaveAttribute("data-tone", "basic");
+    expect(screen.queryByText("없음")).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^구독 신청 Basic 월/ })).not.toBeInTheDocument();
 
     const cardRow = screen.getByRole("button", { name: "결제 카드 변경 신한 ****1234" });
@@ -902,7 +905,7 @@ describe("결제 Phase 3-1 — 설정 행(BILL-10C/10D)", () => {
     expect(manageApi.undoCancelSubscription).not.toHaveBeenCalled();
   });
 
-  it("구독 이력 없음: 3-1 행 없이 2단계 표시 그대로", async () => {
+  it("구독 이력 없음(10B): 3-1 관리 행 없이 결제 내역·결제 카드 변경은 값 '없음' 정적 행", async () => {
     vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(EMPTY);
     vi.mocked(fetchBillingStatus).mockResolvedValue(
       statusOf({ entitlement: "expired", subscription: null, notice: { kind: "expired", message: "무료 체험이 종료되었어요." }, checkoutAvailable: false }),
@@ -910,7 +913,10 @@ describe("결제 Phase 3-1 — 설정 행(BILL-10C/10D)", () => {
     renderApp(["/settings"]);
     expect(await screen.findByText("이용 종료")).toBeInTheDocument();
     await waitFor(() => expect(manageApi.fetchBillingSubscription).toHaveBeenCalled());
-    expect(screen.queryByRole("link", { name: "결제 내역·청구서" })).not.toBeInTheDocument();
+    expect(await screen.findAllByText("없음")).toHaveLength(2);
+    expect(screen.getByText("결제 내역·청구서").parentElement).toHaveTextContent("결제 내역·청구서 없음");
+    expect(screen.getByText("결제 카드 변경").parentElement).toHaveTextContent("결제 카드 변경 없음");
+    expect(screen.queryByRole("link", { name: /결제 내역·청구서/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /구독 관리/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /결제 카드 변경/ })).not.toBeInTheDocument();
   });

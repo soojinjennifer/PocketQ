@@ -28,6 +28,12 @@ export const HEADLINE = "text-label-primary text-[17px] leading-[22px] font-[590
  */
 export const INLINE_LINK_TOUCH = "inline-flex min-h-11 items-center -my-3";
 
+/**
+ * Title 1 가운데 제목이 있는 페이지 본문 묶음 — 제목·콘텐츠를 가운데 세로로 쌓고 Figma Body `gap 24`
+ * (구독 결제 BILL-8A·결제 내역 BILL-11·설정 BILL-10A~E).
+ */
+export const PAGE_STACK = "flex w-full flex-col items-center gap-6";
+
 /** 넓은 콘텐츠 폭(Figma 1040px — 보호자 동의 두 칸, 구독 결제 BILL-8A 콘텐츠). */
 export const WIDE_CONTENT = "w-full max-w-[1040px]";
 

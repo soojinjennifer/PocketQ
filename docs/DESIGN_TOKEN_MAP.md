@@ -39,6 +39,9 @@
 | `fill/tint-blue` | `#5e6e8229` | `--color-fill-tint-brand` | brand 16% 알파 |
 | `fill/tint-green` | `#6fa8982e` | `--color-fill-tint-green` | accent-green 18% 알파 |
 | `fill/tint-red` | `rgba(201,123,110,0.2)` | `--color-fill-tint-red` | 2026-09-05 `Solve/Work Line`(`248:53`) Figma 실측, `docs/COMPONENT_MAP.md` §1 참고 (accent-red 20% 알파, 행 배경은 같은 값의 50% 재사용인 `bg-fill-tint-red/50`으로 10% 알파 재현) |
+| (Figma azure 14%, DS 밖 변수) | `#007aff24` | `--color-plan-summary-basic` | 신규. 2026-12-08 오너 결정 — 설정 Plan Summary 상자 배경, 구독 계열 BILL-10C/10D/10E(`507:3381`). Tailwind `bg-plan-summary-basic`. 설정 플랜 요약 전용(§5 `#007AFF` 금지의 예외 — 이 토큰으로만 쓴다) |
+| (Figma 변수 미연결) | `#ebf6f2` | `--color-plan-summary-free` | 신규. 2026-12-08 오너 결정 — 설정 Plan Summary 상자 배경, 무료 운영·체험 BILL-10A(`494:491`). `bg-plan-summary-free` |
+| (Figma 변수 미연결) | `#f8e6e2` | `--color-plan-summary-ended` | 신규. 2026-12-08 오너 결정 — 설정 Plan Summary 상자 배경, 이용 종료 BILL-10B(`507:2958`). `bg-plan-summary-ended` |
 | `glass/fill` | `#fbfaf6f5` | `--color-glass-fill` | — |
 | `glass/border` | `#ffffffd9` | `--color-glass-border` | — |
 | `kakao/yellow` | `#fee500` | `--color-kakao-bg` | 신규 (소셜 로그인 전용) |
@@ -75,10 +78,11 @@ Figma에 Radius/Spacing Variable Collection이 존재하지 않는다 — 임의
 - Spacing 스케일 자체가 문서화되어 있지 않다(참고 ZIP도 "격자 없음"이라 명시). Tailwind 기본 spacing 스케일을 사용하되, 컴포넌트별로 필요한 값을 위 프로세스로 개별 확인한다.
 - `radius/sm`: `2px` — 2026-09 design-agent 사후검수, Figma MCP `get_design_context`(체크박스 컴포넌트, node `279:816`/`279:818`, fileKey `ltyPrCk8UT8DsB3tFuw7Sr`) 실측. 마이페이지 개선 3번 체크박스(`shared/ui/checkbox/Checkbox.tsx`) 전용 — 기존에 임의로 쓰던 `rounded-[6px]`는 이 실측값과 맞지 않아 `rounded-[2px]`로 정정. `radius/14`/`radius/18`과 동일하게 별도 CSS Variable 없이 Tailwind 임의값으로 표현한다.
 - `radius/10`: `10px` — 2026-09 design-agent 실측, Figma MCP `get_design_context`(Logo 컴포넌트 `223:312`, fileKey `ltyPrCk8UT8DsB3tFuw7Sr`). `shared/ui/logo/Logo.tsx`의 `size="small"`(52px) 전용 — `size="large"`(76px)는 `radius/18`을 그대로 쓴다. 다른 반경 값들과 동일하게 별도 CSS Variable 없이 Tailwind 임의값(`rounded-[10px]`)으로 표현한다.
+- `radius/12`: `12px` — 2026-12-08 결제 설정 Figma 정합(`Plan Summary` `507:3381`, 계획 `.omc/plans/billing_figma_alignment.md` S-5). `features/billing/PlanSummary` 상자 전용. 다른 반경과 같이 CSS Variable 없이 Tailwind 임의값 `rounded-[12px]`.
 - `radius/16`: `16px` — 2026-11-24 결제 Phase 2 design-agent 사전 검토, Figma 변수 확인(`get_variable_defs` — `494:491` 설정, `489:178` 구독 신청). 결제 화면 카드(`shared/ui/card/PanelCard`)·연령 선택 카드(`shared/ui/choice-group/ChoiceGroup` card)에 쓴다. 다른 반경과 같이 CSS Variable 없이 Tailwind 임의값 `rounded-[16px]`.
 
 ## 5. 사용 금지 목록
 
 - `components/math/*.jsx`의 대체 브랜드/그림자 값 (`#4F8285`, `rgba(43,66,68,…)`) — Figma 실측과 불일치.
 - 참고 ZIP `fig-tokens.css`의 `-xxxx`/`-yyyy`/`-zzzz` 접미사 placeholder 토큰 — 미해결 Figma 변수 바인딩.
-- Plain iOS 테마 색상(`#007AFF` 등, `prototype-standalone.dc.html` 계열) — 채택된 테마 아님.
+- Plain iOS 테마 색상(`#007AFF` 등, `prototype-standalone.dc.html` 계열) — 채택된 테마 아님. 예외: 설정 Plan Summary의 azure 14%는 2026-12-08 오너 결정으로 `--color-plan-summary-basic` 토큰으로만 쓴다(§1).

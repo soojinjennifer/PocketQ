@@ -41,4 +41,19 @@ describe("MenuRow", () => {
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByText("무료 체험")).toBeInTheDocument();
   });
+
+  it("행 사이는 구분선, 카드의 마지막 행은 구분선 없음(BILL-10A~E)", () => {
+    renderRow(
+      <div>
+        <MenuRow label="이용약관" href="/terms.html" />
+        <MenuRow label="로그아웃" onClick={() => {}} />
+      </div>,
+    );
+    const first = screen.getByRole("link", { name: "이용약관 (새 탭)" });
+    const last = screen.getByRole("button", { name: "로그아웃" });
+    for (const row of [first, last]) expect(row).toHaveClass("border-b", "border-separator", "last:border-b-0");
+    // jsdom은 :last-child 변형을 계산하지 않는다 — 클래스가 걸린 행이 실제로 부모의 마지막 자식인지 확인한다.
+    expect(last.parentElement?.lastElementChild).toBe(last);
+    expect(first.parentElement?.lastElementChild).not.toBe(first);
+  });
 });

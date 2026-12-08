@@ -239,7 +239,10 @@ describe("결제 Phase 2 — 웹 통합", () => {
     fireEvent.click(screen.getByRole("link", { name: "설정" }));
     expect(await screen.findByRole("heading", { level: 1, name: "설정" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/settings");
-    expect(screen.getByRole("link", { name: "마이페이지" })).toHaveAttribute("href", "/mypage");
+    // BILL-10A~E: 헤더는 로고 + "‹ 마이페이지" 한 행(header landmark 안), 탭 없음.
+    expect(within(screen.getByRole("banner")).getByRole("link", { name: "마이페이지" })).toHaveAttribute("href", "/mypage");
+    expect(screen.queryByRole("button", { name: "마이페이지" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "문제풀기" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "로그아웃" })).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole("link", { name: /^구독 신청 Basic 월 27,000원$/ }));
@@ -311,6 +314,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
     fireEvent.click(screen.getByRole("link", { name: "설정" }));
     expect(await screen.findByText("이용 종료")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^구독 신청/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^구독 신청/)).not.toBeInTheDocument();
     // 닫힘이면 미리보기도 부르지 않는다.
     expect(billing.fetchCheckoutPreview).not.toHaveBeenCalled();
   });
@@ -827,5 +831,125 @@ describe("결제 Phase 2 — 웹 통합", () => {
       expect(link).toHaveAccessibleName("환불정책 보기 (새 탭)");
       expect(link).toHaveAttribute("href", "https://example.test/refund");
     });
+  });
+});
+
+describe("설정 화면 Figma 정합(BILL-10A~10E, `/settings`)", () => {
+  function sectionOf(title: string): HTMLElement {
+    const section = screen.getByRole("heading", { level: 2, name: title }).closest("section");
+    if (!section) throw new Error(`섹션 없음: ${title}`);
+    return section;
+  }
+
+  it("헤더 한 행·Title 1 가운데 h1 하나, 10B(결제 열림): 이용 종료 상자 + 구독 신청 + 결제 내역·카드 변경 '없음' 정적 행", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    renderApp(["/settings"]);
+
+    const title = await screen.findByRole("heading", { level: 1, name: "설정" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(title).toHaveClass("text-[28px]", "leading-[34px]", "font-bold");
+    expect(title.parentElement).toHaveClass("text-center");
+    const banner = screen.getByRole("banner");
+    expect(within(banner).getByRole("link", { name: "마이페이지" })).toHaveAttribute("href", "/mypage");
+    expect(within(banner).getByRole("img", { name: "수풀잉 로고" })).toBeInTheDocument();
+    expect(within(banner).queryByRole("button")).not.toBeInTheDocument();
+
+    // 구독·결제 카드는 이용 상태 조회 뒤에 그려진다 — 행이 나타날 때까지 기다린 다음 카드를 찾는다.
+    const subscribe = await screen.findByRole("link", { name: "구독 신청 Basic 월 27,000원" });
+    expect(subscribe).toHaveAttribute("href", "/billing/subscribe");
+    const billingCard = sectionOf("구독·결제");
+    expect(billingCard).toContainElement(subscribe);
+    expect(within(billingCard).getByText("이용 종료").parentElement).toHaveAttribute("data-tone", "ended");
+    expect(within(billingCard).getByText("이용 종료").parentElement).toHaveClass("bg-plan-summary-ended");
+
+    // 이력이 없어도 Figma대로 값 "없음" 행을 보이되, 이동 대상 근거가 없어 누를 수 없다.
+    const payments = await within(billingCard).findByText("결제 내역·청구서");
+    const paymentsRow = payments.parentElement;
+    expect(paymentsRow?.tagName).toBe("DIV");
+    expect(paymentsRow).toHaveTextContent("결제 내역·청구서 없음");
+    expect(paymentsRow?.querySelector("[data-chevron]")).toBeNull();
+    const cardRow = within(billingCard).getByText("결제 카드 변경").parentElement;
+    expect(cardRow?.tagName).toBe("DIV");
+    expect(cardRow).toHaveTextContent("결제 카드 변경 없음");
+    expect(within(billingCard).queryByRole("link", { name: /결제 내역/ })).not.toBeInTheDocument();
+    expect(within(billingCard).queryByRole("button", { name: /결제 카드 변경/ })).not.toBeInTheDocument();
+    // 카드의 마지막 행이 실제 마지막 자식(구분선 없음 클래스가 적용되는 자리).
+    expect(cardRow?.parentElement?.lastElementChild).toBe(cardRow);
+    expect(cardRow).toHaveClass("last:border-b-0");
+  });
+
+  it("10A 오픈 무료(결제 닫힘): 무료 상자 + '구독 신청 및 관리 · 오픈 무료 이용 중' 정보 행(이동 없음)", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(fetchBillingStatus).mockResolvedValue(
+      statusOf({
+        entitlement: "open_promo",
+        canUseAi: true,
+        notice: { kind: "open_promo", message: "12월 29일까지 무료로 이용할 수 있어요." },
+        checkoutAvailable: false,
+      }),
+    );
+    renderApp(["/settings"]);
+
+    const billingCard = await waitFor(() => sectionOf("구독·결제"));
+    expect(within(billingCard).getByText("오픈 무료").parentElement).toHaveAttribute("data-tone", "free");
+    const entry = await within(billingCard).findByText("구독 신청 및 관리");
+    expect(entry.parentElement?.tagName).toBe("DIV");
+    expect(entry.parentElement).toHaveTextContent("구독 신청 및 관리 오픈 무료 이용 중");
+    expect(within(billingCard).queryByRole("link")).not.toBeInTheDocument();
+    expect(await within(billingCard).findByText("결제 내역·청구서")).toBeInTheDocument();
+    expect(within(billingCard).getByText("결제 카드 변경").parentElement).toHaveTextContent("없음");
+    expect(billing.fetchCheckoutPreview).not.toHaveBeenCalled();
+  });
+
+  it("10A 무료 체험(결제 열림): '구독 신청 및 관리 · 무료 체험 이용 중' → 구독 신청", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(fetchBillingStatus).mockResolvedValue(
+      statusOf({
+        entitlement: "trial",
+        canUseAi: true,
+        notice: { kind: "trial", message: "무료 체험이 3일 남았어요." },
+        checkoutAvailable: true,
+      }),
+    );
+    const router = renderApp(["/settings"]);
+    fireEvent.click(await screen.findByRole("link", { name: "구독 신청 및 관리 무료 체험 이용 중" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/billing/subscribe"));
+  });
+
+  it("DOM 순서 구독·결제 → 계정 → 보호자 동의, 계정·보호자 동의는 같은 2열 행(lg 이상 나란히)", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue({
+      ...OPEN_PREVIEW,
+      ageDeclaration: "minor_under_19",
+      blocker: "guardian_consent_required",
+    });
+    vi.mocked(billing.fetchGuardianConsentCurrent).mockResolvedValue({ status: "pending", guardianNameMasked: "김*수" });
+    renderApp(["/settings"]);
+
+    expect(await screen.findByText("보호자 동의 상태")).toBeInTheDocument();
+    const titles = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(titles).toEqual(["구독·결제", "계정", "보호자 동의 (만 19세 미만)"]);
+
+    const account = sectionOf("계정");
+    const guardian = sectionOf("보호자 동의 (만 19세 미만)");
+    const row = account.parentElement;
+    expect(guardian.parentElement).toBe(row);
+    expect(Array.from(row?.children ?? [])).toEqual([account, guardian]);
+    expect(row).toHaveClass("grid", "grid-cols-1", "lg:grid-cols-2");
+    // 구독·결제 카드는 2열 행 밖(전체 폭).
+    expect(row?.contains(sectionOf("구독·결제"))).toBe(false);
+    // 보호자 동의 상태 행은 이동 대상이 정해지지 않아 정적 행(Q-4).
+    expect(within(guardian).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(account).getByRole("button", { name: "로그아웃" })).toBeInTheDocument();
+  });
+
+  it("만 19세 미만이 아니면 보호자 동의 섹션 없이 계정만 2열 행 왼쪽 칸", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    renderApp(["/settings"]);
+    await screen.findByRole("link", { name: "구독 신청 Basic 월 27,000원" });
+    expect(screen.queryByRole("heading", { level: 2, name: /보호자 동의/ })).not.toBeInTheDocument();
+    const account = sectionOf("계정");
+    expect(account.parentElement?.children).toHaveLength(1);
+    expect(account.parentElement).toHaveClass("lg:grid-cols-2");
   });
 });

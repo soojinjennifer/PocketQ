@@ -2,6 +2,7 @@ import { ManageStatusView } from "../../features/billing/ManageStatusView";
 import { PaymentHistoryList } from "../../features/billing/PaymentHistoryList";
 import { usePaymentHistory } from "../../features/billing/usePaymentHistory";
 import { AppPageShell } from "../../shared/ui/page-shell/AppPageShell";
+import { PAGE_STACK } from "../../shared/ui/page-shell/layoutStyles";
 import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
 
 /**
@@ -12,7 +13,7 @@ export function PaymentHistoryPage() {
   return (
     <AppPageShell header="back" back={{ to: "/settings", label: "설정" }} align={state.kind === "ready" ? "top" : "center"}>
       {state.kind === "ready" ? (
-        <div className="flex w-full flex-col items-center gap-6">
+        <div className={PAGE_STACK}>
           <ScreenTitle size="title1" align="center" title="결제 내역·청구서" />
           <PaymentHistoryList
             items={state.items}

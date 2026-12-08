@@ -40,6 +40,9 @@
   --color-fill-tint-brand: var(--color-fill-tint-brand);
   --color-fill-tint-green: var(--color-fill-tint-green);
   --color-fill-tint-red: var(--color-fill-tint-red);
+  --color-plan-summary-basic: var(--color-plan-summary-basic);
+  --color-plan-summary-free: var(--color-plan-summary-free);
+  --color-plan-summary-ended: var(--color-plan-summary-ended);
   --color-glass-fill: var(--color-glass-fill);
   --color-glass-border: var(--color-glass-border);
   --color-stroke-1: var(--color-stroke-1);
