@@ -1,7 +1,7 @@
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { PanelCard } from "../../shared/ui/card/PanelCard";
 import { BUTTON_ROW, FLOW_CARD } from "../../shared/ui/page-shell/layoutStyles";
-import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
+import { SCREEN_DESCRIPTION_STYLE, ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
 import type { GuardianResultKind } from "./useGuardianConsent";
 
 /** unreachable = 조회 실패(연결·서버 오류) — 링크 문제와 구분한다. */
@@ -48,6 +48,12 @@ interface GuardianResultViewProps {
   result: GuardianResultViewKind;
   /** 학생 닉네임(동의 화면에서 본 값). 없으면 "학생". */
   studentNickname?: string | null;
+  /**
+   * 기본 설명 대신 쓸 문단들(6B 두 문단). 각 문단은 카드 직속 `<p>`라 카드 `gap-4`(16px, Figma)로 띄워진다.
+   */
+  paragraphs?: readonly ReactNode[];
+  /** 마운트 시 제목(`<h1 tabIndex=-1>`)으로 초점을 옮긴다 — 결정·철회 뒤 결과로 바뀔 때(버튼이 사라져 초점이 body로 빠지지 않게). */
+  focusOnMount?: boolean;
   /** 결과에 덧붙일 안내(예: 철회 시 이용 가능 기간·App Store 해지 안내). */
   extra?: ReactNode;
   /** 철회 확인 등 행동 버튼. */
@@ -58,14 +64,32 @@ interface GuardianResultViewProps {
 export function GuardianResultView({
   result,
   studentNickname = null,
+  paragraphs,
+  focusOnMount = false,
   extra,
   action,
 }: GuardianResultViewProps) {
   const titleId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const copy = copyFor(result, studentNickname);
+
+  useEffect(() => {
+    if (focusOnMount) titleRef.current?.focus();
+  }, [focusOnMount]);
+
   return (
     <PanelCard variant="form" as="section" aria-labelledby={titleId} className={FLOW_CARD}>
-      <ScreenTitle id={titleId} title={copy.title} description={copy.description} />
+      <ScreenTitle
+        id={titleId}
+        title={copy.title}
+        description={paragraphs ? undefined : copy.description}
+        headingRef={focusOnMount ? titleRef : undefined}
+      />
+      {paragraphs?.map((paragraph, index) => (
+        <p key={index} className={`${SCREEN_DESCRIPTION_STYLE} break-keep`}>
+          {paragraph}
+        </p>
+      ))}
       {extra}
       {action ? <div className={BUTTON_ROW}>{action}</div> : null}
     </PanelCard>

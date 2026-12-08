@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 type ScreenTitleSize = "title2" | "title1";
 type ScreenTitleTag = "h1" | "h2" | "h3";
@@ -19,6 +19,11 @@ interface ScreenTitleProps {
    * 써서 한 화면에 `<h1>`이 둘 생기지 않게 한다. 글자 크기는 `size`가 정한다.
    */
   as?: ScreenTitleTag;
+  /**
+   * 제목 요소 ref + 프로그램 초점 대상(`tabIndex=-1`, 탭 순서 밖). 결과 화면이 바뀐 뒤 초점을 제목으로 옮길 때만 쓴다
+   * (보호자 결과 6B~6D). 없으면 기존 DOM 그대로.
+   */
+  headingRef?: Ref<HTMLHeadingElement>;
 }
 
 /** 제목 아래 설명 — Subheadline(15/20) secondary. 팝업 제목 아래 설명(연령 확인 팝업)도 같은 스타일을 쓴다. */
@@ -37,6 +42,7 @@ export function ScreenTitle({
   align = "start",
   size = "title2",
   as: Heading = "h1",
+  headingRef,
 }: ScreenTitleProps) {
   return (
     <div
@@ -46,7 +52,12 @@ export function ScreenTitle({
           : "flex flex-col gap-4 break-keep"
       }
     >
-      <Heading id={id} className={`text-label-primary ${TITLE_SIZE_STYLE[size]} font-bold`}>
+      <Heading
+        id={id}
+        ref={headingRef}
+        tabIndex={headingRef ? -1 : undefined}
+        className={`text-label-primary ${TITLE_SIZE_STYLE[size]} font-bold`}
+      >
         {title}
       </Heading>
       {description ? (

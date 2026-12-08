@@ -1178,18 +1178,20 @@ describe("보호자 동의 대기 팝업(BILL-5B `507:3128`, `/billing/subscribe
     ageDeclaration: "minor_under_19",
     blocker: "guardian_pending",
   };
-  const CURRENT: GuardianConsentCurrentResponse = {
-    status: "pending",
-    guardianNameMasked: "김*희",
-    contactMasked: "g***@example.com",
-    relation: "mother",
-    // KST 12월 30일 10:12 / 1월 6일 10:12
-    requestedAt: "2026-12-30T01:12:00.000Z",
-    expiresAt: "2027-01-06T01:12:00.000Z",
-    resendAvailableAt: "2099-01-01T00:00:00.000Z",
-  };
+  let CURRENT: GuardianConsentCurrentResponse;
 
   beforeEach(() => {
+    CURRENT = {
+      status: "pending",
+      guardianNameMasked: "김*희",
+      contactMasked: "g***@example.com",
+      relation: "mother",
+      // KST 12월 30일 10:12 / 1월 6일 10:12
+      requestedAt: "2026-12-30T01:12:00.000Z",
+      expiresAt: "2027-01-06T01:12:00.000Z",
+      // 쿨다운 중 = 테스트 시각 + 60초. 먼 미래(2099)는 setTimeout 지연이 32비트를 넘어 즉시 실행된다(S3 QA).
+      resendAvailableAt: new Date(Date.now() + 60_000).toISOString(),
+    };
     startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
     vi.mocked(billing.fetchGuardianConsentCurrent).mockReset();
     vi.mocked(billing.requestGuardianConsent).mockReset();
@@ -1343,5 +1345,384 @@ describe("보호자 동의 대기 팝업(BILL-5B `507:3128`, `/billing/subscribe
       expect(vi.mocked(billing.fetchGuardianConsentCurrent).mock.calls.length).toBeGreaterThan(currentCalls),
     );
     expect(screen.getByRole("dialog", { name: "보호자 동의를 기다리고 있어요" })).toBeInTheDocument();
+  });
+});
+
+describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-consent/:token`)", () => {
+  const originalWidth = window.screen.width;
+  const originalHeight = window.screen.height;
+  const REVOKE_TOKEN = "rvk_S4-secret-token-0123456789abcdefghijklmnopq";
+  // KST 2026-12-30 10:20 / 10:30, 이용 가능 끝 KST 2027-01-30 00:00(= "1월 29일 자정").
+  const DECIDED_AT = "2026-12-30T01:20:00.000Z";
+  const REVOKED_AT = "2026-12-30T01:30:00.000Z";
+  const USABLE_UNTIL = "2027-01-29T15:00:00.000Z";
+
+  beforeEach(() => {
+    setScreen(375, 812);
+    startWith(null);
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockReset();
+    vi.mocked(guardianApi.decideGuardianConsent).mockReset();
+    vi.mocked(guardianApi.revokeGuardianConsent).mockReset();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    setScreen(originalWidth, originalHeight);
+  });
+
+  function rowsOf(container: HTMLElement): [string, string][] {
+    return within(container)
+      .getAllByRole("term")
+      .map((term) => [term.textContent ?? "", term.nextElementSibling?.textContent ?? ""]);
+  }
+
+  function storageText(storage: Storage): string {
+    const entries: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index) ?? "";
+      entries.push(`${key}=${storage.getItem(key) ?? ""}`);
+    }
+    return entries.join("\n");
+  }
+
+  /** 보안 L-3: 철회 토큰은 메모리(React 상태)에만 — URL·history·라우터 state·storage·DOM·콘솔에 없다. */
+  function expectTokenNowhere(router: ReturnType<typeof renderApp>, consoleCalls: unknown[][]) {
+    expect(window.location.href).not.toContain(REVOKE_TOKEN);
+    expect(JSON.stringify(window.history.state ?? null)).not.toContain(REVOKE_TOKEN);
+    expect(JSON.stringify(router.state.location)).not.toContain(REVOKE_TOKEN);
+    expect(storageText(window.localStorage)).not.toContain(REVOKE_TOKEN);
+    expect(storageText(window.sessionStorage)).not.toContain(REVOKE_TOKEN);
+    expect(document.documentElement.outerHTML).not.toContain(REVOKE_TOKEN);
+    expect(JSON.stringify(consoleCalls)).not.toContain(REVOKE_TOKEN);
+  }
+
+  function spyConsole(): { calls: unknown[][]; restore: () => void } {
+    const calls: unknown[][] = [];
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        calls.push(args);
+      }),
+    );
+    return { calls, restore: () => spies.forEach((spy) => spy.mockRestore()) };
+  }
+
+  async function approve() {
+    fireEvent.change(await screen.findByLabelText("보호자 이름 확인"), { target: { value: "김민수" } });
+    fireEvent.click(screen.getByRole("button", { name: "동의합니다" }));
+  }
+
+  it("6A: 결제 조건 카드 아래 동의 카드(lg 이상도 세로 쌓기), InfoRow 8행 — 해지 방법·환불 기준은 줄바꿈 행, 환불정책 링크는 환불 기준 값 뒤", async () => {
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValue({
+      ...GUARDIAN_VIEW,
+      refundPolicyUrl: "https://example.test/refund",
+    });
+    renderApp(["/guardian-consent/tok-6a"]);
+
+    const terms = (
+      await screen.findByRole("heading", { level: 1, name: "수풀잉 Basic 결제 동의 요청" })
+    ).closest("section");
+    const decision = screen.getByRole("heading", { level: 2, name: "미성년자 계약 안내" }).closest("section");
+    if (!terms || !decision) throw new Error("카드 section 없음");
+    const stack = terms.parentElement;
+    expect(stack).toBe(decision.parentElement);
+    expect(stack).toHaveClass("w-full", "max-w-[1040px]", "flex", "flex-col", "gap-4");
+    expect(stack?.className).not.toMatch(/grid|lg:grid-cols-2/);
+    // DOM 순서 = 결제 조건 → 동의.
+    expect(terms.compareDocumentPosition(decision) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    expect(rowsOf(terms)).toEqual([
+      ["서비스", "수풀잉"],
+      ["학생", "새싹 · st****@example.com"],
+      ["플랜", "Basic"],
+      ["요금", "월 27,000원"],
+      ["결제 주기", "매월 자동결제"],
+      ["결제 방법", "카드 또는 App Store"],
+      ["해지 방법", GUARDIAN_VIEW.cancelGuide],
+      ["환불 기준", `${GUARDIAN_VIEW.refundNotice} 환불정책 보기 (새 탭)`],
+    ]);
+    const cancelValue = within(terms).getByText(GUARDIAN_VIEW.cancelGuide);
+    expect(cancelValue.tagName).toBe("DD");
+    expect(cancelValue).not.toHaveClass("sm:whitespace-nowrap");
+    const link = within(terms).getByRole("link", { name: /^환불정책 보기/ });
+    expect(link).toHaveTextContent("환불정책 보기 (새 탭)");
+    expect(link.closest("dd")).not.toHaveClass("sm:whitespace-nowrap");
+    expect(link).toHaveAttribute("target", "_blank");
+    // 예전 NoticeBox(해지 방법:/환불 기준:)는 없다.
+    expect(within(terms).queryByText(/^해지 방법:/)).not.toBeInTheDocument();
+  });
+
+  it("6B 승인 직후: 설명 2문단 + 동의 일시·동의한 조건 → '동의 철회 하기' → 확인 모달(초점 취소, 배경 inert) → 취소하면 버튼으로 초점 복귀 → 철회 → 6D 결과, 토큰은 URL·history·storage·DOM·콘솔에 없다", async () => {
+    const consoleSpy = spyConsole();
+    try {
+      vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValue(GUARDIAN_VIEW);
+      vi.mocked(guardianApi.decideGuardianConsent).mockResolvedValue({
+        state: "approved",
+        revokeAvailable: true,
+        decidedAt: DECIDED_AT,
+        revokeToken: REVOKE_TOKEN,
+      });
+      vi.mocked(guardianApi.revokeGuardianConsent).mockResolvedValue({
+        state: "revoked",
+        provider: "apple",
+        usableUntil: USABLE_UNTIL,
+        revokedAt: REVOKED_AT,
+      });
+      const router = renderApp(["/guardian-consent/tok-6b"]);
+      await approve();
+
+      const title = await screen.findByRole("heading", { level: 1, name: "동의가 완료되었어요" });
+      const card = title.closest("section");
+      if (!card) throw new Error("결과 카드 없음");
+      expect(card).toHaveClass("max-w-[560px]", "gap-4");
+      // 결정 뒤 결과로 바뀌면 초점은 제목(버튼이 사라져 body로 빠지지 않게, L-1).
+      expect(title).toHaveAttribute("tabindex", "-1");
+      await waitFor(() => expect(title).toHaveFocus());
+      // 두 문단은 카드 직속 <p> 두 개 → 카드 gap-4(16px, Figma M-1).
+      const first = within(card).getByText("새싹 님이 이제 Basic 구독을 신청할 수 있어요.");
+      const second = within(card).getByText("동의는 이 화면이나 동의 완료 메일의 링크에서 철회할 수 있어요.");
+      expect(first.tagName).toBe("P");
+      expect(second.tagName).toBe("P");
+      expect(first.parentElement).toBe(card);
+      expect(second.parentElement).toBe(card);
+      expect(first.nextElementSibling).toBe(second);
+      expect(rowsOf(card)).toEqual([
+        ["동의 일시", "2026년 12월 30일 10:20"],
+        ["동의한 조건", "Basic · 월 27,000원 · 매월 자동결제"],
+      ]);
+      expect(within(card).queryByText(/철회 안내 메일을 보내지 못했어요/)).not.toBeInTheDocument();
+      expectTokenNowhere(router, consoleSpy.calls);
+
+      const button = within(card).getByRole("button", { name: "동의 철회 하기" });
+      expect(button).toHaveClass("bg-brand");
+      fireEvent.click(button);
+      expect(await screen.findByRole("alertdialog", { name: "동의를 철회할까요?" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
+      expect(title.closest("main")).toHaveAttribute("inert");
+      fireEvent.click(screen.getByRole("button", { name: "취소" }));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(title.closest("main")).not.toHaveAttribute("inert");
+      await waitFor(() => expect(screen.getByRole("button", { name: "동의 철회 하기" })).toHaveFocus());
+      expect(guardianApi.revokeGuardianConsent).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "동의 철회 하기" }));
+      fireEvent.click(await screen.findByRole("button", { name: "철회하기" }));
+      const revokedTitle = await screen.findByRole("heading", { level: 1, name: "동의를 철회했어요" });
+      await waitFor(() => expect(revokedTitle).toHaveFocus());
+      expect(guardianApi.revokeGuardianConsent).toHaveBeenCalledTimes(1);
+      expect(guardianApi.revokeGuardianConsent).toHaveBeenCalledWith(REVOKE_TOKEN);
+      const revokedCard = revokedTitle.closest("section");
+      if (!revokedCard) throw new Error("철회 카드 없음");
+      expect(rowsOf(revokedCard)).toEqual([
+        ["이용 가능 기간", "1월 29일 자정까지"],
+        ["철회 일시", "2026년 12월 30일 10:30"],
+      ]);
+      expect(within(revokedCard).getByText(/App Store에서 직접 해지해야/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "동의 철회 하기" })).not.toBeInTheDocument();
+      expect(router.state.location.pathname).toBe("/guardian-consent/tok-6b");
+      expectTokenNowhere(router, consoleSpy.calls);
+    } finally {
+      consoleSpy.restore();
+    }
+  });
+
+  it("6B 메일 발송 실패(revokeAvailable false) + 토큰: 이 화면이 유일한 철회 수단이라는 경고, 메일 안내 문단 없음", async () => {
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValue(GUARDIAN_VIEW);
+    vi.mocked(guardianApi.decideGuardianConsent).mockResolvedValue({
+      state: "approved",
+      revokeAvailable: false,
+      decidedAt: DECIDED_AT,
+      revokeToken: REVOKE_TOKEN,
+    });
+    renderApp(["/guardian-consent/tok-mail-failed"]);
+    await approve();
+
+    const card = (await screen.findByRole("heading", { level: 1, name: "동의가 완료되었어요" })).closest("section");
+    if (!card) throw new Error("결과 카드 없음");
+    expect(
+      within(card).getByText(
+        "철회 안내 메일을 보내지 못했어요. 철회가 필요하면 이 화면을 닫기 전에 철회하거나 고객센터로 문의해 주세요.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(card).queryByText(/동의 완료 메일의 링크에서/)).not.toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "동의 철회 하기" })).toBeEnabled();
+  });
+
+  it("6B 승인 응답 필드가 잘못된 타입이면(decidedAt 숫자·revokeToken 숫자) 동의 일시 행·철회 버튼 없이 메일 안내", async () => {
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValue(GUARDIAN_VIEW);
+    vi.mocked(guardianApi.decideGuardianConsent).mockResolvedValue({
+      state: "approved",
+      revokeAvailable: true,
+      decidedAt: 1_767_000_000_000,
+      revokeToken: 42,
+    } as unknown as Awaited<ReturnType<typeof guardianApi.decideGuardianConsent>>);
+    renderApp(["/guardian-consent/tok-bad"]);
+    await approve();
+
+    const card = (await screen.findByRole("heading", { level: 1, name: "동의가 완료되었어요" })).closest("section");
+    if (!card) throw new Error("결과 카드 없음");
+    expect(rowsOf(card)).toEqual([["동의한 조건", "Basic · 월 27,000원 · 매월 자동결제"]]);
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(
+      within(card).getByText("동의를 철회하려면 동의 완료 안내 메일의 철회 링크를 이용해 주세요."),
+    ).toBeInTheDocument();
+  });
+
+  it("6B 메일 발송 실패인데 철회 토큰도 없으면: 메일 안내 대신 고객센터 문의 안내, 버튼 없음", async () => {
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValue(GUARDIAN_VIEW);
+    vi.mocked(guardianApi.decideGuardianConsent).mockResolvedValue({
+      state: "approved",
+      revokeAvailable: false,
+      decidedAt: DECIDED_AT,
+    });
+    renderApp(["/guardian-consent/tok-no-path"]);
+    await approve();
+
+    const card = (await screen.findByRole("heading", { level: 1, name: "동의가 완료되었어요" })).closest("section");
+    if (!card) throw new Error("결과 카드 없음");
+    expect(
+      within(card).getByText("철회 안내 메일을 보내지 못했어요. 동의를 철회하려면 고객센터로 문의해 주세요."),
+    ).toBeInTheDocument();
+    expect(within(card).queryByText(/메일의 철회 링크를 이용해/)).not.toBeInTheDocument();
+    expect(within(card).queryByText(/이 화면을 닫기 전에/)).not.toBeInTheDocument();
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("6B 새로고침(조회로 연 approved): 버튼 대신 메일 링크 안내, 동의 일시·동의한 조건은 조회 값", async () => {
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValue({
+      ...GUARDIAN_VIEW,
+      state: "approved",
+      decidedAt: DECIDED_AT,
+    });
+    renderApp(["/guardian-consent/tok-reload"]);
+
+    const reloadTitle = await screen.findByRole("heading", { level: 1, name: "동의가 완료되었어요" });
+    const card = reloadTitle.closest("section");
+    if (!card) throw new Error("결과 카드 없음");
+    // 조회로 연 결과는 초점을 옮기지 않는다(제목에 tabindex 없음).
+    expect(reloadTitle).not.toHaveAttribute("tabindex");
+    expect(reloadTitle).not.toHaveFocus();
+    expect(within(card).getByText("새싹 님이 이제 Basic 구독을 신청할 수 있어요.")).toBeInTheDocument();
+    expect(
+      within(card).getByText("동의를 철회하려면 동의 완료 안내 메일의 철회 링크를 이용해 주세요."),
+    ).toBeInTheDocument();
+    expect(rowsOf(card)).toEqual([
+      ["동의 일시", "2026년 12월 30일 10:20"],
+      ["동의한 조건", "Basic · 월 27,000원 · 매월 자동결제"],
+    ]);
+    expect(screen.queryByRole("button", { name: "동의 철회 하기" })).not.toBeInTheDocument();
+  });
+
+  it("6B 안 철회: 이미 철회(409)면 행 없는 철회 결과, 연결 실패면 문구 + 버튼 유지(초점 복귀)", async () => {
+    const { ApiError } = await import("../shared/api/ApiError");
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValue(GUARDIAN_VIEW);
+    vi.mocked(guardianApi.decideGuardianConsent).mockResolvedValue({
+      state: "approved",
+      revokeAvailable: true,
+      decidedAt: DECIDED_AT,
+      revokeToken: REVOKE_TOKEN,
+    });
+    vi.mocked(guardianApi.revokeGuardianConsent)
+      .mockRejectedValueOnce(new ApiError("internal_error", "동의를 철회하지 못했어요.", 500))
+      .mockRejectedValueOnce(
+        new ApiError("conflict", "이미 철회했어요.", 409, { state: "revoked" }),
+      );
+    renderApp(["/guardian-consent/tok-409"]);
+    await approve();
+
+    fireEvent.click(await screen.findByRole("button", { name: "동의 철회 하기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "철회하기" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("동의를 철회하지 못했어요.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "동의 철회 하기" })).toHaveFocus());
+
+    fireEvent.click(screen.getByRole("button", { name: "동의 철회 하기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "철회하기" }));
+    const revokedCard = (
+      await screen.findByRole("heading", { level: 1, name: "동의를 철회했어요" })
+    ).closest("section");
+    if (!revokedCard) throw new Error("철회 카드 없음");
+    expect(within(revokedCard).queryByRole("term")).not.toBeInTheDocument();
+    expect(guardianApi.revokeGuardianConsent).toHaveBeenNthCalledWith(2, REVOKE_TOKEN);
+  });
+
+  it("6C 거절: 결정 응답의 처리 일시 행(조회로 열어도 같은 행), 철회 버튼 없음", async () => {
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValue(GUARDIAN_VIEW);
+    vi.mocked(guardianApi.decideGuardianConsent).mockResolvedValue({
+      state: "declined",
+      revokeAvailable: false,
+      decidedAt: DECIDED_AT,
+    });
+    renderApp(["/guardian-consent/tok-6c"]);
+    fireEvent.change(await screen.findByLabelText("보호자 이름 확인"), { target: { value: "김민수" } });
+    fireEvent.click(screen.getByRole("button", { name: "동의하지 않습니다" }));
+
+    const declinedTitle = await screen.findByRole("heading", { level: 1, name: "동의하지 않음으로 처리했어요" });
+    await waitFor(() => expect(declinedTitle).toHaveFocus());
+    const card = declinedTitle.closest("section");
+    if (!card) throw new Error("결과 카드 없음");
+    expect(rowsOf(card)).toEqual([["처리 일시", "2026년 12월 30일 10:20"]]);
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(card).queryByText(/철회 안내 메일을 보내지 못했어요/)).not.toBeInTheDocument();
+  });
+
+  it("6C 조회로 연 거절 상태: 처리 일시 행", async () => {
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValueOnce({
+      ...GUARDIAN_VIEW,
+      state: "declined",
+      decidedAt: DECIDED_AT,
+    });
+    renderApp(["/guardian-consent/tok-declined"]);
+    const declined = (
+      await screen.findByRole("heading", { level: 1, name: "동의하지 않음으로 처리했어요" })
+    ).closest("section");
+    if (!declined) throw new Error("결과 카드 없음");
+    expect(rowsOf(declined)).toEqual([["처리 일시", "2026년 12월 30일 10:20"]]);
+  });
+
+  it("6D 조회로 연 철회 상태: 철회 일시 행만(잘못된 타입이면 행 없음)", async () => {
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValueOnce({
+      ...GUARDIAN_VIEW,
+      state: "revoked",
+      decidedAt: DECIDED_AT,
+      revokedAt: REVOKED_AT,
+    });
+    renderApp(["/guardian-consent/tok-revoked"]);
+    const revoked = (
+      await screen.findByRole("heading", { level: 1, name: "동의를 철회했어요" })
+    ).closest("section");
+    if (!revoked) throw new Error("결과 카드 없음");
+    expect(rowsOf(revoked)).toEqual([["철회 일시", "2026년 12월 30일 10:30"]]);
+  });
+
+  it("6D 조회 철회 상태에서 revokedAt이 잘못된 타입이면 행 없이 제목·설명만", async () => {
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValueOnce({
+      ...GUARDIAN_VIEW,
+      state: "revoked",
+      revokedAt: 123,
+    } as unknown as GuardianConsentView);
+    renderApp(["/guardian-consent/tok-revoked-bad"]);
+    const revoked = (
+      await screen.findByRole("heading", { level: 1, name: "동의를 철회했어요" })
+    ).closest("section");
+    if (!revoked) throw new Error("결과 카드 없음");
+    expect(within(revoked).queryByRole("term")).not.toBeInTheDocument();
+  });
+
+  it("6D 철회 링크: 이용 가능 기간(자정 관례)·철회 일시 행, toss면 Apple 안내 없음, 잘못된 타입 행 생략", async () => {
+    vi.mocked(guardianApi.revokeGuardianConsent).mockResolvedValue({
+      state: "revoked",
+      provider: "toss",
+      usableUntil: USABLE_UNTIL,
+      revokedAt: 99,
+    } as unknown as Awaited<ReturnType<typeof guardianApi.revokeGuardianConsent>>);
+    renderApp(["/guardian-consent/revoke/rv-6d"]);
+    fireEvent.click(await screen.findByRole("button", { name: "동의 철회하기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "철회하기" }));
+    const revokeTitle = await screen.findByRole("heading", { level: 1, name: "동의를 철회했어요" });
+    await waitFor(() => expect(revokeTitle).toHaveFocus());
+    const card = revokeTitle.closest("section");
+    if (!card) throw new Error("결과 카드 없음");
+    expect(rowsOf(card)).toEqual([["이용 가능 기간", "1월 29일 자정까지"]]);
+    expect(within(card).queryByText(/App Store에서 직접 해지해야/)).not.toBeInTheDocument();
   });
 });

@@ -808,6 +808,14 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - 오너 결정 Q-16 = A안(2026-12-08): 승인 응답에만 `revokeToken`(메일과 같은 철회 토큰, 승인 처리 때 만든 평문을 그대로 재사용, DB엔 해시만). 거절·재조회·철회 응답에는 없고, 동의 토큰으로 철회하는 권한은 없다. L1 §4.5·§8 한 줄 개정, `docs/API_SPEC.md` 갱신. L0 `PRD_WHYMATH.md` BILL-11("보호자는 동의를 철회할 수 있다")과 충돌 없음. `docs/DEPLOYMENT.md` 변경 없음.
 - 테스트: API 보호자 라우트·NCP 라우트 테스트 확장(새 필드, 승인 응답에만 토큰, console·알림 누출 없음), 웹 `shared/api/guardianConsent.test.ts` 신규. 화면 표시는 S3(5B 팝업)·S4(6A~6D)에서.
 
+### 3.50 결제 Figma 정합 S4 — 보호자 동의 페이지 6A~6D (2026-12-09, 미커밋)
+
+- 계획 `.omc/plans/billing_figma_alignment.md` §6.7·§6.8·§6.9 S4. 웹만(API·마이그레이션 없음).
+- 6A 세로 쌓기 + 결제 조건 InfoRow 8행(`InfoRows` 행 `wrap` 추가, Q-12). 6B 설명 2문단·동의 일시·동의한 조건, 승인 직후 응답 `revokeToken`(메모리에만)으로 "동의 철회 하기" → 확인 모달 → 같은 페이지 6D 결과, 새로고침 뒤 메일 안내, 메일 발송 실패 경고. 6C 처리 일시, 6D 이용 가능 기간(자정 관례)·철회 일시.
+- 테스트: `billingPhase2.integration.test.tsx` S4 묶음(토큰이 URL·history·storage·DOM·콘솔에 없음 단언 포함), `GuardianWaitingDialog.test.tsx`(S3 QA 포커스 복귀 회귀), `InfoRows` wrap. 5B 픽스처 `resendAvailableAt` 2099 → 테스트 시각 + 60초.
+- 검수 반영: 6B 두 문단을 별도 `<p>`(16px), 결정·철회 뒤 결과 제목으로 초점, `useGuardianConsent.test.ts`(토큰 생명주기 4경우, 변이 확인), InfoRows wrap 행 `wrap-anywhere`, 메일 실패 + 토큰 없음 → 문의 안내.
+- 결정 필요: 6B 둘째 문단·메일 실패 경고·문의 안내 문구(권장안 상수 `features/guardian-consent/guardianConsentCopy.ts`).
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

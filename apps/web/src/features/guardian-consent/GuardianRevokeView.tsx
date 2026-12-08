@@ -1,20 +1,61 @@
 import { useId } from "react";
-import { formatKstDateTime } from "../../shared/lib/format/billingFormat";
+import type { GuardianRevokeResponse } from "shared-types";
+import { formatKstDateTime, formatKstMonthDayTime } from "../../shared/lib/format/billingFormat";
 import { Button } from "../../shared/ui/button/Button";
 import { PanelCard } from "../../shared/ui/card/PanelCard";
 import { InlineAlert } from "../../shared/ui/inline-alert/InlineAlert";
 import { Modal } from "../../shared/ui/modal/Modal";
-import { InfoRows } from "../../shared/ui/info-row/InfoRows";
+import { InfoRows, type InfoRowItem } from "../../shared/ui/info-row/InfoRows";
 import { NoticeBox } from "../../shared/ui/notice-box/NoticeBox";
 import { CENTERED_PILL, FLOW_CARD } from "../../shared/ui/page-shell/layoutStyles";
 import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
 import { GuardianResultView } from "./GuardianResultView";
 import type { useGuardianRevoke } from "./useGuardianRevoke";
 
-type RevokeFlow = ReturnType<typeof useGuardianRevoke>;
+export type GuardianRevokeFlow = ReturnType<typeof useGuardianRevoke>;
 
 interface GuardianRevokeViewProps {
-  flow: RevokeFlow;
+  flow: GuardianRevokeFlow;
+}
+
+interface GuardianRevokedResultProps {
+  /**
+   * 철회 응답(또는 동의 링크 조회로 연 철회 상태의 `revokedAt`만). 이미 철회(409)면 null — 행 없이 제목·설명만.
+   */
+  response: Partial<Pick<GuardianRevokeResponse, "provider" | "usableUntil" | "revokedAt">> | null;
+  /** 철회 동작 뒤 결과로 바뀌었으면 제목으로 초점(조회로 연 철회 상태는 false). */
+  focusOnMount?: boolean;
+}
+
+/**
+ * 철회 완료 결과(Figma BILL-6D `490:349`) — 철회 링크 화면과 동의 화면(6B 안 철회) 공용. InfoRow 이용 가능 기간
+ * "M월 D일 HH:MM까지"(KST 자정이면 "M월 D일 자정까지", 앱 관례 DA7-1 — Figma "1월 29일까지"와 표기 차이 Q-20)·철회 일시
+ * "YYYY년 M월 D일 HH:MM", 서버 값이 문자열일 때만. Apple 결제면 App Store 해지 안내.
+ */
+export function GuardianRevokedResult({ response, focusOnMount = false }: GuardianRevokedResultProps) {
+  const usableUntil = typeof response?.usableUntil === "string" ? response.usableUntil : null;
+  const revokedAt = typeof response?.revokedAt === "string" ? response.revokedAt : null;
+  const rows: InfoRowItem[] = [
+    ...(usableUntil ? [{ label: "이용 가능 기간", value: `${formatKstMonthDayTime(usableUntil)}까지` }] : []),
+    ...(revokedAt ? [{ label: "철회 일시", value: formatKstDateTime(revokedAt) }] : []),
+  ];
+  return (
+    <GuardianResultView
+      result="revoked"
+      focusOnMount={focusOnMount}
+      extra={
+        <>
+          {rows.length > 0 ? <InfoRows rows={rows} /> : null}
+          {response?.provider === "apple" ? (
+            <NoticeBox>
+              <p>App Store로 결제한 구독이라면 App Store에서 직접 해지해야 다음 결제가 멈춰요.</p>
+              <p>iPad 설정 &gt; Apple 계정 &gt; 구독</p>
+            </NoticeBox>
+          ) : null}
+        </>
+      }
+    />
+  );
 }
 
 /** 철회 화면 본문(Figma `490:349`). 철회 전 안내 카드 → (확인 모달) → 철회 완료. */
@@ -22,36 +63,9 @@ export function GuardianRevokeView({ flow }: GuardianRevokeViewProps) {
   const titleId = useId();
   const { state } = flow;
 
-  if (state.kind === "invalid") return <GuardianResultView result="invalid" />;
+  if (state.kind === "invalid") return <GuardianResultView result="invalid" focusOnMount />;
 
-  if (state.kind === "revoked") {
-    const response = state.response;
-    return (
-      <GuardianResultView
-        result="revoked"
-        extra={
-          <>
-            {response?.usableUntil ? (
-              <InfoRows
-                rows={[
-                  {
-                    label: "이용 가능 기간",
-                    value: `${formatKstDateTime(response.usableUntil)}까지`,
-                  },
-                ]}
-              />
-            ) : null}
-            {response?.provider === "apple" ? (
-              <NoticeBox>
-                <p>App Store로 결제한 구독이라면 App Store에서 직접 해지해야 다음 결제가 멈춰요.</p>
-                <p>iPad 설정 &gt; Apple 계정 &gt; 구독</p>
-              </NoticeBox>
-            ) : null}
-          </>
-        }
-      />
-    );
-  }
+  if (state.kind === "revoked") return <GuardianRevokedResult response={state.response} focusOnMount />;
 
   return (
     <PanelCard variant="form" as="section" aria-labelledby={titleId} className={FLOW_CARD}>
