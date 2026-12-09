@@ -63,7 +63,7 @@ export const HISTORY_CONTENT = "w-full max-w-[720px]";
 
 /**
  * 섹션 제목(Title 3 `<h2>`) → 콘텐츠 간격 12px(Figma 3A·8A `Cards` y 37 − 25). Q-15 오너 결정(2026-12-08): 5A·11도 12로 통일
- * (Figma 5A·11의 24는 섹션 제목이 Body 직속이라 생긴 값 — Figma 수정 요청).
+ * (Figma 5A·11도 섹션 제목을 `Content` 안으로 옮겨 12로 반영 2026-12-09).
  */
 export const SECTION_GAP = "gap-3";
 

@@ -611,8 +611,21 @@ describe("결제 Phase 2 — 웹 통합", () => {
       expect(
         await screen.findByRole("heading", { level: 3, name: "결제를 다시 시도해 주세요" }),
       ).toBeInTheDocument();
-      expect(screen.getByText("신한 ****123*")).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("region", { name: "결제를 다시 시도해 주세요" })).getByText("신한 ****123*"),
+      ).toBeInTheDocument();
     }
+
+    it("재결제 화면 왼쪽 현재 플랜 카드는 등록 카드·다음 결제일을 재결제 카드와 같은 미리보기 값으로(checkout은 '없음')", async () => {
+      await openRetry();
+      const plan = screen.getByRole("heading", { level: 3, name: "현재 플랜" }).closest("section");
+      if (!plan) throw new Error("현재 플랜 카드 없음");
+      const rows = within(plan)
+        .getAllByRole("term")
+        .map((term) => [term.textContent ?? "", term.nextElementSibling?.textContent ?? ""]);
+      expect(rows).toContainEqual(["등록 카드", "신한 ****123*"]);
+      expect(rows).toContainEqual(["다음 결제일", "2027년 1월 29일"]);
+    });
 
     it("재결제 화면은 checkout과 같은 틀: h1 '구독 결제' > h2 '구독 관리' > [현재 플랜 h3, 재결제 카드 h3] 같은 2열(DOM 순서)", async () => {
       await openRetry();
@@ -679,7 +692,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
       await openRetry();
       fireEvent.click(screen.getByRole("button", { name: "결제 다시 시도" }));
       expect(await screen.findByRole("button", { name: "결제를 확인하고 있어요" })).toBeDisabled();
-      // Q-19: 재결제 처리 중에도 같은 7A 팝업(재결제 화면 위, 배경 inert, 비활성 "결제 다시 시도").
+      // Q-19(오너 확정 2026-12-09): 재결제 처리 중에도 같은 7A 팝업(재결제 화면 위, 배경 inert, 비활성 "결제 다시 시도").
       const processing = screen.getByRole("dialog", { name: "결제를 확인하고 있어요" });
       expect(within(processing).getByRole("button", { name: "결제 다시 시도" })).toBeDisabled();
       expect(within(processing).getByRole("status")).toHaveTextContent("화면을 닫지 말고 잠시만 기다려 주세요.");
@@ -1430,6 +1443,8 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
     expect(stack?.className).not.toMatch(/grid|lg:grid-cols-2/);
     // DOM 순서 = 결제 조건 → 동의.
     expect(terms.compareDocumentPosition(decision) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 6A(약관 + 동의 폼)는 위쪽 정렬 유지(오너 확정 2026-12-09).
+    expect(terms.closest("main")).not.toHaveClass("justify-center");
 
     expect(rowsOf(terms)).toEqual([
       ["서비스", "수풀잉"],
@@ -1452,7 +1467,18 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
     expect(within(terms).queryByText(/^해지 방법:/)).not.toBeInTheDocument();
   });
 
-  it("6B 승인 직후: 설명 2문단 + 동의 일시·동의한 조건 → '동의 철회 하기' → 확인 모달(초점 취소, 배경 inert) → 취소하면 버튼으로 초점 복귀 → 철회 → 6D 결과, 토큰은 URL·history·storage·DOM·콘솔에 없다", async () => {
+  it("6A 제목은 Figma대로 '수풀잉 Basic …'(서버 service 값과 무관), '서비스' 행은 서버 값 그대로", async () => {
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValue({ ...GUARDIAN_VIEW, service: "수풀잉(PocketQ)" });
+    renderApp(["/guardian-consent/tok-6a-title"]);
+    const terms = (
+      await screen.findByRole("heading", { level: 1, name: "수풀잉 Basic 결제 동의 요청" })
+    ).closest("section");
+    if (!terms) throw new Error("결제 조건 카드 없음");
+    expect(screen.queryByRole("heading", { name: /PocketQ/ })).not.toBeInTheDocument();
+    expect(rowsOf(terms)[0]).toEqual(["서비스", "수풀잉(PocketQ)"]);
+  });
+
+  it("6B 승인 직후: 설명 2문단 + 동의 일시·동의한 조건 → '동의 철회하기' → 확인 모달(초점 취소, 배경 inert) → 취소하면 버튼으로 초점 복귀 → 철회 → 6D 결과, 토큰은 URL·history·storage·DOM·콘솔에 없다", async () => {
     const consoleSpy = spyConsole();
     try {
       vi.mocked(guardianApi.fetchGuardianConsentView).mockResolvedValue(GUARDIAN_VIEW);
@@ -1475,6 +1501,8 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
       const card = title.closest("section");
       if (!card) throw new Error("결과 카드 없음");
       expect(card).toHaveClass("max-w-[560px]", "gap-4");
+      // 결과 카드는 Figma처럼 세로 가운데(오너 확정 2026-12-09) — 6A에서 바뀌면 main 정렬도 바뀐다.
+      expect(card.closest("main")).toHaveClass("flex-1", "justify-center");
       // 결정 뒤 결과로 바뀌면 초점은 제목(버튼이 사라져 body로 빠지지 않게, L-1).
       expect(title).toHaveAttribute("tabindex", "-1");
       await waitFor(() => expect(title).toHaveFocus());
@@ -1493,7 +1521,7 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
       expect(within(card).queryByText(/철회 안내 메일을 보내지 못했어요/)).not.toBeInTheDocument();
       expectTokenNowhere(router, consoleSpy.calls);
 
-      const button = within(card).getByRole("button", { name: "동의 철회 하기" });
+      const button = within(card).getByRole("button", { name: "동의 철회하기" });
       expect(button).toHaveClass("bg-brand");
       fireEvent.click(button);
       expect(await screen.findByRole("alertdialog", { name: "동의를 철회할까요?" })).toBeInTheDocument();
@@ -1502,10 +1530,10 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
       fireEvent.click(screen.getByRole("button", { name: "취소" }));
       expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
       expect(title.closest("main")).not.toHaveAttribute("inert");
-      await waitFor(() => expect(screen.getByRole("button", { name: "동의 철회 하기" })).toHaveFocus());
+      await waitFor(() => expect(screen.getByRole("button", { name: "동의 철회하기" })).toHaveFocus());
       expect(guardianApi.revokeGuardianConsent).not.toHaveBeenCalled();
 
-      fireEvent.click(screen.getByRole("button", { name: "동의 철회 하기" }));
+      fireEvent.click(screen.getByRole("button", { name: "동의 철회하기" }));
       fireEvent.click(await screen.findByRole("button", { name: "철회하기" }));
       const revokedTitle = await screen.findByRole("heading", { level: 1, name: "동의를 철회했어요" });
       await waitFor(() => expect(revokedTitle).toHaveFocus());
@@ -1518,7 +1546,7 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
         ["철회 일시", "2026년 12월 30일 10:30"],
       ]);
       expect(within(revokedCard).getByText(/App Store에서 직접 해지해야/)).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "동의 철회 하기" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "동의 철회하기" })).not.toBeInTheDocument();
       expect(router.state.location.pathname).toBe("/guardian-consent/tok-6b");
       expectTokenNowhere(router, consoleSpy.calls);
     } finally {
@@ -1545,7 +1573,7 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
       ),
     ).toBeInTheDocument();
     expect(within(card).queryByText(/동의 완료 메일의 링크에서/)).not.toBeInTheDocument();
-    expect(within(card).getByRole("button", { name: "동의 철회 하기" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "동의 철회하기" })).toBeEnabled();
   });
 
   it("6B 승인 응답 필드가 잘못된 타입이면(decidedAt 숫자·revokeToken 숫자) 동의 일시 행·철회 버튼 없이 메일 안내", async () => {
@@ -1610,7 +1638,7 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
       ["동의 일시", "2026년 12월 30일 10:20"],
       ["동의한 조건", "Basic · 월 27,000원 · 매월 자동결제"],
     ]);
-    expect(screen.queryByRole("button", { name: "동의 철회 하기" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "동의 철회하기" })).not.toBeInTheDocument();
   });
 
   it("6B 안 철회: 이미 철회(409)면 행 없는 철회 결과, 연결 실패면 문구 + 버튼 유지(초점 복귀)", async () => {
@@ -1630,12 +1658,12 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
     renderApp(["/guardian-consent/tok-409"]);
     await approve();
 
-    fireEvent.click(await screen.findByRole("button", { name: "동의 철회 하기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "동의 철회하기" }));
     fireEvent.click(await screen.findByRole("button", { name: "철회하기" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("동의를 철회하지 못했어요.");
-    await waitFor(() => expect(screen.getByRole("button", { name: "동의 철회 하기" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "동의 철회하기" })).toHaveFocus());
 
-    fireEvent.click(screen.getByRole("button", { name: "동의 철회 하기" }));
+    fireEvent.click(screen.getByRole("button", { name: "동의 철회하기" }));
     fireEvent.click(await screen.findByRole("button", { name: "철회하기" }));
     const revokedCard = (
       await screen.findByRole("heading", { level: 1, name: "동의를 철회했어요" })
@@ -1661,6 +1689,7 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
     const card = declinedTitle.closest("section");
     if (!card) throw new Error("결과 카드 없음");
     expect(rowsOf(card)).toEqual([["처리 일시", "2026년 12월 30일 10:20"]]);
+    expect(card.closest("main")).toHaveClass("justify-center");
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
     expect(within(card).queryByText(/철회 안내 메일을 보내지 못했어요/)).not.toBeInTheDocument();
   });
@@ -1692,6 +1721,7 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
     ).closest("section");
     if (!revoked) throw new Error("결과 카드 없음");
     expect(rowsOf(revoked)).toEqual([["철회 일시", "2026년 12월 30일 10:30"]]);
+    expect(revoked.closest("main")).toHaveClass("justify-center");
   });
 
   it("6D 조회 철회 상태에서 revokedAt이 잘못된 타입이면 행 없이 제목·설명만", async () => {
@@ -1716,6 +1746,8 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
       revokedAt: 99,
     } as unknown as Awaited<ReturnType<typeof guardianApi.revokeGuardianConsent>>);
     renderApp(["/guardian-consent/revoke/rv-6d"]);
+    // 철회 링크 화면은 철회 전 안내부터 결과까지 세로 가운데(철회 뒤 카드 위치가 튀지 않게).
+    expect((await screen.findByRole("button", { name: "동의 철회하기" })).closest("main")).toHaveClass("justify-center");
     fireEvent.click(await screen.findByRole("button", { name: "동의 철회하기" }));
     fireEvent.click(await screen.findByRole("button", { name: "철회하기" }));
     const revokeTitle = await screen.findByRole("heading", { level: 1, name: "동의를 철회했어요" });
@@ -1723,6 +1755,18 @@ describe("보호자 동의 페이지 Figma 정합 S4(BILL-6A~6D, `/guardian-cons
     const card = revokeTitle.closest("section");
     if (!card) throw new Error("결과 카드 없음");
     expect(rowsOf(card)).toEqual([["이용 가능 기간", "1월 29일 자정까지"]]);
+    expect(card.closest("main")).toHaveClass("justify-center");
     expect(within(card).queryByText(/App Store에서 직접 해지해야/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["guardian_token_expired", 410, "링크가 만료됐어요"],
+    ["guardian_token_invalid", 404, "링크를 찾을 수 없어요"],
+  ] as const)("%s 결과 카드도 세로 가운데", async (code, status, title) => {
+    const { ApiError } = await import("../shared/api/ApiError");
+    vi.mocked(guardianApi.fetchGuardianConsentView).mockRejectedValueOnce(new ApiError(code, title, status));
+    renderApp([`/guardian-consent/tok-${status}`]);
+    const heading = await screen.findByRole("heading", { level: 1, name: title });
+    expect(heading.closest("main")).toHaveClass("justify-center");
   });
 });

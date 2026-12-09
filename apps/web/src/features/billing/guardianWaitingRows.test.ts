@@ -19,7 +19,7 @@ function malformed(patch: Record<string, unknown>): GuardianConsentCurrentRespon
 }
 
 describe("relationShortLabel", () => {
-  it("부·모·법정대리인(Q-17), 그 밖의 값은 null", () => {
+  it("부·모·법정대리인(Q-17 오너 확정 2026-12-09), 그 밖의 값은 null", () => {
     expect(relationShortLabel("father")).toBe("부");
     expect(relationShortLabel("mother")).toBe("모");
     expect(relationShortLabel("legal_guardian")).toBe("법정대리인");

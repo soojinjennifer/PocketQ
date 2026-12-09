@@ -178,7 +178,7 @@ export function useGuardianConsent(token: string) {
     decisionError,
     /** 6B 안 철회(확인 모달·결과). 토큰은 훅 안에만 있다. */
     revokeFlow,
-    /** 승인 직후 받은 철회 토큰이 메모리에 있는지 — 있으면 6B에 "동의 철회 하기" 버튼. */
+    /** 승인 직후 받은 철회 토큰이 메모리에 있는지 — 있으면 6B에 "동의 철회하기" 버튼. */
     canRevokeHere: revokeToken !== null,
   };
 }

@@ -9,6 +9,7 @@ import { InfoRows, type InfoRowItem } from "../../shared/ui/info-row/InfoRows";
 import { NoticeBox } from "../../shared/ui/notice-box/NoticeBox";
 import { CENTERED_PILL, FLOW_CARD } from "../../shared/ui/page-shell/layoutStyles";
 import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
+import { REVOKE_HERE_BUTTON_LABEL } from "./guardianConsentCopy";
 import { GuardianResultView } from "./GuardianResultView";
 import type { useGuardianRevoke } from "./useGuardianRevoke";
 
@@ -29,7 +30,7 @@ interface GuardianRevokedResultProps {
 
 /**
  * 철회 완료 결과(Figma BILL-6D `490:349`) — 철회 링크 화면과 동의 화면(6B 안 철회) 공용. InfoRow 이용 가능 기간
- * "M월 D일 HH:MM까지"(KST 자정이면 "M월 D일 자정까지", 앱 관례 DA7-1 — Figma "1월 29일까지"와 표기 차이 Q-20)·철회 일시
+ * "M월 D일 HH:MM까지"(KST 자정이면 "M월 D일 자정까지", 앱 관례 DA7-1 — Figma 6D도 "1월 29일 자정까지", Q-20 반영 2026-12-09)·철회 일시
  * "YYYY년 M월 D일 HH:MM", 서버 값이 문자열일 때만. Apple 결제면 App Store 해지 안내.
  */
 export function GuardianRevokedResult({ response, focusOnMount = false }: GuardianRevokedResultProps) {
@@ -81,7 +82,7 @@ export function GuardianRevokeView({ flow }: GuardianRevokeViewProps) {
         disabled={state.kind === "revoking"}
         onClick={flow.askConfirm}
       >
-        동의 철회하기
+        {REVOKE_HERE_BUTTON_LABEL}
       </Button>
     </PanelCard>
   );

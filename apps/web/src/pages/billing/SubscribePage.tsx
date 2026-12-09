@@ -21,7 +21,7 @@ import { TitledPage } from "../../shared/ui/page-shell/TitledPage";
  * (h1 → h2 섹션 제목 → 카드 `<h3>`): checkout·retry는 "구독 결제" > "구독 관리" + [현재 플랜 카드(왼쪽), 구독 신청/재결제 카드(오른쪽)]
  * 두 칸(`lg` 미만 1열, retry는 Figma 프레임 없음 — checkout과 같은 틀), guardianForm(5A)은 "보호자 동의" > "보호자 동의 요청" + 입력 카드.
  * 다른 단계(연령·안내)는 각 카드 제목이 `<h1>` 그대로.
- * 팝업(배경·헤더 `inert`): 대기(5B)는 5A 틀 위 `GuardianWaitingDialog`, 재결제 처리 중은 결제 처리 중 팝업(7A, Q-19), 재결제 결과는 7B/7C 모달.
+ * 팝업(배경·헤더 `inert`): 대기(5B)는 5A 틀 위 `GuardianWaitingDialog`, 재결제 처리 중은 결제 처리 중 팝업(7A, Q-19 오너 확정 2026-12-09 — 버튼 문구 "결제 다시 시도" 유지), 재결제 결과는 7B/7C 모달.
  */
 export function SubscribePage() {
   const flow = useSubscribeFlow();
@@ -85,7 +85,7 @@ export function SubscribePage() {
       {view === "retry" && preview ? (
         <TitledPage title="구독 결제" sectionTitle="구독 관리" width="checkout">
           <div className={PLAN_CHECKOUT_COLUMNS}>
-            <SubscribePlanCard preview={preview} />
+            <SubscribePlanCard preview={preview} retry />
             <RetryPaymentCard preview={preview} retry={flow.retry} onUseNewCard={flow.chooseNewCard} />
           </div>
         </TitledPage>

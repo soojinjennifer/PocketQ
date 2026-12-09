@@ -30,7 +30,7 @@ export function guardianSummaryLabel(guardian: {
 }
 
 /**
- * 보호자 관계 짧은 표기(BILL-5B 보호자 행 "김*희 (모)"). 법정대리인은 Q-17 권장안 "법정대리인".
+ * 보호자 관계 짧은 표기(BILL-5B 보호자 행 "김*희 (모)"). 법정대리인은 "법정대리인"(Q-17 오너 확정 2026-12-09).
  * 서버 응답 값은 런타임 검사 없이 들어오므로 `unknown`을 받아 허용 값이 아니면 null(그 표기만 생략).
  */
 const RELATION_SHORT_LABEL: Record<GuardianRelation, string> = {

@@ -13,7 +13,8 @@ import { PublicPageShell } from "../../shared/ui/page-shell/PublicPageShell";
 /**
  * `/guardian-consent/:token`(로그인 없음, ViewportGuard 밖 — 휴대폰 허용, Q-O2). Figma BILL-6A `490:264`(동의),
  * 6B `507:3201`/6C `490:329`(결과), 6B 안 철회 결과는 6D `490:349`와 같은 화면.
- * 조립만 한다. 6A는 결제 조건 카드 아래 동의 카드(모든 폭에서 세로 쌓기, P-1). 6B 철회 확인 모달 동안 배경 inert.
+ * 조립만 한다. 6A는 결제 조건 카드 아래 동의 카드(모든 폭에서 세로 쌓기, P-1) — 위쪽 정렬. 그 밖(불러오는 중·결과·조회 실패)은
+ * 세로 가운데(Figma 결과 프레임, 오너 확정 2026-12-09). 6B 철회 확인 모달 동안 배경 inert.
  */
 export function GuardianConsentPage() {
   const { token = "" } = useParams();
@@ -22,6 +23,7 @@ export function GuardianConsentPage() {
 
   return (
     <PublicPageShell
+      align={state.kind === "pending" ? "top" : "center"}
       inert={revokeFlow.state.kind === "confirming"}
       overlay={<GuardianRevokeConfirmModal flow={revokeFlow} />}
     >

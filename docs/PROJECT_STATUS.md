@@ -811,10 +811,10 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 ### 3.50 결제 Figma 정합 S4 — 보호자 동의 페이지 6A~6D (2026-12-09, 미커밋)
 
 - 계획 `.omc/plans/billing_figma_alignment.md` §6.7·§6.8·§6.9 S4. 웹만(API·마이그레이션 없음).
-- 6A 세로 쌓기 + 결제 조건 InfoRow 8행(`InfoRows` 행 `wrap` 추가, Q-12). 6B 설명 2문단·동의 일시·동의한 조건, 승인 직후 응답 `revokeToken`(메모리에만)으로 "동의 철회 하기" → 확인 모달 → 같은 페이지 6D 결과, 새로고침 뒤 메일 안내, 메일 발송 실패 경고. 6C 처리 일시, 6D 이용 가능 기간(자정 관례)·철회 일시.
+- 6A 세로 쌓기 + 결제 조건 InfoRow 8행(`InfoRows` 행 `wrap` 추가, Q-12). 6B 설명 2문단·동의 일시·동의한 조건, 승인 직후 응답 `revokeToken`(메모리에만)으로 "동의 철회하기" → 확인 모달 → 같은 페이지 6D 결과, 새로고침 뒤 메일 안내, 메일 발송 실패 경고. 6C 처리 일시, 6D 이용 가능 기간(자정 관례)·철회 일시.
 - 테스트: `billingPhase2.integration.test.tsx` S4 묶음(토큰이 URL·history·storage·DOM·콘솔에 없음 단언 포함), `GuardianWaitingDialog.test.tsx`(S3 QA 포커스 복귀 회귀), `InfoRows` wrap. 5B 픽스처 `resendAvailableAt` 2099 → 테스트 시각 + 60초.
 - 검수 반영: 6B 두 문단을 별도 `<p>`(16px), 결정·철회 뒤 결과 제목으로 초점, `useGuardianConsent.test.ts`(토큰 생명주기 4경우, 변이 확인), InfoRows wrap 행 `wrap-anywhere`, 메일 실패 + 토큰 없음 → 문의 안내.
-- 결정 필요: 6B 둘째 문단·메일 실패 경고·문의 안내 문구(권장안 상수 `features/guardian-consent/guardianConsentCopy.ts`).
+- 오너 확정(2026-12-09): ① 6B 둘째 문단·메일 실패 경고·문의 안내(연락처·링크 없이 "고객센터로 문의") 현재 문구 확정(`guardianConsentCopy.ts`) ② 철회 버튼 "동의 철회하기"로 통일(6B·철회 링크 화면 같은 상수) ③ 6D "1월 29일 자정까지" 유지(Q-20) ④ 보호자 결과 카드(6B·6C·6D·철회 링크·만료·잘못된 링크)는 세로 가운데(`PublicPageShell align`), 6A는 위쪽 정렬 ⑤ 6A 제목 "수풀잉 Basic 결제 동의 요청"(웹 브랜드 상수, "서비스" 행은 서버 값) ⑥ 재결제 화면 현재 플랜 카드의 등록 카드·다음 결제일 = 재결제 카드와 같은 미리보기 값(비면 "없음"), checkout은 "없음" ⑦ "(법정대리인)"(Q-17)·재결제 처리 중 "결제 다시 시도"(Q-19) 유지. 테스트: `billingPhase2.integration.test.tsx`(정렬·제목·retry 행), `deriveSubscribePlanRows.test.ts`, `PublicPageShell.test.tsx` 신규.
 
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 

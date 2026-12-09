@@ -60,4 +60,28 @@ describe("deriveSubscribePlanRows (BILL-3A/3B 현재 플랜 카드, Q-8)", () =>
     });
     expect(pending[3]).toEqual({ label: "보호자 동의", value: "대기" });
   });
+
+  it("재결제(retry)면 다음 결제일·등록 카드는 미리보기 값(재결제 카드와 같은 출처), checkout(retry null)은 '없음'", () => {
+    const retry = deriveSubscribePlanRows({
+      status: status("trial"),
+      isMinor: false,
+      guardian: null,
+      retry: { card: { company: "신한", numberMasked: "****123*" }, nextBillingDate: "2027-01-30" },
+    });
+    expect(retry[1]).toEqual({ label: "다음 결제일", value: "2027년 1월 30일" });
+    expect(retry[2]).toEqual({ label: "등록 카드", value: "신한 ****123*" });
+    const checkout = deriveSubscribePlanRows({ status: status("trial"), isMinor: false, guardian: null, retry: null });
+    expect(checkout[1]).toEqual({ label: "다음 결제일", value: SUBSCRIBE_PLAN_NONE });
+    expect(checkout[2]).toEqual({ label: "등록 카드", value: SUBSCRIBE_PLAN_NONE });
+  });
+
+  it.each([
+    ["카드 없음·날짜 빈 값", { card: null, nextBillingDate: "" }, SUBSCRIBE_PLAN_NONE, SUBSCRIBE_PLAN_NONE],
+    ["카드사·번호 모두 null, 날짜 null", { card: { company: null, numberMasked: null }, nextBillingDate: null }, SUBSCRIBE_PLAN_NONE, SUBSCRIBE_PLAN_NONE],
+    ["번호만 있음", { card: { company: null, numberMasked: "****123*" }, nextBillingDate: null }, SUBSCRIBE_PLAN_NONE, "****123*"],
+  ] as const)("재결제 값이 비면 '없음'으로 돌아간다 — %s", (_name, retry, date, card) => {
+    const rows = deriveSubscribePlanRows({ status: status("trial"), isMinor: false, guardian: null, retry });
+    expect(rows[1]).toEqual({ label: "다음 결제일", value: date });
+    expect(rows[2]).toEqual({ label: "등록 카드", value: card });
+  });
 });

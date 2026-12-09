@@ -22,7 +22,7 @@ interface GuardianConsentResultProps {
   state: ResultState;
   /** 6B 안 철회 흐름(`useGuardianConsent().revokeFlow`). */
   revokeFlow: GuardianRevokeFlow;
-  /** 승인 직후 철회 토큰이 메모리에 있음 → "동의 철회 하기" 버튼. */
+  /** 승인 직후 철회 토큰이 메모리에 있음 → "동의 철회하기" 버튼. */
   canRevokeHere: boolean;
 }
 
