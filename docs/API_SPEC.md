@@ -271,13 +271,13 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 
 ### 보호자 공개 API (로그인 없음)
 
-체인: `Cache-Control: no-store`·`Referrer-Policy: no-referrer` → IP rate limit(20회/10분, 초과 429) → 결제 열림(닫힘 404) → validate. 토큰은 32바이트 base64url(43자), DB에는 sha256만. 응답에 보호자·학생 전체 이메일, 토큰 원문을 넣지 않는다(예외: 승인 응답의 `revokeToken` 1회 — Q-16 A안). **토큰이 두 종류다** — 동의 토큰(동의 요청 메일)과 철회 토큰(동의 완료 메일).
+체인: `Cache-Control: no-store`·`Referrer-Policy: no-referrer` → IP rate limit(20회/10분, 초과 429) → 결제 열림(닫힘 404) → validate. **예외: `revoke`는 결제 열림 게이트를 타지 않는다**(최종 QA M-1, 2026-12-09 오너 승인) — 정기결제는 `checkout_opens_at`과 무관하게 돌아가므로 긴급 닫기 중에도 보호자는 철회할 수 있어야 한다(구독 해지 API와 같은 원칙). 조회·결정은 그대로 닫힘 404. 토큰은 32바이트 base64url(43자), DB에는 sha256만. 응답에 보호자·학생 전체 이메일, 토큰 원문을 넣지 않는다(예외: 승인 응답의 `revokeToken` 1회 — Q-16 A안). **토큰이 두 종류다** — 동의 토큰(동의 요청 메일)과 철회 토큰(동의 완료 메일).
 
 | 경로 | :token | 설명 |
 |---|---|---|
 | `GET /api/guardian-consents/:token` | 동의 토큰 | `200 GuardianConsentView { state, service, studentNickname, studentEmailMasked, plan{name,amount,interval}, paymentMethods:["card","app_store"], cancelGuide, refundNotice, refundPolicyUrl, termsVersion, minorContractNotice, guardianNameMasked, decidedAt?(approved·declined·revoked), revokedAt?(revoked) }`. 없음 404, 만료 410 |
 | `POST /api/guardian-consents/:token/decision` | 동의 토큰 | 본문 `{ decision: approve|decline, guardianNameConfirm }`. pending 아니면 `409 conflict`(`details.state`). 이름 불일치(공백 정규화) `400 validation_error`(`details.remainingAttempts`), 5회째 링크 만료 `410`. 성공 `200 { state: approved|declined, revokeAvailable, decidedAt, revokeToken? }` — 철회 링크는 동의 완료 메일로 보내고, **승인 응답에만** 같은 철회 토큰을 `revokeToken`으로 한 번 돌려준다(Q-16 A안, 메일 발송 실패여도 포함). 거절·재조회(409)·조회 응답에는 없다. 토큰은 서버 로그·알림에 남기지 않고 저장소엔 해시만 둔다 |
-| `POST /api/guardian-consents/:token/revoke` | **철회 토큰** | `200 { state: "revoked", provider: toss|apple|null, usableUntil?, revokedAt }`. 토스 active·past_due → 해지 예약(cancel_scheduled, 이미 결제한 기간까지 이용), incomplete → expired, Apple → 기록만. 이미 철회 409, 없음 404 |
+| `POST /api/guardian-consents/:token/revoke` | **철회 토큰** | `200 { state: "revoked", provider: toss|apple|null, usableUntil?, revokedAt }`. 토스 active·past_due → 해지 예약(cancel_scheduled, 이미 결제한 기간까지 이용), incomplete → expired, Apple → 기록만. 이미 철회 409, 없음 404. 결제가 닫혀 있어도 동작(토스 호출 없음, DB만) |
 
 
 ---
@@ -682,7 +682,7 @@ DA-6(잠정): **과거 갱신 거래 하나만 환불**되면 Apple 상태는 Ac
 ### 요청 본문 파싱 오류(전역, 3A QA 후속)
 
 모든 JSON 엔드포인트: 잘못된 JSON은 `400 validation_error`, 100KB를 넘는 본문은 `413 payload_too_large`(표준 `{ error: { code, message } }`). 이전에는 500이었다.
-서버 로그에는 오류 유형·상태·경로만 남기고(`[errorHandler] 요청 본문 오류 type=… status=… route=POST /…`) 본문 원문·쿼리 문자열은 남기지 않는다.
+서버 로그에는 오류 유형·상태·경로만 남기고(`[errorHandler] 요청 본문 오류 type=… status=… route=POST /…`) 본문 원문·쿼리 문자열은 남기지 않는다. 경로 속 비밀 세그먼트(`/api/guardian-consents/:token…`, `/admin/billing/apple/test-notification/:token`, 그 밖에 32자 이상 불투명 토큰 모양 세그먼트 — UUID 제외)는 `:token`으로 가린다(최종 QA L-2).
 
 ### 운영 알림(`[billing-alert]` kind, 3A 추가)
 

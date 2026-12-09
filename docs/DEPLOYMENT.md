@@ -658,6 +658,127 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://pocketq-api.groundmoyo
    - `none`: 구독 화면 변화 없음.
    - 결제내역: 전액 환불 주문은 "환불", 일부는 "부분 환불"(금액 표시는 아직 없다 — 3-3 보류).
 
+### 런북: 회원 탈퇴 요청(빌링키 파기)
+
+> 근거: L1_BILLING §7.1 "계정 삭제와 결제 기록(Q12)" — 빌링키는 계정 삭제 즉시 토스에서 삭제 요청하고 DB에서도 지운다. 결제·동의 기록은 사용자와 연결을 끊은 채(FK `on delete set null`) 법정 보관 기간(대금결제·계약 기록 5년)까지 분리 보관한다. 일반 회원 탈퇴 기능은 아직 없다 — 고객 문의로 받은 탈퇴 요청을 운영자가 이 순서대로 처리한다(최종 QA M-2, 2026-12-09). **순서를 바꾸지 않는다** — 특히 사용자를 먼저 지우면 빌링키를 복호화할 수 없게 된다(암호문 AAD가 `billing_key:<user id>`).
+>
+> 이미 있는 수단: 관리자 환불 `POST /admin/billing/refund`(위 "런북: 관리자 수동 환불"), 토스 웹훅 `BILLING_DELETED` 처리(지문으로 카드 행을 `deleted`로). **빌링키 삭제를 운영자가 부를 관리자 엔드포인트는 없다** — 서버의 `deleteBillingKeyWithRetry`는 카드 변경·첫 결제 정리 때만 쓰인다. 그래서 4번은 운영자가 토스 API를 직접 부른다.
+
+1. **접수·본인 확인**: 가입 이메일, 탈퇴 사유(선택). 본인 확인은 관리자 환불과 같은 기본안(가입 이메일 주소에서 온 문의만 받는다 — **결정 필요**). 아래 SQL의 `<가입 이메일>`·`<user id>`는 SQL Editor에서만 쓰고 저장소·채팅·로그에 남기지 않는다.
+2. **구독·카드 확인**(SQL Editor, 읽기 전용):
+
+   ```sql
+   -- user id
+   select id, created_at from auth.users where email = '<가입 이메일>';
+   -- 진행 중 구독(결제사 공통, 사용자당 최대 1개)과 지난 구독
+   select id, provider, status, current_period_end, next_billing_at, cancel_source, billing_method_id, apple_original_transaction_id
+     from subscriptions where user_id = '<user id>' order by created_at desc;
+   -- 카드(빌링키) 행 전부 — 지난 카드(replaced)도 토스에 남아 있을 수 있다(카드 변경 때 best-effort 삭제, 실패면 orphan_billing_key)
+   select id, status, deleted_at, card_company, card_number_masked,
+          billing_key_fingerprint is not null as has_fingerprint,
+          billing_key_encrypted like 'v1:%' as has_key
+     from billing_methods where user_id = '<user id>' order by created_at;
+   -- 미확정 주문·환불(있으면 끝날 때까지 기다린다 — 3번으로 넘어가지 않는다)
+   select o.order_id, o.status from payment_orders o where o.user_id = '<user id>' and o.status in ('pending', 'unknown');
+   select r.id, r.status from payment_refunds r join payment_orders o on o.id = r.payment_order_id
+    where o.user_id = '<user id>' and r.status in ('requested', 'unknown');
+   -- 열린 카드 등록 세션·대기 중 보호자 동의
+   select id, kind, status from billing_checkout_sessions where user_id = '<user id>' and status in ('started', 'confirming', 'processing');
+   select id, status from guardian_consents where user_id = '<user id>' and status = 'pending';
+   ```
+
+   - `has_fingerprint = false`인 카드 행이 있으면 **사용자를 지우기 전에** tick 지문 백필이 채울 때까지 기다린다(위 "지문 백필 확인"). 백필은 사용자 id로 복호화하므로 사용자를 지운 뒤에는 영원히 비고, 지문 빈 행이 하나라도 있으면 일치하지 않는 `BILLING_DELETED` 웹훅이 모두 `pending_backfill`로 재처리에 걸린다.
+3. **구독 정리 — 결제사별**
+   - **Apple 구독**(`provider = 'apple'`, 진행 중): 수풀잉은 Apple 구독을 해지할 수 없다. 사용자에게 "iPhone 설정 > Apple 계정 > 구독에서 수풀잉 구독을 해지해 주세요. 환불은 Apple에 요청할 수 있어요(reportaproblem.apple.com)"로 안내하고, 해지했다는 회신을 받은 뒤 진행한다(L1 §7.1). Apple 행·`apple_transactions`·`apple_subscription_bindings`는 DB에서 손대지 않는다(계정 삭제 때 `user_id`만 null — 바인딩 트리거가 허용). Apple 구독자는 카드 행이 없으면 4번을 건너뛴다.
+   - **토스 구독**(`incomplete`·`active`·`cancel_scheduled`·`past_due`): 먼저 **환불 여부**를 정한다(이용약관 환불 조항, 위 "런북: 관리자 수동 환불" 3번).
+     - 환불한다 → 관리자 환불(현재 기간 주문 `revoke_now` → 구독 `refunded`, 다음 결제 없음). `status = 'done'`을 확인한 뒤 4번.
+     - 환불하지 않는다 → 탈퇴 즉시 이용과 다음 결제를 끝낸다(남은 기간은 탈퇴로 소멸 — 사용자에게 미리 알린다. 안내 문구는 **결정 필요**). 2번의 미확정 주문·환불이 **0건일 때만** 실행:
+
+       ```sql
+       update subscriptions
+          set status = 'expired',
+              next_billing_at = null,
+              cancel_requested_at = coalesce(cancel_requested_at, now()),
+              cancel_source = coalesce(cancel_source, 'admin')
+        where user_id = '<user id>' and provider = 'toss'
+          and status in ('incomplete', 'active', 'cancel_scheduled', 'past_due')
+       returning id, status;
+       ```
+
+       이 행이 잠긴 동안 갱신 claim이 돌면 claim이 먼저 끝난다 — 갱신 직후라면 2번 미확정 주문 SQL을 다시 보고 새 주문이 생겼으면 환불 여부를 다시 정한다.
+4. **토스 빌링키 삭제**(카드 행 중 `has_key = true`이고 `status`가 `active`·`replaced`인 것마다. `deleted` 행은 토스에서 이미 지워졌다 — 5번만 한다)
+   - 운영자 PC에서 실행한다(Node 22, 저장소 밖 아무 폴더). 비밀값은 `read -s`로만 넣어 셸 기록·화면에 남기지 않고, 끝나면 `unset`한다. 스크립트는 빌링키 평문을 출력하지 않는다. 첫 줄을 실행하면 프롬프트 없이 입력을 네 번 기다린다 — 시크릿 키, 암호화 키, 암호문, user id 순서로 붙여 넣고 Enter(화면에 보이지 않는다).
+   - `<암호문>`은 SQL Editor에서 `select billing_key_encrypted from billing_methods where id = '<카드 행 id>';`로 한 행씩 복사한다(복호화 키 없이는 쓸모없지만 채팅·문서에 붙이지 않는다). 시크릿 키·암호화 키는 Render `pocketq-api` 환경변수 `TOSS_SECRET_KEY`·`BILLING_ENCRYPTION_KEY`의 값이다.
+
+```bash
+# heredoc 끝 표시(JS)는 줄 맨 앞에 있어야 한다 — 이 블록을 그대로 복사해 붙인다.
+read -s TOSS_SECRET_KEY; read -s BILLING_ENCRYPTION_KEY; read -s ENC; read -s USER_ID
+export TOSS_SECRET_KEY BILLING_ENCRYPTION_KEY ENC USER_ID
+node --input-type=module <<'JS'
+import { createDecipheriv } from "node:crypto";
+const { TOSS_SECRET_KEY: sk = "", BILLING_ENCRYPTION_KEY: k = "", ENC: enc = "", USER_ID: uid = "" } = process.env;
+const key = Buffer.from(k.trim().replace(/-/g, "+").replace(/_/g, "/"), "base64");
+if (key.length !== 32) throw new Error("암호화 키 길이 오류");
+const [v, iv = "", tag = "", ct = ""] = enc.trim().split(":");
+if (v !== "v1") throw new Error("암호문 형식 오류(v1:… 아님)");
+const d = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
+d.setAAD(Buffer.from(`billing_key:${uid.trim()}`, "utf8"));
+d.setAuthTag(Buffer.from(tag, "base64url"));
+const billingKey = Buffer.concat([d.update(Buffer.from(ct, "base64url")), d.final()]).toString("utf8");
+const res = await fetch(`https://api.tosspayments.com/v1/billing/${encodeURIComponent(billingKey)}`, {
+  method: "DELETE",
+  headers: { Authorization: `Basic ${Buffer.from(`${sk.trim()}:`, "utf8").toString("base64")}` },
+  signal: AbortSignal.timeout(65_000),
+});
+const body = (await res.text()).split(billingKey).join("[billingKey]");
+console.log(`status=${res.status}`, res.ok ? "" : body.slice(0, 300));
+JS
+unset TOSS_SECRET_KEY BILLING_ENCRYPTION_KEY ENC USER_ID
+```
+
+   - `status=200` → 삭제됨. `status=404`이고 본문 코드가 `NOT_FOUND_BILLING` → 이미 없음(성공으로 본다).
+   - 복호화 오류(`Unsupported state or unable to authenticate data`) → 키·암호문·user id가 서로 맞지 않는다. 값을 다시 확인한다. 끝까지 안 되면 진행을 멈추고 토스 고객센터에 빌링키 삭제 방법을 문의한다(개발자센터 화면에서 지울 수 있는지는 **확인 필요**).
+   - 그 밖의 4xx·5xx·타임아웃 → 1분 뒤 한 번 더. 그래도 실패면 진행을 멈추고 토스에 문의한다(빌링키가 남은 채로 사용자를 지우지 않는다).
+   - 삭제가 되면 토스가 `BILLING_DELETED` 웹훅을 보내고 서버가 지문으로 그 카드 행을 `deleted`로 바꾼다. 3번에서 구독을 먼저 끝냈으므로 `billing_key_deleted` 알림은 나오지 않아야 한다.
+5. **DB 정리**(SQL Editor). 지우는 것은 빌링키 암호문뿐이다. `billing_methods` 행 자체는 `subscriptions`·`billing_checkout_sessions`가 `on delete restrict`로 가리키고 `billing_key_encrypted`가 `not null`이라 지우지 않고 값을 덮어쓴다:
+
+   ```sql
+   begin;
+   -- 빌링키 파기: 암호문을 복호화할 수 없는 표시값으로 덮어쓴다. 지문(billing_key_fingerprint)은 null로 만들지 않는다 —
+   -- 빌링키가 아닌 단방향 값이고, null이면 지문 백필·BILLING_DELETED 매칭이 계속 재처리에 걸린다(2번 주의).
+   update billing_methods
+      set billing_key_encrypted = 'purged:account_deleted',
+          status = 'deleted',
+          deleted_at = coalesce(deleted_at, now())
+    where user_id = '<user id>'
+   returning id, status, deleted_at;
+   -- 열린 카드 등록 세션은 닫는다(행은 결제 동의·주문을 가리키므로 남긴다)
+   update billing_checkout_sessions set status = 'expired'
+    where user_id = '<user id>' and status in ('started', 'confirming', 'processing');
+   -- 대기 중 보호자 동의 링크는 만료시킨다(행은 동의 증빙으로 남긴다)
+   update guardian_consents set status = 'expired'
+    where user_id = '<user id>' and status = 'pending';
+   commit;
+   ```
+
+   **남기는 것**(손대지 않는다 — 계정 삭제 때 `user_id`만 null, 5년 보관 뒤 파기): `subscriptions`, `payment_orders`, `payment_attempts`, `payment_refunds`, `subscription_consents`(정기결제·연령 신고 증빙), `guardian_consents`(보호자 동의 증빙 — 암호화된 보호자 연락처 포함), `billing_methods`의 카드사·마스킹 번호·지문, `apple_transactions`, `apple_subscription_bindings`, `billing_checkout_sessions`. **지워지는 것**(사용자 삭제 시 FK `on delete cascade`): `profiles`(연령 신고·`customer_key`·체험 정보), `problems`와 그 아래 풀이·대화 등 학습 기록.
+6. **사용자 삭제**: Supabase 대시보드 > Authentication > Users에서 그 사용자를 삭제한다. 확인:
+
+   ```sql
+   select count(*) from auth.users where id = '<user id>';                         -- 0
+   select count(*) from billing_methods where user_id = '<user id>';               -- 0 (set null)
+   select count(*) from billing_methods where billing_key_encrypted like 'v1:%' and user_id is null; -- 0 이어야 한다(남아 있으면 파기 누락)
+   ```
+7. **기록**: 처리 일시, 처리자, 구독 결제사·처리(환불/즉시 종료/Apple 안내), 토스 삭제 응답 상태, 남긴 기록 목록을 운영 기록에 남긴다. 이메일·user id 원문은 저장소에 쓰지 않는다(운영 기록 위치는 **결정 필요**). 사용자에게 처리 완료를 회신한다.
+
+**확인 필요**
+- 토스 개발자센터(상점관리자) 화면에서 빌링키를 직접 삭제할 수 있는지 — 되면 4번 스크립트 대신 쓸 수 있다.
+- 사용자 삭제 뒤 Apple 알림(`DID_RENEW` 등)이 `user_id`가 null인 구독·바인딩에 오면 어떻게 처리·알림되는지 — 운영에서 한 번 관찰한다(해지 안내를 받고도 사용자가 해지하지 않은 경우).
+- 5년 보관 뒤 파기하는 정기 절차·SQL은 아직 없다(L1 §7.1). 파기 시점 계산 기준(마지막 거래일·계약 종료일)도 정해야 한다.
+- `billing_trial_backfill_audit`(Phase 1 백필 감사표)는 `user_id`를 FK 없이 가지고 있어 삭제 뒤에도 남는다 — 남길지 지울지.
+- `payment_attempts.raw_response`에 남는 토스 응답 필드가 "결제 기록" 보관 범위 안인지(카드 마스킹 값 등) — 개인정보처리방침 개정 항목과 대조.
+- 환불하지 않고 즉시 종료할 때 남은 기간 처리(소멸 vs 환불)를 이용약관 환불 조항이 어떻게 정하는지.
+
 ## 결제·구독 Phase 3A 적용 — Apple 인앱결제 서버 (L1_BILLING §6A·§9 3A)
 
 **오너만 적용한다.** 3A 서버는 **기본 닫힘**이다 — `APPLE_IAP_SERVER_ENABLED`를 넣기 전에는 Apple API를 부르지 않고 `/api/billing/apple/*`는 403, 알림 수신은 503이다.

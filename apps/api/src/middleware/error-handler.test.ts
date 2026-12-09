@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NextFunction, Request, Response } from "express";
 import { AppError } from "../shared/errors/AppError";
-import { errorHandler } from "./error-handler";
+import { errorHandler, redactPathForLog } from "./error-handler";
 
 function createMockRes(): Response {
   const res: Partial<Response> = {};
@@ -75,5 +75,32 @@ describe("errorHandler", () => {
     expect(logged).not.toContain("SECRET-RAW-BODY");
     expect(logged).not.toContain("SECRET-QUERY");
     expect(logged).toContain(`type=${type}`);
+  });
+
+  it("L-2 본문 파싱 오류 로그에 경로 속 보호자 토큰을 남기지 않는다", () => {
+    const res = createMockRes();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const token = "GuardianTokenSECRET_abcdefghijklmnopqrstuvw";
+    const err = Object.assign(new Error("parse"), { type: "entity.parse.failed", status: 400, body: "{" });
+    errorHandler(err, { method: "POST", originalUrl: `/api/guardian-consents/${token}/decision?x=1`, url: "/" } as Request, res, vi.fn() as NextFunction);
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).not.toContain(token);
+    expect(logged).toContain("/api/guardian-consents/:token/decision");
+  });
+});
+
+describe("redactPathForLog", () => {
+  it.each([
+    ["/api/guardian-consents/abc/revoke", "/api/guardian-consents/:token/revoke"],
+    ["/api/guardian-consents/short", "/api/guardian-consents/:token"],
+    ["/API/Guardian-Consents/abc/decision", "/API/Guardian-Consents/:token/decision"],
+    ["//api//guardian-consents/abc", "//api//guardian-consents/:token"],
+    ["/admin/billing/apple/test-notification/tok-1?environment=Sandbox", "/admin/billing/apple/test-notification/:token"],
+    ["/api/billing/guardian-consents/current", "/api/billing/guardian-consents/current"],
+    ["/api/billing/guardian-consents", "/api/billing/guardian-consents"],
+    ["/api/problems/0b7c6a52-6f1e-4c55-9d43-1f0f3c2e9a10/chat", "/api/problems/0b7c6a52-6f1e-4c55-9d43-1f0f3c2e9a10/chat"],
+    ["/api/unknown/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "/api/unknown/:token"],
+  ])("%s → %s", (input, expected) => {
+    expect(redactPathForLog(input)).toBe(expected);
   });
 });

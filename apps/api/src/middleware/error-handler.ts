@@ -34,9 +34,54 @@ export function bodyParserAppError(info: BodyParserErrorInfo): AppError {
   return new AppError("validation_error", "요청 형식이 올바르지 않습니다.", 400);
 }
 
-/** 로그용: 오류 유형·상태·라우트만 남긴다(본문·쿼리 없음). */
+/**
+ * 경로 자체가 비밀값을 담는 라우트(최종 QA L-2). 앞부분이 맞으면 바로 다음 세그먼트를 `:token`으로 가린다.
+ * - `/api/guardian-consents/:token(/decision|/revoke)` — 보호자 동의·철회 토큰(로그인 없이 토큰 = 권한)
+ * - `/admin/billing/apple/test-notification/:token` — App Store 테스트 알림 토큰
+ * Express 라우팅은 대소문자를 가리지 않으므로 비교도 대소문자 무시. 본문 파서는 라우팅 전에 돌아 라우트 정보가 없다.
+ */
+const SECRET_PATH_PREFIXES: readonly (readonly string[])[] = [
+  ["api", "guardian-consents"],
+  ["admin", "billing", "apple", "test-notification"],
+];
+
+/** 위 목록 밖이라도 토큰처럼 보이는 긴 불투명 세그먼트(base64url·hex 32자 이상)는 가린다. UUID(문제 id 등)는 남긴다. */
+const OPAQUE_SEGMENT = /^[A-Za-z0-9_-]{32,}$/;
+const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment).toLowerCase();
+  } catch {
+    return segment.toLowerCase();
+  }
+}
+
+/** 로그용 경로: 쿼리를 버리고 비밀 경로 세그먼트를 `:token`으로 가린다. */
+export function redactPathForLog(rawUrl: string): string {
+  const path = rawUrl.split("?")[0]?.split("#")[0] ?? "";
+  const segments = path.split("/");
+  const meaningful = segments.map((segment, index) => ({ segment, index })).filter(({ segment }) => segment !== "");
+  const masked = new Set<number>();
+  for (const prefix of SECRET_PATH_PREFIXES) {
+    for (let start = 0; start + prefix.length < meaningful.length; start += 1) {
+      const matches = prefix.every((part, offset) => normalizeSegment(meaningful[start + offset]?.segment ?? "") === part);
+      const target = meaningful[start + prefix.length];
+      if (matches && target) masked.add(target.index);
+    }
+  }
+  return segments
+    .map((segment, index) => {
+      if (masked.has(index)) return ":token";
+      if (OPAQUE_SEGMENT.test(segment) && !UUID_SEGMENT.test(segment)) return ":token";
+      return segment;
+    })
+    .join("/");
+}
+
+/** 로그용: 오류 유형·상태·라우트만 남긴다(본문·쿼리 없음, 경로 속 토큰은 가림 — 최종 QA L-2). */
 export function logBodyParserError(info: BodyParserErrorInfo, req: Request): void {
-  console.warn(`[errorHandler] 요청 본문 오류 type=${info.type} status=${info.status} route=${req.method} ${(req.originalUrl || req.url).split("?")[0] ?? ""}`);
+  console.warn(`[errorHandler] 요청 본문 오류 type=${info.type} status=${info.status} route=${req.method} ${redactPathForLog(req.originalUrl || req.url || "")}`);
 }
 
 /**

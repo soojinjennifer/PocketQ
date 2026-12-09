@@ -826,6 +826,10 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - 수정(API): `tossCardCompany.ts` 공식 코드표(30개) + `parseTossBillingAuthorization` 우선순위 최상위 `cardCompany` → `issuerCode` 매핑 → null. checkout·카드 변경 저장 경로 둘 다 이 파서를 거친다. fake 발급은 실제 응답처럼 최상위 `cardCompany` 없이 JSON을 만들어 같은 파서를 거친다.
 - 백필: `supabase/migrations/20270119000000_billing_card_company_backfill.sql`(오너 적용, null 행만, 재실행 안전) + `supabase/checks/billing_card_company_verify.sql`. 웹 변경 없음.
 
+### 3.53 최종 QA M-1·M-2·L-2 (2026-12-09, 오너 승인, 미커밋)
+
+- M-1 보호자 철회(`POST /api/guardian-consents/:token/revoke`)를 결제 열림 게이트에서 뺐다(긴급 닫기 중에도 철회 → 해지 예약, 조회·결정·요청은 그대로 404/403). M-2 회원 탈퇴 시 빌링키 파기 런북 추가(`docs/DEPLOYMENT.md` "런북: 회원 탈퇴 요청(빌링키 파기)", 탈퇴 기능 자체는 없음). L-2 본문 파싱 오류 로그의 경로에서 보호자·Apple 테스트 알림 토큰 세그먼트를 `:token`으로 가림.
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

@@ -147,7 +147,11 @@ describe("① 결제 닫힘", () => {
     expect(publicView.status).toBe(404);
     expect(publicView.body.error.code).toBe("guardian_token_invalid");
     expect((await request(h.app).post(`/api/guardian-consents/${token}/decision`).send({ decision: "approve", guardianNameConfirm: "x" })).status).toBe(404);
-    expect((await request(h.app).post(`/api/guardian-consents/${token}/revoke`)).status).toBe(404);
+    // revoke는 결제 열림 게이트를 타지 않는다(최종 QA M-1) — 없는 토큰이라 서비스가 404로 끊는다(토스·설정 호출 없음).
+    const unknownRevoke = await request(h.app).post(`/api/guardian-consents/${token}/revoke`);
+    expect(unknownRevoke.status).toBe(404);
+    expect(unknownRevoke.body.error.code).toBe("guardian_token_invalid");
+    expect(unknownRevoke.headers["cache-control"]).toBe("no-store");
 
     const status = await request(h.app).get("/api/billing/status").set(auth("tok-adult"));
     expect(status.body.checkoutAvailable).toBe(false);
@@ -171,6 +175,82 @@ describe("① 결제 닫힘", () => {
     expect((await request(h.app).get("/api/billing/checkout-preview").set(auth("tok-adult"))).body).toEqual({ available: false });
     expect((await request(h.app).get("/api/billing/status").set(auth("tok-adult"))).body.checkoutAvailable).toBe(false);
     expect(h.tossFactoryCalls()).toBe(0);
+  });
+
+  it("M-1 결제가 닫혀 있어도 보호자 철회는 된다 → 해지 예약 / 조회·결정·동의 요청은 여전히 막힘", async () => {
+    // 열린 동안 미성년 학생이 보호자 승인 → 결제 성공(active)
+    await declare("tok-minor", "minor_under_19");
+    const requested = await request(h.app)
+      .post("/api/billing/guardian-consents")
+      .set(auth("tok-minor"))
+      .send({ guardianName: "김보호", relation: "mother", email: "guardian@example.com" });
+    expect(requested.status).toBe(201);
+    const consentToken = h.notifier.lastConsentToken();
+    const approved = await request(h.app).post(`/api/guardian-consents/${consentToken}/decision`).send({ decision: "approve", guardianNameConfirm: "김보호" });
+    expect(approved.status).toBe(200);
+    const revokeToken = h.notifier.lastRevokeToken();
+    const started = await startCheckout("tok-minor");
+    expect(started.status).toBe(200);
+    const { checkoutId, customerKey } = started.body as { checkoutId: string; customerKey: string };
+    expect((await confirm("tok-minor", checkoutId, "auth-key-minor-RAW", customerKey)).body.outcome).toBe("succeeded");
+    expect(h.store.subscriptions()[0]).toMatchObject({ status: "active" });
+
+    // 긴급 닫기(checkout_opens_at = null)
+    h.store.setCheckoutSettings({ ...OPEN_CHECKOUT_SETTINGS, checkoutOpensAt: null });
+    expect((await request(h.app).get("/api/billing/status").set(auth("tok-minor"))).body.checkoutAvailable).toBe(false);
+    const tossCallsBefore = h.toss.calls.issue.length + h.toss.calls.charge.length + h.toss.calls.lookup.length;
+
+    // 새 결제를 여는 동작은 계속 게이트를 탄다
+    const view = await request(h.app).get(`/api/guardian-consents/${consentToken}`);
+    expect(view.status).toBe(404);
+    expect(view.body.error.code).toBe("guardian_token_invalid");
+    const decision = await request(h.app).post(`/api/guardian-consents/${consentToken}/decision`).send({ decision: "decline", guardianNameConfirm: "김보호" });
+    expect(decision.status).toBe(404);
+    expect(decision.body.error.code).toBe("guardian_token_invalid");
+    const again = await request(h.app)
+      .post("/api/billing/guardian-consents")
+      .set(auth("tok-minor"))
+      .send({ guardianName: "김보호", relation: "mother", email: "guardian@example.com" });
+    expect(again.status).toBe(403);
+    expect(again.body.error.code).toBe("billing_unavailable");
+    expect(h.store.guardians()[0]?.status).toBe("approved");
+
+    // 철회는 닫힌 동안에도 된다 → 해지 예약, 이미 결제한 기간까지 이용
+    const revoked = await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
+    expect(revoked.status).toBe(200);
+    expect(revoked.headers["cache-control"]).toBe("no-store");
+    expect(revoked.headers["referrer-policy"]).toBe("no-referrer");
+    expect(revoked.body).toMatchObject({ state: "revoked", provider: "toss" });
+    expect(typeof revoked.body.usableUntil).toBe("string");
+    expect(JSON.stringify(revoked.body)).not.toContain(revokeToken);
+    expect(h.store.subscriptions()[0]).toMatchObject({ status: "cancel_scheduled", nextBillingAt: null });
+    expect(h.store.guardians()[0]?.status).toBe("revoked");
+    // 재사용은 그대로 409
+    const reused = await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
+    expect(reused.status).toBe(409);
+    expect(reused.body.error.details).toEqual({ state: "revoked" });
+    // 철회는 토스를 부르지 않는다
+    expect(h.toss.calls.issue.length + h.toss.calls.charge.length + h.toss.calls.lookup.length).toBe(tossCallsBefore);
+    for (const line of consoleOutput) expect(line).not.toContain(revokeToken);
+  });
+
+  it("L-2 보호자 토큰 경로에 깨진 JSON·큰 본문 → 400/413, 로그에 토큰 원문 없음", async () => {
+    const token = "B".repeat(43);
+    const broken = await request(h.app)
+      .post(`/api/guardian-consents/${token}/decision`)
+      .set("Content-Type", "application/json")
+      .send('{"decision":');
+    expect(broken.status).toBe(400);
+    expect(broken.body.error.code).toBe("validation_error");
+    const big = await request(h.app)
+      .post(`/api/guardian-consents/${token}/revoke`)
+      .set("Content-Type", "application/json")
+      .send(JSON.stringify({ pad: "x".repeat(200 * 1024) }));
+    expect(big.status).toBe(413);
+    const logged = consoleOutput.join("\n");
+    expect(logged).toContain("/api/guardian-consents/:token/decision");
+    expect(logged).toContain("/api/guardian-consents/:token/revoke");
+    expect(logged).not.toContain(token);
   });
 
   it("열려 있으면 status.checkoutAvailable = true", async () => {
