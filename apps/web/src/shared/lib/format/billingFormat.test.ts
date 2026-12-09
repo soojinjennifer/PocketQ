@@ -6,6 +6,7 @@ import {
   formatMonthDay,
   formatPeriod,
   formatYmd,
+  toDotDate,
 } from "./billingFormat";
 
 describe("billingFormat (결제 Phase 3 — 형식만 바꾸고 날짜를 계산하지 않는다)", () => {
@@ -18,6 +19,14 @@ describe("billingFormat (결제 Phase 3 — 형식만 바꾸고 날짜를 계산
   it("formatDotDate: YYYY-MM-DD → YYYY.MM.DD", () => {
     expect(formatDotDate("2026-12-30")).toBe("2026.12.30");
     expect(formatDotDate("x")).toBe("x");
+  });
+
+  it("toDotDate: YYYY-MM-DD → YYYY.MM.DD, 문자열이 아니거나 형식이 다르면 null", () => {
+    expect(toDotDate("2026-12-01")).toBe("2026.12.01");
+    expect(toDotDate("2027-01-30")).toBe("2027.01.30");
+    for (const bad of [null, undefined, "", "2026-12-1", "2026.12.01", "2026-12-01T00:00:00Z", 20261201, {}]) {
+      expect(toDotDate(bad)).toBeNull();
+    }
   });
 
   it("formatPeriod: 시작·마지막 날(포함)을 그대로 'M.D ~ M.D'로", () => {

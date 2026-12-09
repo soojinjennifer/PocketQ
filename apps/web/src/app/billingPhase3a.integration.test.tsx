@@ -532,6 +532,7 @@ describe("결제 3A — 설정 10E(`507:3667`, W3)", () => {
     expect(await screen.findByText("다음 갱신 예정 1월 30일")).toBeInTheDocument();
     expect(screen.getByText("Basic · App Store 결제")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "구독 신청 및 관리 Basic" })).toHaveAttribute("href", "/billing/manage");
+    // Apple은 결제 내역·청구서 값(다음 결제일)을 보이지 않는다 — 이름에 값이 붙지 않는다(오너 2026-12-09 결정은 토스 10C만).
     expect(screen.getByRole("link", { name: "결제 내역·청구서" })).toHaveAttribute("href", "/billing/payments");
     expect(screen.queryByRole("button", { name: /결제 카드 변경/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/결제 카드 변경/)).not.toBeInTheDocument();

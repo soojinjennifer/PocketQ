@@ -29,7 +29,7 @@ interface BillingSettingsSectionsProps {
  * - 배치: 구독·결제 카드 전체 폭 → 아래 2열 행 [계정(왼쪽), 보호자 동의(오른쪽, 만 19세 미만만)]. `lg`(1024) 미만은 1열 — DOM 순서가 읽기 순서.
  * - 플랜 요약: 가운데 정렬 상자 + 상태별 색(`planSummaryTone`).
  * - 10A/10B(구독 관리 대상 아님): "구독 신청 및 관리"/"구독 신청" + 결제 내역·결제 카드 변경 "없음" 정적 행(`deriveUnsubscribedSettingsRows`).
- * - 3-1(BILL-10C/10D): 토스 구독 중이면 "구독 신청 및 관리"·"결제 내역·청구서"·"결제 카드 변경"(토스 창 바로, DN-4),
+ * - 3-1(BILL-10C/10D): 토스 구독 중이면 "구독 신청 및 관리"·"결제 내역·청구서"(값 "다음 결제일 YYYY.MM.DD", 오너 2026-12-09)·"결제 카드 변경"(토스 창 바로, DN-4),
  *   해지 예약이면 "구독 관리"·"해지 취소"(→ 구독 관리, DN-4)·"결제 내역·청구서"·"결제 카드 변경". 구독 이력이 있으면 결제 열림과 무관하게 노출.
  * 날짜는 서버 값의 형식만 바꾸고 화면에서 계산하지 않는다. 구독 정보 조회가 실패하면 "없음" 행 없이 2단계 표시 그대로 둔다.
  */
@@ -87,7 +87,7 @@ export function BillingSettingsSections({ accountSection }: BillingSettingsSecti
           ) : null}
           {managed.undoRow ? <MenuRow label="해지 취소" to="/billing/manage" value="구독 계속하기" /> : null}
           {managed.paymentsRow ? (
-            <MenuRow label="결제 내역·청구서" to="/billing/payments" />
+            <MenuRow label="결제 내역·청구서" to="/billing/payments" value={managed.paymentsValue ?? undefined} />
           ) : unsubscribed?.paymentsNone ? (
             <MenuRow label="결제 내역·청구서" value="없음" />
           ) : null}

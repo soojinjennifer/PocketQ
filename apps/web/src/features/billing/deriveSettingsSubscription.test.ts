@@ -34,6 +34,7 @@ describe("deriveSettingsSubscription", () => {
       manageRow: null,
       undoRow: false,
       paymentsRow: false,
+      paymentsValue: null,
       cardChangeRow: null,
     });
   });
@@ -44,6 +45,7 @@ describe("deriveSettingsSubscription", () => {
       manageRow: { label: "구독 신청 및 관리", value: "Basic" },
       undoRow: false,
       paymentsRow: true,
+      paymentsValue: "다음 결제일 2027.01.30",
       cardChangeRow: { value: "신한 ****1234" },
     });
   });
@@ -58,6 +60,7 @@ describe("deriveSettingsSubscription", () => {
       manageRow: { label: "구독 관리" },
       undoRow: true,
       paymentsRow: true,
+      paymentsValue: null,
       cardChangeRow: { value: "신한 ****1234" },
     });
   });
@@ -86,6 +89,7 @@ describe("deriveSettingsSubscription", () => {
       manageRow: { label: "구독 신청 및 관리", value: "Basic" },
       undoRow: false,
       paymentsRow: true,
+      paymentsValue: null,
       cardChangeRow: null,
     });
   });
@@ -107,6 +111,7 @@ describe("deriveSettingsSubscription", () => {
       manageRow: { label: "구독 관리" },
       undoRow: false,
       paymentsRow: true,
+      paymentsValue: null,
       cardChangeRow: null,
     });
   });
@@ -127,8 +132,45 @@ describe("deriveSettingsSubscription", () => {
         manageRow: null,
         undoRow: false,
         paymentsRow: true,
+        paymentsValue: null,
         cardChangeRow: null,
       });
+    }
+  });
+});
+
+describe("deriveSettingsSubscription — 결제 내역·청구서 행 값(BILL-10C, 오너 2026-12-09 DN-9 해제)", () => {
+  it("토스 active: '다음 결제일 YYYY.MM.DD'(요약과 같은 서버 nextBillingDate)", () => {
+    expect(deriveSettingsSubscription(sub({ nextBillingDate: "2026-12-01" })).paymentsValue).toBe("다음 결제일 2026.12.01");
+  });
+
+  it("토스 active + 카드 삭제: 결제가 예정돼 있으므로 표시(요약도 같은 날짜)", () => {
+    expect(deriveSettingsSubscription(sub({ cardStatus: "deleted" })).paymentsValue).toBe("다음 결제일 2027.01.30");
+  });
+
+  it("해지 예약·결제 실패·Apple(구독 중 포함)·만료는 다음 결제일을 보이지 않는다(서버가 날짜를 줘도)", () => {
+    const cases: Partial<BillingSubscriptionResponse>[] = [
+      { status: "cancel_scheduled", usableUntilDate: "2027-01-29" },
+      { status: "past_due" },
+      { provider: "apple", card: null, cardStatus: null },
+      { provider: "apple", card: null, cardStatus: null, status: "cancel_scheduled" },
+      { provider: "apple", card: null, cardStatus: null, status: "past_due" },
+      { status: "expired" },
+      { provider: null, status: null, recentPayments: [] },
+    ];
+    for (const overrides of cases) {
+      expect(deriveSettingsSubscription(sub({ nextBillingDate: "2027-01-30", ...overrides })).paymentsValue).toBeNull();
+    }
+    expect(deriveSettingsSubscription(null).paymentsValue).toBeNull();
+  });
+
+  it("값이 없거나 잘못된 형식이면 값 없이(행은 그대로)", () => {
+    const bad: unknown[] = [null, "", "2027-1-30", "2027.01.30", "2027-01-30T00:00:00Z", 20270130];
+    for (const nextBillingDate of bad) {
+      // 서버 계약 밖 값(숫자 등)도 방어하는지 본다.
+      const view = deriveSettingsSubscription(sub({ nextBillingDate: nextBillingDate as string | null }));
+      expect(view.paymentsRow).toBe(true);
+      expect(view.paymentsValue).toBeNull();
     }
   });
 });

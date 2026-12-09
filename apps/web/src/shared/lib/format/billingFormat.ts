@@ -47,6 +47,14 @@ export function formatDotDate(ymd: string): string {
   return `${match[1]}.${match[2]}.${match[3]}`;
 }
 
+/**
+ * 서버 "YYYY-MM-DD" → "2026.12.01"(설정 BILL-10C "결제 내역·청구서" 행 값 "다음 결제일 2026.12.01", Figma `507:3368`).
+ * `formatDotDate`와 달리 문자열이 아니거나 형식이 다르면 원문 대신 null — 호출 측이 값 없이 그린다.
+ */
+export function toDotDate(value: unknown): string | null {
+  return typeof value === "string" && YMD.test(value) ? formatDotDate(value) : null;
+}
+
 function shortMonthDay(ymd: string): string {
   const match = YMD.exec(ymd);
   if (!match) return ymd;

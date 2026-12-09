@@ -139,7 +139,7 @@
 - **DN-6** 결제 상태는 색 없이 글자만(`Badge` 쓰지 않음).
 - **DN-7** past_due·만료·카드 삭제는 8A 레이아웃 재사용 + L1 §4.1 문구.
 - **DN-8** BILL-11 다음 페이지는 `Button pill-glass` "더 보기".
-- **DN-9** 설정 Plan Summary azure 14% 배경(금지 색) 쓰지 않음, 10C 자리표시 날짜 제거 — Figma 수정 요청 대상. **2026-12-08 배경 부분 해제(오너 결정)**: Figma 색으로 새 토큰 3개(`--color-plan-summary-basic` `#007aff24` 10C/10D/10E, `-free` `#ebf6f2` 10A, `-ended` `#f8e6e2` 10B, `docs/DESIGN_TOKEN_MAP.md`) + 가운데 정렬 상자. 10C 결제 내역 행 자리표시 날짜는 계속 미표시(Figma 수정 요청 유지).
+- **DN-9** 설정 Plan Summary azure 14% 배경(금지 색) 쓰지 않음, 10C 자리표시 날짜 제거 — Figma 수정 요청 대상. **2026-12-08 배경 부분 해제(오너 결정)**: Figma 색으로 새 토큰 3개(`--color-plan-summary-basic` `#007aff24` 10C/10D/10E, `-free` `#ebf6f2` 10A, `-ended` `#f8e6e2` 10B, `docs/DESIGN_TOKEN_MAP.md`) + 가운데 정렬 상자. ~~10C 결제 내역 행 자리표시 날짜는 계속 미표시~~ → **2026-12-09 해제(오너 지시)**: 10C "결제 내역·청구서" 행 값 "다음 결제일 YYYY.MM.DD"(`MenuRow` 기존 값 스타일, 서버 `nextBillingDate` → `toDotDate`). 토스 active(카드 삭제 포함)만 표시, 해지 예약·결제 실패·Apple·10A/10B·값 없음/형식 오류는 값 없음(`deriveSettingsSubscription` `paymentsValue`).
 - **DN-10** Apple 행 영수증 칸 "-", 영수증 링크는 brand Semibold 밑줄 없음. "-"는 열 스타일(brand 590)을 그대로 따른다(비링크) — 스크린리더용 대체 문구는 넣지 않음(필요 시 결정).
 - **DN-11** 결제 내역 빈 상태 "결제 내역이 없어요"(L1 문구가 있으면 L1 우선).
 - **DN-12** Figma 없는 오류·성공 알림은 L1 문구 우선, 없으면 2단계 InlineAlert 패턴. 사후 검수 확인.

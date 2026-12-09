@@ -889,7 +889,8 @@ describe("결제 Phase 3-1 — 설정 행(BILL-10C/10D)", () => {
     const manage = await screen.findByRole("link", { name: "구독 신청 및 관리 Basic" });
     expect(manage).toHaveAttribute("href", "/billing/manage");
     expect(screen.getByText("다음 결제일 2027년 1월 30일")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "결제 내역·청구서" })).toHaveAttribute("href", "/billing/payments");
+    // 결제 내역·청구서 값 "다음 결제일 YYYY.MM.DD"(Figma 10C `507:3368`, 오너 2026-12-09 DN-9 해제) — 요약과 같은 서버 날짜.
+    expect(screen.getByRole("link", { name: "결제 내역·청구서 다음 결제일 2027.01.30" })).toHaveAttribute("href", "/billing/payments");
     // 헤더는 로고 + "‹ 마이페이지" 한 행, 탭 없음(BILL-10C, DN-1 해제). 플랜 요약은 Basic 상자.
     expect(within(screen.getByRole("banner")).getByRole("link", { name: "마이페이지" })).toHaveAttribute("href", "/mypage");
     expect(screen.queryByRole("button", { name: "마이페이지" })).not.toBeInTheDocument();
@@ -915,13 +916,32 @@ describe("결제 Phase 3-1 — 설정 행(BILL-10C/10D)", () => {
     expect(await screen.findByText("1월 29일까지 이용 가능")).toBeInTheDocument();
     expect(screen.getByText("Basic(해지 예약)")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "구독 관리" })).toHaveAttribute("href", "/billing/manage");
+    // 해지 예약은 다음 결제가 없으므로 값 없음.
     expect(screen.getByRole("link", { name: "결제 내역·청구서" })).toBeInTheDocument();
+    expect(screen.queryByText(/다음 결제일/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "결제 카드 변경 신한 ****1234" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("link", { name: "해지 취소 구독 계속하기" }));
     expect(await screen.findByRole("heading", { level: 1, name: "구독 결제" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/billing/manage");
     expect(manageApi.undoCancelSubscription).not.toHaveBeenCalled();
+  });
+
+  it("결제 실패(past_due)는 결제 내역·청구서에 다음 결제일을 보이지 않는다(서버가 날짜를 줘도)", async () => {
+    vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(
+      subscriptionOf({ status: "past_due", notice: "결제가 완료되지 않았어요." }),
+    );
+    renderApp(["/settings"]);
+    expect(await screen.findByText("결제가 완료되지 않았어요.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "결제 내역·청구서" })).toHaveAttribute("href", "/billing/payments");
+    expect(screen.queryByText(/다음 결제일/)).not.toBeInTheDocument();
+  });
+
+  it("다음 결제일이 잘못된 형식이면 결제 내역·청구서는 값 없이 그대로", async () => {
+    vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(subscriptionOf({ nextBillingDate: "2027/01/30" }));
+    renderApp(["/settings"]);
+    expect(await screen.findByRole("link", { name: "결제 내역·청구서" })).toHaveAttribute("href", "/billing/payments");
+    expect(screen.queryByText(/^다음 결제일 \d{4}\.\d{2}\.\d{2}$/)).not.toBeInTheDocument();
   });
 
   it("구독 이력 없음(10B): 3-1 관리 행 없이 결제 내역·결제 카드 변경은 값 '없음' 정적 행", async () => {
@@ -944,7 +964,7 @@ describe("결제 Phase 3-1 — 설정 행(BILL-10C/10D)", () => {
     vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(ACTIVE);
     vi.mocked(manageApi.fetchPaymentHistory).mockResolvedValue({ items: [PAYMENT], nextCursor: null });
     const router = renderApp(["/settings"]);
-    fireEvent.click(await screen.findByRole("link", { name: "결제 내역·청구서" }));
+    fireEvent.click(await screen.findByRole("link", { name: /^결제 내역·청구서/ }));
     expect(await screen.findByRole("heading", { level: 1, name: "결제 내역·청구서" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "설정" }));
     expect(await screen.findByRole("heading", { level: 1, name: "설정" })).toBeInTheDocument();
