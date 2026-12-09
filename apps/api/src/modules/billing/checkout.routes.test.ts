@@ -255,6 +255,8 @@ describe("② 정상 흐름 start → confirm → succeeded", () => {
     const [method] = h.store.methods();
     expect(method?.billingKeyEncrypted.startsWith("v1:")).toBe(true);
     expect(method?.billingKeyEncrypted).not.toContain(FAKE_BILLING_KEY_PREFIX);
+    // fake 기본 발급 응답은 테스트 키 실제 응답처럼 최상위 cardCompany가 없고 card.issuerCode "61"만 있다 → 코드표로 "현대" 저장.
+    expect(method?.cardCompany).toBe("현대");
 
     const status = await request(h.app).get("/api/billing/status").set(auth("tok-adult"));
     expect(status.body).toMatchObject({ entitlement: "basic_active", canUseAi: true, notice: null });
@@ -269,6 +271,42 @@ describe("② 정상 흐름 start → confirm → succeeded", () => {
       freeAccessEndAt: kst("2027-01-14T10:00").toISOString(),
       message: "지금 결제하면 남은 무료 이용 기간(1월 14일까지)은 사라지고, 오늘부터 Basic 이용 기간이 시작돼요.",
     });
+  });
+});
+
+describe("카드사 이름: 발급 응답 최상위 cardCompany가 없으면 card.issuerCode 코드표로 채운다", () => {
+  it("cardCompany 없음 + issuerCode '61' → 현대(응답·저장 모두)", async () => {
+    const { checkoutId, customerKey } = await adultStarted();
+    h.toss.queueIssue({ type: "success", issuerCode: "61" });
+    const done = await confirm("tok-adult", checkoutId, "auth-key-RAW-CC61", customerKey);
+    expect(done.body).toMatchObject({ outcome: "succeeded", card: { company: "현대", numberMasked: "****123*" } });
+    expect(h.store.methods()[0]?.cardCompany).toBe("현대");
+  });
+
+  it("cardCompany 없음 + issuerCode '41' → 신한, 구독 조회에도 같은 이름", async () => {
+    const { checkoutId, customerKey } = await adultStarted();
+    h.toss.queueIssue({ type: "success", issuerCode: "41" });
+    const done = await confirm("tok-adult", checkoutId, "auth-key-RAW-CC41", customerKey);
+    expect(done.body).toMatchObject({ outcome: "succeeded", card: { company: "신한", numberMasked: "****123*" } });
+    expect(h.store.methods()[0]?.cardCompany).toBe("신한");
+    const sub = await request(h.app).get("/api/billing/subscription").set(auth("tok-adult"));
+    expect(sub.body.card).toEqual({ company: "신한", numberMasked: "****123*" });
+  });
+
+  it("최상위 cardCompany가 있으면 issuerCode보다 우선", async () => {
+    const { checkoutId, customerKey } = await adultStarted();
+    h.toss.queueIssue({ type: "success", cardCompany: "롯데", issuerCode: "61" });
+    const done = await confirm("tok-adult", checkoutId, "auth-key-RAW-CCTOP", customerKey);
+    expect(done.body).toMatchObject({ outcome: "succeeded", card: { company: "롯데" } });
+    expect(h.store.methods()[0]?.cardCompany).toBe("롯데");
+  });
+
+  it("모르는 issuerCode면 지어내지 않고 null", async () => {
+    const { checkoutId, customerKey } = await adultStarted();
+    h.toss.queueIssue({ type: "success", issuerCode: "99" });
+    const done = await confirm("tok-adult", checkoutId, "auth-key-RAW-CC99", customerKey);
+    expect(done.body).toMatchObject({ outcome: "succeeded", card: { company: null, numberMasked: "****123*" } });
+    expect(h.store.methods()[0]?.cardCompany).toBeNull();
   });
 });
 

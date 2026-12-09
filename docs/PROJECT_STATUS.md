@@ -820,6 +820,12 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 
 - 오너 지시(2026-12-09)로 DN-9 "10C 결제 내역 행 자리표시 날짜 미표시" 해제: 토스 active(카드 삭제 포함)일 때만 행 값 "다음 결제일 YYYY.MM.DD"(서버 `nextBillingDate`, `toDotDate`). 해지 예약·결제 실패·Apple·무료·종료·값 없음/형식 오류는 값 없음. 웹만(API 변경 없음). 결제 카드 변경 행 카드사 누락은 서버 `card_company` null(화면은 이미 조합) — 코드 변경 없음.
 
+### 3.52 결제 카드사 이름 미저장 수정 — 발급사 코드 매핑 + 기존 행 백필 (2026-12-09, 미커밋)
+
+- 원인: 토스 빌링키 발급 응답(테스트 키)에 최상위 `cardCompany`가 없고 `card.issuerCode`만 와서 `billing_methods.card_company`가 null로 저장됐다(10C·구독 관리 카드사 누락, §3.51 메모의 원인). fake 토스·HTTP 테스트가 늘 `cardCompany: "현대"`를 넣어 못 잡았다.
+- 수정(API): `tossCardCompany.ts` 공식 코드표(30개) + `parseTossBillingAuthorization` 우선순위 최상위 `cardCompany` → `issuerCode` 매핑 → null. checkout·카드 변경 저장 경로 둘 다 이 파서를 거친다. fake 발급은 실제 응답처럼 최상위 `cardCompany` 없이 JSON을 만들어 같은 파서를 거친다.
+- 백필: `supabase/migrations/20270119000000_billing_card_company_backfill.sql`(오너 적용, null 행만, 재실행 안전) + `supabase/checks/billing_card_company_verify.sql`. 웹 변경 없음.
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

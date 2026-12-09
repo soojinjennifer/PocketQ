@@ -47,6 +47,39 @@ describe("tossHttpClient (내장 fetch, 실제 호출 없음)", () => {
     expect(init?.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("빌링키 발급: 최상위 cardCompany가 없으면 card.issuerCode '61' → '현대'(테스트 키 실제 응답 형태)", async () => {
+    const fetchImpl = vi.fn((_url: string | URL | Request, _init?: RequestInit) =>
+      Promise.resolve(
+        jsonResponse(200, {
+          mId: "m",
+          customerKey: "ck-1",
+          billingKey: "BK_SECRET",
+          cardNumber: "43301234****941*",
+          card: { issuerCode: "61", acquirerCode: "61", number: "43301234****941*", cardType: "신용", ownerType: "개인" },
+        }),
+      ),
+    );
+    const client = createTossHttpClient({ secretKey: SECRET, fetchImpl, baseUrl: "https://toss.invalid" });
+    const result = await client.issueBillingKey({ authKey: "AUTH", customerKey: "ck-1" });
+    expect(result.cardCompany).toBe("현대");
+    expect(result.card).toEqual({ issuerCode: "61", acquirerCode: "61", number: "43301234****941*", cardType: "신용", ownerType: "개인" });
+  });
+
+  it("발급 응답 카드사 우선순위: 최상위 cardCompany → issuerCode 코드표 → null", () => {
+    const base = { billingKey: "BK", customerKey: "ck" };
+    // 최상위 값이 있으면 issuerCode보다 먼저 쓴다.
+    expect(parseTossBillingAuthorization({ ...base, cardCompany: "신한", card: { issuerCode: "61" } })?.cardCompany).toBe("신한");
+    // 최상위가 null·빈 문자열·비문자열이면 issuerCode로 채운다.
+    expect(parseTossBillingAuthorization({ ...base, cardCompany: null, card: { issuerCode: "61" } })?.cardCompany).toBe("현대");
+    expect(parseTossBillingAuthorization({ ...base, cardCompany: "", card: { issuerCode: "41" } })?.cardCompany).toBe("신한");
+    expect(parseTossBillingAuthorization({ ...base, cardCompany: 61, card: { issuerCode: "7A" } })?.cardCompany).toBe("AMEX");
+    // 모르는 코드·card 없음·issuerCode 없음 → null(지어내지 않는다).
+    expect(parseTossBillingAuthorization({ ...base, card: { issuerCode: "99" } })?.cardCompany).toBeNull();
+    expect(parseTossBillingAuthorization({ ...base })?.cardCompany).toBeNull();
+    expect(parseTossBillingAuthorization({ ...base, card: { acquirerCode: "61" } })?.cardCompany).toBeNull();
+    expect(parseTossBillingAuthorization({ ...base, card: { issuerCode: 61 } })?.cardCompany).toBeNull();
+  });
+
   it("빌링 결제: Idempotency-Key 헤더, 경로에 빌링키(인코딩)", async () => {
     const fetchImpl = vi.fn((_url: string | URL | Request, _init?: RequestInit) =>
       Promise.resolve(jsonResponse(200, { paymentKey: "pk", orderId: "pq_i_1", status: "DONE", approvedAt: "2027-01-10T14:00:00+09:00", totalAmount: 27000 })),
@@ -164,6 +197,21 @@ describe("결제 3단계 어댑터 확장(실제 호출 없음)", () => {
     const [url, init] = fetchImpl.mock.calls[0] ?? [];
     expect(url).toBe("https://toss.invalid/v1/billing/BK_SECRET");
     expect(init?.method).toBe("DELETE");
+  });
+
+  it("fake 발급 기본값은 실제 응답처럼 최상위 cardCompany 없이 issuerCode '61'만 → 코드표로 '현대'", async () => {
+    const fake = createFakeTossClient();
+    fake.queueIssue({ type: "success", issuerCode: "41" });
+    fake.queueIssue({ type: "success", issuerCode: null });
+    fake.queueIssue({ type: "success", cardCompany: "롯데" });
+    const byDefault = await fake.client.issueBillingKey({ authKey: "A1", customerKey: "c" });
+    expect(byDefault.cardCompany).toBe("신한");
+    expect(byDefault.card?.issuerCode).toBe("41");
+    expect((await fake.client.issueBillingKey({ authKey: "A2", customerKey: "c" })).cardCompany).toBeNull();
+    expect((await fake.client.issueBillingKey({ authKey: "A3", customerKey: "c" })).cardCompany).toBe("롯데");
+    const plain = await fake.client.issueBillingKey({ authKey: "A4", customerKey: "c" });
+    expect(plain.cardCompany).toBe("현대");
+    expect(plain.card?.issuerCode).toBe("61");
   });
 
   it("fake: 같은 authKey 두 번째 발급은 400(G5), 끄면 허용", async () => {

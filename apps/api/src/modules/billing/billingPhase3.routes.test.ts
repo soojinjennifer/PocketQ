@@ -573,6 +573,19 @@ describe("카드 변경(8E/8F)", () => {
     expect(h.toss.calls.charge.at(-1)?.billingKey).toBe(`${FAKE_BILLING_KEY_PREFIX}2`);
   });
 
+  it("새 카드 발급 응답에 최상위 cardCompany가 없고 card.issuerCode '61'이면 '현대'로 저장·표시", async () => {
+    await subscribe();
+    const started = await startChange();
+    const { changeId, customerKey } = started.body as { changeId: string; customerKey: string };
+    h.toss.queueIssue({ type: "success", issuerCode: "61", cardNumber: "98765432****941*" });
+    const confirmed = await request(h.app).post("/api/billing/card/change/confirm").set(auth("tok-adult")).send({ changeId, authKey: newAuthKey(), customerKey });
+    expect(confirmed.body).toEqual({ outcome: "succeeded", card: { company: "현대", numberMasked: "****941*" } });
+    const active = h.store.methods().find((m) => m.status === "active");
+    expect(active?.cardCompany).toBe("현대");
+    expect(active?.cardNumberMasked).toBe("****941*");
+    expect((await getSubscription()).body.card).toEqual({ company: "현대", numberMasked: "****941*" });
+  });
+
   it("카드 교체 RPC 실패 → 세션 processing → 같은 authKey 재방문이 재발급 없이 교체", async () => {
     await subscribe();
     const { changeId, customerKey } = (await startChange()).body as { changeId: string; customerKey: string };

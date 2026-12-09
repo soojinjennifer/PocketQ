@@ -65,7 +65,7 @@ export interface TossCardInfo {
 export interface TossBillingAuthorization {
   billingKey: string;
   customerKey: string;
-  /** 카드사 이름(예: "현대"). 응답에 없으면 null. */
+  /** 카드사 이름(예: "현대"). 최상위 `cardCompany`가 없으면 `card.issuerCode`를 코드표(`tossCardCompany.ts`)로 바꾼 값, 그것도 없으면 null. */
   cardCompany: string | null;
   cardNumber: string | null;
   card: TossCardInfo | null;

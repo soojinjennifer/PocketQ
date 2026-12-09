@@ -308,7 +308,7 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 | `usableUntilDate` | `"YYYY-MM-DD"` \| null | 해지 예약·past_due이고 기간 안일 때 마지막 이용일. 그 밖은 null |
 | `cancelScheduled` | boolean | `status === "cancel_scheduled"` |
 | `canUndoCancel` | boolean | 토스 해지 예약이고 기간 안. 관리자 해지 예약(`cancel_source = 'admin'`, 환불 `keep_until_period_end`)은 false(3-3) |
-| `card` | `{ company, numberMasked } \| null` | 토스 구독의 결제 수단. 번호는 마스킹된 값 |
+| `card` | `{ company, numberMasked } \| null` | 토스 구독의 결제 수단. 번호는 마스킹된 값. `company`는 짧은 카드사 이름(예: `"현대"`, 한글 이름이 없으면 `"BC"`·`"AMEX"`·`"JCB"`) 또는 null — 빌링키 발급 응답의 최상위 `cardCompany`가 있으면 그 값, 없으면 `card.issuerCode`를 토스 카드사 코드표(`tossCardCompany.ts`, docs.tosspayments.com/codes/org-codes)로 바꾼 값, 표에 없는 코드면 null. 다른 응답의 `card{company,numberMasked}`(checkout·retry·카드 변경 결과)도 같다 |
 | `cardStatus` | `"active" \| "replaced" \| "deleted" \| null` | |
 | `pastDue` | `{ failedAt, message } \| null` | `past_due`일 때만. `message`는 마지막 실패 시도의 사유 |
 | `guardian` | `{ status, decidedAt, nameMasked } \| null` | 미성년 신고자만. 동의 이력이 없으면 `{ status: "none", decidedAt: null, nameMasked: null }` |

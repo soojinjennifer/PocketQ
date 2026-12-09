@@ -882,6 +882,19 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
    링크: `https://pocketq.groundmoyo.com/guardian-consent/revoke/<token>`. 토큰은 메일 본문 외에 어디에도(채팅·티켓·로그) 남기지 않는다. 이전 철회 해시(보호자에게 가지 않은 값)는 이 update로 무효가 된다.
 5. 보호자가 바로 철회를 원하면 4의 링크를 보호자가 직접 누르게 한다(철회 시점·IP 증빙이 보호자 쪽으로 남는다).
 
+## 결제 카드사 이름 백필 (2026-12-09)
+
+토스 빌링키 발급 응답에 최상위 `cardCompany`가 없어 `billing_methods.card_company`가 비어 저장되던 문제를 API가 `card.issuerCode` → 카드사 이름(토스 공식 코드표)으로 고쳤다. 이미 저장된 빈 행은 SQL로 채운다. **오너만 적용한다.**
+
+선행: 결제 1단계 ~ 3-3(`20270112000000_billing_phase3_3.sql`) 적용 완료. API 배포와 순서 무관(배포 **뒤** 적용하면 그사이 저장된 행까지 한 번에 채운다).
+
+1. **미리보기**(적용 전, 읽기 전용): `supabase/checks/billing_card_company_verify.sql`의 C0 — 채울 카드·코드·이름(`will_fill`)을 확인한다.
+2. **SQL**: `supabase/migrations/20270119000000_billing_card_company_backfill.sql`을 SQL Editor에 붙여넣어 실행(한 트랜잭션). `card_company is null`인 행만 갱신하므로 재실행 안전. 결과로 채운 행(id·status·마스킹 번호·카드사)이 나온다.
+   - 근거: E1 카드 등록 세션(`billing_checkout_sessions` initial·retry_new_card)의 `billing_method_id` ↔ 같은 세션 `payment_order_id`의 결제 시도 `raw_response.card.issuerCode`. E2(카드 변경 카드) 지금 그 카드를 쓰는 토스 구독의, 카드 저장 뒤 주문 시도 중 응답 카드 번호(마스킹)가 같은 것. 근거끼리 카드사가 다르거나 코드표에 없으면 채우지 않는다.
+3. **검증**: 같은 파일 C1(남은 null 수)·C2(이름 분포). 결제 시도가 아직 없는 카드(카드 변경 직후 갱신 전)는 null로 남을 수 있다 — 다음 카드 등록부터는 API가 바로 채운다. 이름을 손으로 넣지 않는다.
+
+롤백: 필요 없다(빈 칸을 채우기만 한다). 되돌려야 하면 결과로 나온 id만 `update billing_methods set card_company = null where id in (...)`.
+
 ## AI 키·모델 교체 (Runyour)
 
 키를 다시 발급받았거나 모델을 바꿀 때 순서입니다. 키 값은 코드·문서·채팅에 쓰지 않고 환경변수로만 넣습니다.

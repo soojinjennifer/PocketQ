@@ -626,7 +626,7 @@ iOS 앱                        수풀잉 서버                            Apple
 | id | uuid PK | |
 | user_id | uuid FK | |
 | billing_key_encrypted | bytea/text | 암호화된 빌링키 |
-| card_company | text | |
+| card_company | text | 짧은 카드사 이름(예: 현대). 발급 응답의 `cardCompany`가 없으면 `card.issuerCode`를 토스 카드사 코드표로 바꿔 채운다. 모르는 코드면 null |
 | card_number_masked | text | `****1234` |
 | card_type | text | 신용/체크 |
 | status | text | `active` / `replaced` / `deleted` |

@@ -1,4 +1,5 @@
 import { maskCardNumber } from "../../../modules/billing/maskers";
+import { cardCompanyFromIssuerCode } from "./tossCardCompany";
 import type { TossBillingAuthorization, TossCancel, TossCardInfo, TossPayment, TossTransaction } from "./tossClient";
 
 /**
@@ -83,19 +84,24 @@ export function parseTossTransactions(body: unknown): TossTransaction[] | null {
   });
 }
 
-/** 토스 빌링키 발급 JSON → TossBillingAuthorization. billingKey가 없으면 null(호출 측이 응답 이상으로 처리). */
+/**
+ * 토스 빌링키 발급 JSON → TossBillingAuthorization. billingKey가 없으면 null(호출 측이 응답 이상으로 처리).
+ * 카드사 이름 우선순위: 최상위 `cardCompany`(비어 있지 않은 문자열) → `card.issuerCode`를 공식 코드표로 바꾼 이름 → null.
+ * (테스트 키 발급 응답은 최상위 `cardCompany` 없이 `card.issuerCode`만 온다 — 2026-12-09 실제 응답 확인)
+ */
 export function parseTossBillingAuthorization(body: unknown): TossBillingAuthorization | null {
   const auth = record(body);
   if (!auth) return null;
   const billingKey = str(auth["billingKey"]);
   const customerKey = str(auth["customerKey"]);
   if (!billingKey || !customerKey) return null;
+  const card = parseCard(auth["card"]);
   return {
     billingKey,
     customerKey,
-    cardCompany: str(auth["cardCompany"]),
+    cardCompany: str(auth["cardCompany"]) ?? cardCompanyFromIssuerCode(card?.issuerCode),
     cardNumber: str(auth["cardNumber"]),
-    card: parseCard(auth["card"]),
+    card,
   };
 }
 

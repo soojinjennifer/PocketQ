@@ -11,6 +11,7 @@ import {
   type TossPayment,
   type TossTransaction,
 } from "./tossClient";
+import { parseTossBillingAuthorization } from "./sanitizeTossPayment";
 
 /**
  * 테스트용 가짜 토스 클라이언트. **실제 토스에 연결하지 않는다.**
@@ -45,6 +46,11 @@ import {
  * - 취소 멱등: processing_409(409 IDEMPOTENT_REQUEST_PROCESSING, 상태 없음) / server_error(500, `sticky`면 같은 키 재요청도 계속 500) /
  *   rate_limited(429) / late_cancel(타임아웃 — 토스는 처리 중. 같은 키 재요청은 `landLateCancels()` 전까지 409, 뒤에는 첫 결과 재생).
  * - 결제 동작 billing_key_invalid: 400 INVALID_BILL_KEY_REQUEST(청구 없음).
+ *
+ * 빌링키 발급 성공(`queueIssue({type:"success"})`)은 실제 응답처럼 JSON 본문을 만든 뒤 HTTP 클라이언트와 같은
+ * `parseTossBillingAuthorization`을 거쳐 돌려준다. 기본 본문은 테스트 키 실제 응답(2026-12-09 확인)처럼
+ * 최상위 `cardCompany`가 **없고** `card.issuerCode: "61"`(현대)만 있다 → 카드사 이름은 코드표로 채워진다.
+ * `cardCompany`를 주면 최상위 필드로 넣고(`null`이면 null로), `issuerCode`로 발급사 코드를 바꾼다(`null`이면 생략).
  */
 export type FakeChargeBehavior =
   | { type: "success" }
@@ -58,7 +64,14 @@ export type FakeChargeBehavior =
   | { type: "billing_key_invalid" };
 
 export type FakeIssueBehavior =
-  | { type: "success"; cardCompany?: string | null; cardNumber?: string | null }
+  | {
+      type: "success";
+      /** 최상위 cardCompany. 생략하면 본문에 넣지 않는다(테스트 키 실제 응답과 같음). */
+      cardCompany?: string | null;
+      cardNumber?: string | null;
+      /** card.issuerCode. 생략하면 "61"(현대), null이면 본문에서 뺀다. */
+      issuerCode?: string | null;
+    }
   | { type: "fail"; status?: number; code?: string; message?: string }
   | { type: "credential_error" }
   | { type: "network" };
@@ -211,13 +224,23 @@ export function createFakeTossClient(options: FakeTossOptions = {}) {
       switch (behavior.type) {
         case "success": {
           issueCount += 1;
-          const result: TossBillingAuthorization = {
+          const issuerCode = behavior.issuerCode === undefined ? "61" : behavior.issuerCode;
+          const body: Record<string, unknown> = {
+            mId: "tosspayments",
             billingKey: `${FAKE_BILLING_KEY_PREFIX}${issueCount}`,
             customerKey: input.customerKey,
-            cardCompany: behavior.cardCompany === undefined ? "현대" : behavior.cardCompany,
             cardNumber: behavior.cardNumber === undefined ? "43301234****123*" : behavior.cardNumber,
-            card: { issuerCode: "61", acquirerCode: "31", number: "43301234****123*", cardType: "신용", ownerType: "개인" },
+            card: {
+              ...(issuerCode === null ? {} : { issuerCode }),
+              acquirerCode: "31",
+              number: "43301234****123*",
+              cardType: "신용",
+              ownerType: "개인",
+            },
+            ...(behavior.cardCompany === undefined ? {} : { cardCompany: behavior.cardCompany }),
           };
+          const result: TossBillingAuthorization | null = parseTossBillingAuthorization(body);
+          if (!result) return Promise.reject(new Error("fake: 발급 응답 파싱 실패"));
           if (options.replayIssueIdempotency) issueReplay.set(replayKey, structuredClone(result));
           return Promise.resolve(result);
         }
