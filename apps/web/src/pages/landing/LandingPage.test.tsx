@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe("LandingPage", () => {
-  it("랜드마크와 제목 구조(H1 1개, 섹션 H2 6개)를 갖는다", () => {
+  it("랜드마크와 제목 구조(H1 1개, 섹션 H2 7개)를 갖는다", () => {
     render(<LandingPage />);
     expect(screen.getByRole("banner")).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "주요 메뉴" })).toBeInTheDocument();
@@ -38,6 +38,7 @@ describe("LandingPage", () => {
       .getAllByRole("heading", { level: 2 })
       .map((heading) => heading.textContent);
     expect(h2Texts).toEqual([
+      "궁금한 개념과 풀이 과정을 내가 알 수 있을 때까지 끝까지! 언제든지!",
       "학원이나 과외를 계속하는데,“내 풀이 방법이 어디서 막히는지” 알아야 하잖아요.",
       "딱 3번 터치면 끝.",
       "직접 보면 바로 알아요",

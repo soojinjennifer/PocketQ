@@ -7,6 +7,7 @@ import { HowSection } from "../../features/landing/HowSection";
 import { InstallVideoSection } from "../../features/landing/InstallVideoSection";
 import { LandingFooter } from "../../features/landing/LandingFooter";
 import { LandingNav } from "../../features/landing/LandingNav";
+import { StatementSection } from "../../features/landing/StatementSection";
 import { VideoSection } from "../../features/landing/VideoSection";
 import { WhySection } from "../../features/landing/WhySection";
 import { YouTubePlaybackGroup } from "../../shared/ui/video-embed/YouTubePlaybackGroup";
@@ -24,6 +25,7 @@ export function LandingPage() {
         <main id="main" tabIndex={-1} className="outline-none">
           <HeroVideoBanner />
           <HeroSection />
+          <StatementSection />
           <WhySection />
           <HowSection />
           <VideoSection />

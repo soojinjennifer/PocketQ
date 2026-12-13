@@ -218,6 +218,15 @@ Figma 텍스트 스타일을 그대로 옮겼다. 줄높이 100은 `normal`, 1.6
   - **2026-11-11 Figma 갱신(눌리지 않는 요소의 effect 제거)**: Status Chip 3개는 그림자 없이 `border/edge` 테두리만 둔다. Action Chip 배경은 `brand/green`(실제 CTA의 `brand/deep`과 구분). 같은 규칙으로 How Step 3 `봐 주세요`, Demo `Choice` 버튼 2개, Demo `Diagnosis` 박스(그림자 대신 `border/edge`)도 평평하게 바꿨다. 구현은 `LandingButton`의 `as="span"`(일러스트)일 때 그림자를 빼는 한 가지 규칙이다. 눌리는 버튼(`a`·`button`)은 그대로 입체다.
   - Action Chip만 배경 `brand/deep`, 글자 흰색, `px 16`, `py 11`
 
+### 3.2b Statement · 모션 메시지 섹션(Figma 프레임 없음, 2026-12-13 오너 요청)
+- 위치: Hero(`468:177`) 바로 아래, Why 앞. 구현 `features/landing/StatementSection.tsx`.
+- 배경 `brand/deep`이 화면 폭(1920까지)을 다 채우고, 내용은 가운데 한 열(최대 1200, 데모 프레임 최대 1040)에 모은다. 가운데에 `brand/green` 25% 글로우(장식).
+- 순서: 큰 문구(H2, 3줄, 최대 96px, 마지막 줄 `끝까지! 언제든지!`는 `brand/mint` + 밑줄이 그려지는 애니메이션) → 문제 제기 3줄(`label/on-deep-secondary`) → 답 4줄(`label/on-deep`, 핵심 구절 `brand/mint` Bold) → 실제 사용 화면 데모 루프.
+- 모션: 각 묶음이 화면에 들어오면 줄 단위로 110ms 간격으로 아래에서 올라온다(700ms). 데모 프레임은 살짝 작은 크기에서 커지며 나타난다. 동작 줄이기 사용자는 처음부터 다 보이고 영상도 자동 재생하지 않는다.
+- 데모 영상: 오너 제공 `시연영상full.mov`(3090×2160 HEVC, 2분 8초)에서 0–12초(손글씨 문제 입력), 14–22초(개념 설명), 62–90초(내 풀이 → `봐 주세요` → 진단), 92–104초(단계별 풀이)를 골라 2배속으로 이은 30초 루프. iPad 상태바를 잘라내고 1280×850 H.264(CRF 30)로 인코딩해 `assets/landing/demo-loop-720.mp4`(606KB). 108초 이후 구간은 녹화 화면에 검은 여백이 있어 뺐다. 포스터는 진단 화면(21.5초) `demo-loop-poster.webp`.
+- 화면 안에 있을 때만 음소거 재생하고(`useInView` once:false), 벗어나면 멈춘다. 정지 수단(WCAG 2.2.2)으로 기본 컨트롤을 둔다.
+- 결정 필요: Figma 프레임이 없어 최대 폭(1200/1040), 글자 크기 단계, 세로 여백은 Tailwind 기본 스케일 잠정값이다. 참고 사이트(iammathking.com)는 작업 환경 네트워크에서 열 수 없어 직접 대조하지 못했다.
+
 ### 3.3 Why · Pain vs Solution (`446:54`)
 - `pt 40`, `pb 64`, 세로 `gap 34`, 가운데 정렬
 - Eyebrow: `자기주도 학습을 통해 진짜 실력을 키우려면`(16 SemiBold, `brand/green`, 자간 1.5)
