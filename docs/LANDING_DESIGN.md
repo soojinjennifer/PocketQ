@@ -218,14 +218,20 @@ Figma 텍스트 스타일을 그대로 옮겼다. 줄높이 100은 `normal`, 1.6
   - **2026-11-11 Figma 갱신(눌리지 않는 요소의 effect 제거)**: Status Chip 3개는 그림자 없이 `border/edge` 테두리만 둔다. Action Chip 배경은 `brand/green`(실제 CTA의 `brand/deep`과 구분). 같은 규칙으로 How Step 3 `봐 주세요`, Demo `Choice` 버튼 2개, Demo `Diagnosis` 박스(그림자 대신 `border/edge`)도 평평하게 바꿨다. 구현은 `LandingButton`의 `as="span"`(일러스트)일 때 그림자를 빼는 한 가지 규칙이다. 눌리는 버튼(`a`·`button`)은 그대로 입체다.
   - Action Chip만 배경 `brand/deep`, 글자 흰색, `px 16`, `py 11`
 
-### 3.2b Statement · 모션 메시지 섹션(Figma 프레임 없음, 2026-12-13 오너 요청)
-- 위치: Hero(`468:177`) 바로 아래, Why 앞. 구현 `features/landing/StatementSection.tsx`.
-- 배경 `brand/deep`이 화면 폭(1920까지)을 다 채우고, 내용은 가운데 한 열(최대 1200, 데모 프레임 최대 1040)에 모은다. 가운데에 `brand/green` 25% 글로우(장식).
-- 순서: 큰 문구(H2, 3줄, 최대 96px, 마지막 줄 `끝까지! 언제든지!`는 `brand/mint` + 밑줄이 그려지는 애니메이션) → 문제 제기 3줄(`label/on-deep-secondary`) → 답 4줄(`label/on-deep`, 핵심 구절 `brand/mint` Bold) → 실제 사용 화면 데모 루프.
-- 모션: 각 묶음이 화면에 들어오면 줄 단위로 110ms 간격으로 아래에서 올라온다(700ms). 데모 프레임은 살짝 작은 크기에서 커지며 나타난다. 동작 줄이기 사용자는 처음부터 다 보이고 영상도 자동 재생하지 않는다.
-- 데모 영상: 오너 제공 `시연영상full.mov`(3090×2160 HEVC, 2분 8초)에서 0–12초(손글씨 문제 입력), 14–22초(개념 설명), 62–90초(내 풀이 → `봐 주세요` → 진단), 92–104초(단계별 풀이)를 골라 2배속으로 이은 30초 루프. iPad 상태바를 잘라내고 1280×850 H.264(CRF 30)로 인코딩해 `assets/landing/demo-loop-720.mp4`(606KB). 108초 이후 구간은 녹화 화면에 검은 여백이 있어 뺐다. 포스터는 진단 화면(21.5초) `demo-loop-poster.webp`.
-- 화면 안에 있을 때만 음소거 재생하고(`useInView` once:false), 벗어나면 멈춘다. 정지 수단(WCAG 2.2.2)으로 기본 컨트롤을 둔다.
-- 결정 필요: Figma 프레임이 없어 최대 폭(1200/1040), 글자 크기 단계, 세로 여백은 Tailwind 기본 스케일 잠정값이다. 참고 사이트(iammathking.com)는 작업 환경 네트워크에서 열 수 없어 직접 대조하지 못했다.
+### 3.2b 랜딩 v2 (2026-12-14, Figma `550:141` `Supuling Landing · Desktop 1440 · v2`)
+오너 와이어프레임(`548:1467`)과 코멘트를 반영한 Figma v2를 코드로 옮겼다. 이 절이 아래 §3.2~§3.8의 이전 명세보다 우선한다.
+- 순서: GNB → Hero 슬라이더 → 설명 영상 → Why → How it works(단계 슬라이더) → 진단 결과 → 시작하기 → How to use → Footer.
+- 뺀 섹션(와이어프레임에 없음): 칠판 Hero 영상, 이전 Hero(문구+이미지+Status Chip), Statement 섹션(PR #8 초안), How · 3 Touches, Install(설치 영상).
+- GNB: `수풀잉이란?` → `#how`, `왜 수풀잉?` → `#why`, `사용방법` → `#how-to-use`, 버튼 `무료 체험 시작하기` → `#start`.
+- 그림자: 새 토큰 `--shadow-landing-soft`(카드·패널·보조 버튼), `--shadow-landing-button-soft`(Primary 버튼). Figma 효과 스타일 `Landing/Shadow Soft`·`Landing/Button Soft`와 같은 값.
+- Hero 슬라이더(`HeroSlider`): 1376 폭 radius 30, 장면 2개. 배경 영상(약 5초, 음소거)이 끝나면 다음 장면(마지막 → 처음). `brand/deeper` 60% 막 위 가운데 흰 글자. 영상은 오너 제공 `Hero_Section2.mp4`(교실, 문제 인식)·`Hero_section1.mp4`(태블릿, 해결 방법) — 파일 이름이 코멘트와 반대라 내용 기준으로 배치. 1280×720 H.264 각 220~260KB. 페이지 H1은 화면 밖 `수풀잉 · 수학 풀이 진단 튜터`.
+- 설명 영상(`ExplainVideoSection`): `supuling_설명영상.mp4`(54초) 1280×720, 1.7MB. `brand/deeper` 전체 폭, 화면 안에서만 음소거 반복 재생, 기본 컨트롤.
+- Why: 폭 1349(카드 641), 체크 항목 1024 이상 20px, 수풀잉 카드 그림자 `soft`.
+- How it works(`StepSliderSection`, Figma `Landing/Step Slider` `555:390`): 단계 카드 4장이 1180 그리드 왼쪽에서 화면 오른쪽 끝까지 이어지고 잘린다. 단계마다 아래에 그 카드 문구에 해당하는 화면 설명 영상(5초, 시연 녹화에서 잘라냄 `step-1~4.mp4` 65~340KB)이 재생되고, 끝나면 카드가 왼쪽으로 밀리며 다음 단계(4 → 1, 복제 카드로 이어 붙임). ←/→ 즉시 이동. 영상 재생이 거부되면 5초 타이머로 넘긴다.
+- 정지 수단(WCAG 2.2.2): Hero·단계 슬라이더 모두 Figma에 없는 `멈춤` 버튼을 화살표 옆에 덧붙였다(조용한 면). 동작 줄이기·화면 밖에서는 재생과 자동 넘김을 하지 않는다.
+- 진단 결과: Diagnosis Card 그림자 `soft`. 시작하기: `brand/tint` 띠가 화면 좌우 끝까지, 모서리 0, 테두리·그림자 없음(Figma 코멘트). 문구는 사이트 문구(PRD AUTH-4 동의 기록) 유지.
+- How to use(`VideoSection`, `#how-to-use`): Eyebrow `How to use`, H2 `자, 이제 직접 써보세요!`(Figma `548:1535`). YouTube 1분 영상 그대로.
+- 결정 필요: Footer 사업자 정보 줄(Figma에 자리만 있음, 값 미정이라 코드에는 아직 넣지 않음). OG 제목·이미지는 이전 Hero 문구(`학교에서는 알겠다는데…`) 그대로.
 
 ### 3.3 Why · Pain vs Solution (`446:54`)
 - `pt 40`, `pb 64`, 세로 `gap 34`, 가운데 정렬

@@ -88,4 +88,6 @@
   --shadow-landing-well: var(--shadow-landing-well);
   --shadow-landing-video-frame: var(--shadow-landing-video-frame);
   --shadow-landing-chip: var(--shadow-landing-chip);
+  --shadow-landing-soft: var(--shadow-landing-soft);
+  --shadow-landing-button-soft: var(--shadow-landing-button-soft);
 }
