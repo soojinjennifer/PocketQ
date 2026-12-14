@@ -51,9 +51,9 @@ export function CtaSection({ onStartOAuth }: CtaSectionProps) {
               지금 바로 풀어봐요.
             </h2>
             <p className={`text-landing-brand-deep m-0 text-balance ${LANDING_BODY_L}`}>
-              PC에서, 혹은 iPad, 갤럭시 탭에서 열고, 홈 화면에 추가하면 앱처럼 써요.
-              <br />
-              이메일·닉네임·학년과 동의 기록만 받아요.
+              {/* 오너 Figma 문구(2026-12-14). 수집 안내는 PRD AUTH-4에 따라 "이메일·닉네임·학년과 동의 기록"을 유지한다. */}
+              PC에서, 혹은 iPad, 갤럭시 탭에서 열고, 홈 화면에 추가하면 다운로드 없이 앱처럼 쓸 수 있어요.
+              이메일·닉네임·학년과 동의 기록만으로 바로 가입할 수 있습니다!
             </p>
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <LandingButton

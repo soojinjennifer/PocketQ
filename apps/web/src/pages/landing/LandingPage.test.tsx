@@ -55,8 +55,9 @@ describe("LandingPage", () => {
   it("CTA 본문은 동의 기록까지 포함한 수집 항목을 알린다(PRD AUTH-4)", () => {
     render(<LandingPage />);
     const cta = screen.getByRole("region", { name: /오늘 막힌 문제/ });
-    expect(within(cta).getByText(/이메일·닉네임·학년과 동의 기록만 받아요\./)).toBeInTheDocument();
-    expect(within(cta).queryByText(/학년만 받아요/)).toBeNull();
+    expect(within(cta).getByText(/이메일·닉네임·학년과 동의 기록만으로 바로 가입할 수 있습니다!/)).toBeInTheDocument();
+    expect(within(cta).getByText(/다운로드 없이 앱처럼 쓸 수 있어요\./)).toBeInTheDocument();
+    expect(within(cta).queryByText(/학년만 받아요|학년만으로/)).toBeNull();
   });
 
   it("GNB는 수풀잉이란? → How it works, 왜 수풀잉? → Why, 사용방법 → How to use로 이동한다", () => {
