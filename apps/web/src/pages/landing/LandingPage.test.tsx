@@ -75,7 +75,7 @@ describe("LandingPage", () => {
     expect(within(nav).getByRole("link", { name: "무료 체험 시작하기" })).toHaveAttribute("href", "#start");
   });
 
-  it("How to use 섹션(CTA 다음·Footer 앞)에 사용 방법 영상 하나를 facade로 그린다", () => {
+  it("How to use 섹션(CTA 다음·Footer 앞)에 설치 영상 하나를 facade로 그린다", () => {
     render(<LandingPage />);
     const howToUse = screen.getByRole("region", { name: "자, 이제 직접 써보세요!" });
     expect(howToUse).toHaveAttribute("id", "how-to-use");
@@ -91,24 +91,24 @@ describe("LandingPage", () => {
   it("영상은 maxres 썸네일을 보이고, 포커스 표시는 썸네일 위 장식 span에 그리며, 누르면 nocookie iframe으로 바뀐다", () => {
     const { container } = render(<LandingPage />);
     expect(
-      container.querySelector('img[src="https://i.ytimg.com/vi/jI4vfnx2AEk/maxresdefault.jpg"]'),
+      container.querySelector('img[src="https://i.ytimg.com/vi/2RgyXWjlH9I/maxresdefault.jpg"]'),
     ).not.toBeNull();
 
-    const usage = screen.getByRole("button", { name: "수풀잉 사용 방법 영상 재생" });
+    const usage = screen.getByRole("button", { name: "수풀잉 설치 영상 재생" });
     expect(usage.lastElementChild).toHaveClass(
       "group-focus-visible:ring-landing-brand-deeper",
       "group-focus-visible:outline-landing-label-on-deep",
     );
-    expect(within(usage).getByText("수풀잉 사용 방법 · 1분 영상")).toHaveClass(
+    expect(within(usage).getByText("수풀잉 설치 영상")).toHaveClass(
       "bg-landing-brand-deeper/80",
       "text-landing-label-on-deep",
       "rounded-full",
     );
 
     fireEvent.click(usage);
-    expect(screen.getByTitle("수풀잉 사용 방법 영상 (YouTube)")).toHaveAttribute(
+    expect(screen.getByTitle("수풀잉 설치 영상 (YouTube)")).toHaveAttribute(
       "src",
-      expect.stringContaining("youtube-nocookie.com/embed/jI4vfnx2AEk?"),
+      expect.stringContaining("youtube-nocookie.com/embed/2RgyXWjlH9I?"),
     );
   });
 
@@ -181,17 +181,17 @@ describe("LandingPage 영상 연결(QA M-R2-1)", () => {
     return iframe;
   }
 
-  it("How to use 영상은 autoplayOnView다 — 가운데에 오면 mute=1 iframe을 만든다", () => {
+  it("How to use(설치) 영상은 autoplayOnView다 — 가운데에 오면 mute=1 iframe을 만든다", () => {
     const io = stubIntersectionObserver();
     render(<LandingPage />);
     io.controlsFor(inSection("how-to-use")).enterCenter();
-    expect(iframeIn("how-to-use").getAttribute("src")).toContain("embed/jI4vfnx2AEk?");
+    expect(iframeIn("how-to-use").getAttribute("src")).toContain("embed/2RgyXWjlH9I?");
     expect(iframeIn("how-to-use").getAttribute("src")).toContain("mute=1");
   });
 
   it("maxres 썸네일을 못 불러오면 hq 썸네일로 바꾼다", () => {
     const { container } = render(<LandingPage />);
-    for (const id of ["jI4vfnx2AEk"]) {
+    for (const id of ["2RgyXWjlH9I"]) {
       const maxres = container.querySelector(
         `img[src="https://i.ytimg.com/vi/${id}/maxresdefault.jpg"]`,
       );
