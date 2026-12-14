@@ -9,6 +9,7 @@ import { SliderArrowButton, SliderPauseButton } from "./SliderControls";
 import { LANDING_SCROLL_MARGIN } from "./landingStyles";
 
 interface HeroSlide {
+  /** 왼쪽 위 장면 태그(Figma `Video Tag`, 2026-12-14 오너 문구). */
   tag: string;
   video: string;
   poster: string;
@@ -18,7 +19,7 @@ interface HeroSlide {
 
 const SLIDES: readonly HeroSlide[] = [
   {
-    tag: "문제 인식 영상",
+    tag: "이런 고민 있지 않나요?",
     video: problemVideoUrl,
     poster: problemPosterUrl,
     lines: [
@@ -29,7 +30,7 @@ const SLIDES: readonly HeroSlide[] = [
     ],
   },
   {
-    tag: "해결 방법 영상",
+    tag: "어떻게 해결할 수 있을까요?",
     video: solutionVideoUrl,
     poster: solutionPosterUrl,
     lines: [
@@ -115,7 +116,7 @@ export function HeroSlider() {
         ))}
         <div aria-hidden="true" className="bg-landing-brand-deeper/60 absolute inset-0" />
 
-        <span className="bg-landing-label-on-deep/15 text-landing-label-on-deep absolute top-4 left-4 rounded-full px-3 py-1.5 text-[13px] font-semibold md:top-8 md:left-8">
+        <span className="bg-landing-label-on-deep/15 text-landing-label-on-deep absolute top-4 left-4 rounded-full px-3 py-1.5 text-[13px] font-bold md:top-8 md:left-8">
           <span aria-hidden="true">▶ </span>
           {SLIDES[index]?.tag}
         </span>
