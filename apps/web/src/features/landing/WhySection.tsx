@@ -44,7 +44,8 @@ export function WhySection() {
         />
         <div className="grid gap-4.5 md:grid-cols-2">
           <div className={`${COMPARE_CARD} bg-surface-well shadow-landing-well`}>
-            <h3 className="text-landing-brand-deep m-0 text-[15px] font-bold">해설지 · 인강 · 학원</h3>
+            {/* 오른쪽 카드 제목 줄(앱 아이콘 30px)과 높이를 맞춰 두 목록이 같은 줄에서 시작한다(Figma 2026-12-14). */}
+            <h3 className="text-landing-brand-deep m-0 flex min-h-[30px] items-center text-[15px] font-bold">해설지 · 인강 · 학원</h3>
             <ul className={CHECK_LIST}>
               {OLD_WAY.map((item) => (
                 <li key={item} className={`${CHECK_ITEM} text-landing-label-ink`}>
