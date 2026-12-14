@@ -29,7 +29,7 @@ describe("HeroSlider", () => {
     expect(slideText(/답답했죠\?/)).not.toHaveAttribute("aria-hidden", "true");
     expect(slideText(/학생의 아이디어로 시작되었습니다/)).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByText("01 / 02")).toBeInTheDocument();
-    expect(screen.getByText("문제 인식 영상")).toBeInTheDocument();
+    expect(screen.getByText("이런 고민 있지 않나요?")).toBeInTheDocument();
     expect(videos()).toHaveLength(2);
     for (const video of videos()) {
       expect(video).toHaveAttribute("aria-hidden", "true");
@@ -62,7 +62,7 @@ describe("HeroSlider", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "다음 장면" }));
     expect(screen.getByText("02 / 02")).toBeInTheDocument();
-    expect(screen.getByText("해결 방법 영상")).toBeInTheDocument();
+    expect(screen.getByText("어떻게 해결할 수 있을까요?")).toBeInTheDocument();
     expect(slideText(/학생의 아이디어로 시작되었습니다/)).not.toHaveAttribute("aria-hidden", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "다음 장면" }));
