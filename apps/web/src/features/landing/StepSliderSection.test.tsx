@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StepSliderSection } from "./StepSliderSection";
 import { spyMediaPlayback, stubReducedMotion } from "./landingVideoTestUtils";
@@ -23,11 +23,9 @@ describe("StepSliderSection", () => {
 
     const section = screen.getByRole("region", { name: /자기주도 수학 공부법/ });
     expect(section).toHaveAttribute("id", "how");
-    // 4장 + 무한 넘김용 복제 1장(보조 기술에서는 숨김)
-    expect(within(section).getAllByRole("listitem")).toHaveLength(4);
+    // 카드는 4장뿐이다(4번 뒤에 1번을 복제해 이어 붙이지 않는다).
     const cards = within(section).getAllByRole("listitem", { hidden: true });
-    expect(cards).toHaveLength(5);
-    expect(cards[4]).toHaveAttribute("aria-hidden", "true");
+    expect(cards).toHaveLength(4);
     expect(cards[0]).toHaveAttribute("aria-current", "step");
     expect(screen.getByText("01 / 04")).toBeInTheDocument();
     expect(screen.getByText("STEP 1 · 사진 · 필기 문제 인식")).toBeInTheDocument();
@@ -64,7 +62,7 @@ describe("StepSliderSection", () => {
     expect(play).toHaveBeenCalled();
   });
 
-  it("다음 버튼으로 4단계까지 가고, 처음에서 이전을 누르면 4단계로 간다", async () => {
+  it("4단계 다음에는 1단계로 돌아가고, 처음에서 이전을 누르면 4단계로 간다", () => {
     stubReducedMotion(false);
     spyMediaPlayback();
     render(<StepSliderSection />);
@@ -75,9 +73,15 @@ describe("StepSliderSection", () => {
     expect(screen.getByText("01 / 04")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "이전 단계" }));
-    await waitFor(() => expect(screen.getByText("04 / 04")).toBeInTheDocument());
+    expect(screen.getByText("04 / 04")).toBeInTheDocument();
     expect(screen.getByText("STEP 4 · 그래프·도형 단계별 설명")).toBeInTheDocument();
     expect(screen.getByText("과정 이해가 쏙쏙!")).toBeInTheDocument();
+    const cards = screen.getAllByRole("listitem");
+    expect(cards[3]).toHaveAttribute("aria-current", "step");
+
+    fireEvent.click(screen.getByRole("button", { name: "다음 단계" }));
+    expect(screen.getByText("01 / 04")).toBeInTheDocument();
+    expect(cards[0]).toHaveAttribute("aria-current", "step");
   });
 
   it("멈춤을 누르면 영상이 끝나도 넘어가지 않는다", () => {

@@ -77,21 +77,23 @@ function stepAt(index: number): Step {
   return step;
 }
 
-/** 트랙: 4장 + 첫 카드 복제 1장. 4 → 1로 넘어갈 때 복제 카드까지 밀고 나서 애니메이션 없이 처음으로 되돌린다. */
-const TRACK: readonly Step[] = [...STEPS, stepAt(0)];
-
 /** 카드 폭·간격(Figma 365 / 18). 좁은 화면은 한 장 반쯤 보이게 줄인다. */
 const TRACK_VARS = "[--card:280px] [--gap:18px] sm:[--card:340px] lg:[--card:365px]";
 
 /**
  * How it works · 자기주도 공부법(Figma v2 `Landing/Step Slider` `555:390`). GNB `수풀잉이란?`의 목적지(`#how`).
- * 단계마다 아래에 그 카드 문구에 해당하는 화면 설명 영상(5초)이 재생되고, 끝나면 다음 단계로 넘어간다(4 → 1 반복).
- * 넘어갈 때 카드가 왼쪽으로 밀려 현재 카드가 맨 앞에 온다. ←/→로 바로 이동하고, 멈춤 버튼으로 자동 넘김을 끈다.
+ * 단계마다 아래에 그 카드 문구에 해당하는 화면 설명 영상(5초)이 재생되고, 끝나면 다음 단계로 넘어간다.
+ * 카드는 4장뿐이다(2026-12-14 오너 요청: 4번 뒤에 1번이 이어 붙는 무한 루프가 아니라, 4번까지 간 뒤 1번으로 되돌아간다).
+ * 넘어갈 때 카드가 왼쪽으로 밀리되, 4번 카드의 오른쪽 끝이 1180 그리드 오른쪽에 닿을 때까지만 민다(뒤에 빈 공간이 생기지 않는다).
+ * 4번 다음에는 1번 위치로 다시 밀려 돌아간다. ←/→로 바로 이동하고, 멈춤 버튼으로 자동 넘김을 끈다.
  * 동작 줄이기·화면 밖에서는 재생과 자동 넘김을 하지 않는다. 영상을 재생할 수 없으면(저전력 모드 등) 5초 타이머로 넘긴다.
  */
 export function StepSliderSection() {
   const [pos, setPos] = useState(0);
-  const [animate, setAnimate] = useState(true);
+  /** 트랙을 최대로 미는 거리(px). 4번 카드 오른쪽 끝이 그리드 오른쪽에 닿는 지점. 측정 전(또는 jsdom)에는 null. */
+  const [maxShift, setMaxShift] = useState<number | null>(null);
+  const trackViewportRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLOListElement>(null);
   const [userPaused, setUserPaused] = useState(false);
   const [progress, setProgress] = useState(0);
   const sectionRef = useRef<HTMLElement>(null);
@@ -99,31 +101,33 @@ export function StepSliderSection() {
   const prefersReducedMotion = usePrefersReducedMotion();
   const onScreen = useInView(sectionRef, { threshold: 0.25, once: false });
   const autoplay = !prefersReducedMotion && !userPaused && onScreen;
-  const active = pos % STEP_COUNT;
+  const active = pos;
   const step = stepAt(active);
 
   const next = () => {
     setProgress(0);
-    setAnimate(true);
-    setPos((current) => Math.min(current + 1, STEP_COUNT));
+    setPos((current) => (current + 1) % STEP_COUNT);
   };
   const prev = () => {
     setProgress(0);
-    if (pos > 0) {
-      setAnimate(true);
-      setPos(pos - 1);
+    setPos((current) => (current + STEP_COUNT - 1) % STEP_COUNT);
+  };
+
+  // 화면 폭이 바뀌면 최대 이동 거리를 다시 잰다. 보이는 폭 = 트랙 칸 폭 − 왼쪽 여백 × 2(그리드 좌우 대칭).
+  useEffect(() => {
+    const viewport = trackViewportRef.current;
+    const track = trackRef.current;
+    if (!viewport || !track || typeof ResizeObserver !== "function") {
       return;
     }
-    // 처음에서 뒤로: 복제 카드 자리로 순간 이동한 뒤 4번째 카드로 민다.
-    setAnimate(false);
-    setPos(STEP_COUNT);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        setAnimate(true);
-        setPos(STEP_COUNT - 1);
-      }),
-    );
-  };
+    const observer = new ResizeObserver(() => {
+      const gutter = parseFloat(getComputedStyle(viewport).paddingLeft) || 0;
+      const visible = viewport.clientWidth - gutter * 2;
+      setMaxShift(Math.max(0, track.scrollWidth - visible));
+    });
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
 
   // 단계가 바뀌면(또는 재생 조건이 바뀌면) 화면 설명 영상을 처음부터 재생하거나 멈춘다.
   useEffect(() => {
@@ -140,14 +144,16 @@ export function StepSliderSection() {
     Promise.resolve(video.play()).catch(() => {
       fallback = window.setTimeout(() => {
         setProgress(0);
-        setAnimate(true);
-        setPos((current) => Math.min(current + 1, STEP_COUNT));
+        setPos((current) => (current + 1) % STEP_COUNT);
       }, 5000);
     });
     return () => window.clearTimeout(fallback);
   }, [active, autoplay]);
 
-  const trackStyle: CSSProperties = { transform: `translateX(calc(${pos} * -1 * (var(--card) + var(--gap))))` };
+  const shift = `${pos} * (var(--card) + var(--gap))`;
+  const trackStyle: CSSProperties = {
+    transform: `translateX(calc(-1 * ${maxShift === null ? shift : `min(${shift}, ${maxShift}px)`}))`,
+  };
 
   return (
     <section
@@ -194,34 +200,25 @@ export function StepSliderSection() {
       </div>
 
       {/* 카드 트랙: 1180 그리드 왼쪽에서 시작해 화면 오른쪽 끝까지 이어지고 잘린다(다음 카드가 살짝 보인다). */}
-      <div className={`overflow-hidden pl-6 xl:pl-[calc((100vw-1180px)/2+1.5rem)] ${TRACK_VARS}`}>
+      <div ref={trackViewportRef} className={`overflow-hidden pl-6 xl:pl-[calc((100vw-1180px)/2+1.5rem)] ${TRACK_VARS}`}>
         <ol
-          className={`m-0 flex list-none gap-(--gap) p-0 pt-2 pb-7 ${
-            animate ? "transition-transform duration-700 ease-in-out motion-reduce:transition-none" : ""
-          }`}
+          ref={trackRef}
+          className="m-0 flex list-none gap-(--gap) p-0 pt-2 pb-7 transition-transform duration-700 ease-in-out motion-reduce:transition-none"
           style={trackStyle}
-          onTransitionEnd={() => {
-            if (pos === STEP_COUNT) {
-              setAnimate(false);
-              setPos(0);
-            }
-          }}
         >
-          {TRACK.map((item, i) => {
-            const isClone = i === STEP_COUNT;
-            const isActive = i === pos;
+          {STEPS.map((item, i) => {
+            const isActive = i === active;
             return (
               <li
-                key={i}
-                aria-hidden={isClone}
-                aria-current={!isClone && i === active ? "step" : undefined}
+                key={item.tag}
+                aria-current={isActive ? "step" : undefined}
                 className={`${LANDING_CANVAS_SURFACE} rounded-landing-card shadow-landing-soft flex w-(--card) shrink-0 flex-col gap-3.5 p-6 lg:p-[26px] ${
                   isActive ? "ring-landing-brand-green ring-2 ring-inset" : ""
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <span aria-hidden="true" className="text-landing-brand-green text-[44px] leading-none font-extrabold">
-                    {(i % STEP_COUNT) + 1}
+                    {i + 1}
                   </span>
                   <LandingBadge variant="tint-m">{item.tag}</LandingBadge>
                 </div>
