@@ -112,6 +112,19 @@ describe("LandingPage", () => {
     );
   });
 
+  it("Footer에 사업자 정보를 한 줄씩 보인다(전자상거래법 표시)", () => {
+    render(<LandingPage />);
+    const info = within(screen.getByRole("contentinfo")).getByRole("list", { name: "사업자 정보" });
+    expect(within(info).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "상호: 주식회사 더그라운드모여",
+      "대표자: 안수진",
+      "사업자등록번호: 812-88-03709",
+      "통신판매업 신고번호: 제2026-서울광진-1298호",
+      "주소: 서울특별시 광진구 광나루로 382, 3층 311호(화양동)",
+      "전화: 010-8701-8667",
+    ]);
+  });
+
   it("Footer 법적 고지는 같은 탭 링크(/privacy.html, /terms.html)다", () => {
     render(<LandingPage />);
     const footer = screen.getByRole("contentinfo");

@@ -231,7 +231,9 @@ Figma 텍스트 스타일을 그대로 옮겼다. 줄높이 100은 `normal`, 1.6
 - 정지 수단(WCAG 2.2.2): Hero·단계 슬라이더 모두 Figma에 없는 `멈춤` 버튼을 화살표 옆에 덧붙였다(조용한 면). 동작 줄이기·화면 밖에서는 재생과 자동 넘김을 하지 않는다.
 - 진단 결과: Diagnosis Card 그림자 `soft`. 시작하기: `brand/tint` 띠가 화면 좌우 끝까지, 모서리 0, 테두리·그림자 없음(Figma 코멘트). 문구는 사이트 문구(PRD AUTH-4 동의 기록) 유지.
 - How to use(`VideoSection`, `#how-to-use`): Eyebrow `How to use`, H2 `자, 이제 직접 써보세요!`(Figma `548:1535`). YouTube 1분 영상 그대로.
-- 결정 필요: Footer 사업자 정보 줄(Figma에 자리만 있음, 값 미정이라 코드에는 아직 넣지 않음). OG 제목·이미지는 이전 Hero 문구(`학교에서는 알겠다는데…`) 그대로.
+- 2026-12-14 갱신: 글꼴을 NanumSquare ac로 바꿨다(`@kfonts/nanum-square-ac@0.2.0`, jsDelivr, OFL, 굵기 300/400/700/800 각 약 180KB). 수식만 STIX Two Math 유지. SemiBold(600)는 브라우저가 Bold(700)로 맞추며 Figma도 같은 대응. Pretendard·Gaegu·SF Pro 로드와 토큰(`--font-landing-hand`, `--font-landing-system`)은 뺐다(OG 이미지 생성 스크립트는 그대로 Pretendard).
+- 2026-12-14 갱신: Hero 문구는 오너가 Figma(`550:156`·`550:170`, NanumSquare_ac Bold 31)에서 직접 고친 문구·줄바꿈(장면당 4줄)을 따른다.
+- 2026-12-14 갱신: Footer 사업자 정보 6줄(사업자등록증·통신판매업신고증 기준) — 상호, 대표자, 사업자등록번호, 통신판매업 신고번호, 주소, 전화(오너가 Figma에 입력한 번호). 주소는 Figma 줄이 `3층`에서 끊겨 있어 증서대로 `3층 311호(화양동)`까지 넣었다. OG 제목·이미지는 이전 Hero 문구(`학교에서는 알겠다는데…`) 그대로.
 
 ### 3.3 Why · Pain vs Solution (`446:54`)
 - `pt 40`, `pb 64`, 세로 `gap 34`, 가운데 정렬
