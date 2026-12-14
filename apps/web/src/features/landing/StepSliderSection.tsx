@@ -169,11 +169,9 @@ export function StepSliderSection() {
           eyebrow="HOW IT WORKS"
           title={
             <>
-              공부 잘하는
+              수학이 어렵기만 한 모두를 위한
               <br />
-              옆집 엄친아가 했던
-              <br />
-              자기주도 수학 공부법,
+              자기주도 수학 공부법
             </>
           }
         />
