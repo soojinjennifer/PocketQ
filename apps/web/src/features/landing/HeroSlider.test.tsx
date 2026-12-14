@@ -27,7 +27,7 @@ describe("HeroSlider", () => {
     expect(screen.getByRole("heading", { level: 1, name: "수풀잉 · 수학 풀이 진단 튜터" })).toHaveClass("sr-only");
     expect(screen.getByRole("region", { name: "수풀잉 소개" })).toHaveAttribute("id", "top");
     expect(slideText(/답답했죠\?/)).not.toHaveAttribute("aria-hidden", "true");
-    expect(slideText(/학생의 아이디어로/)).toHaveAttribute("aria-hidden", "true");
+    expect(slideText(/학생의 아이디어로 시작되었습니다/)).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByText("01 / 02")).toBeInTheDocument();
     expect(screen.getByText("문제 인식 영상")).toBeInTheDocument();
     expect(videos()).toHaveLength(2);
@@ -37,22 +37,22 @@ describe("HeroSlider", () => {
     }
   });
 
-  it("장면 문구는 오너 지정 문구·줄바꿈(1024 이상)이고 SemiBold 31px다", () => {
+  it("장면 문구는 Figma 문구·줄바꿈(1024 이상)이고 Bold 31px다", () => {
     stubReducedMotion(false);
     spyMediaPlayback();
     render(<HeroSlider />);
 
     const first = slideText(/답답했죠\?/);
     expect(first.textContent).toBe(
-      "학원에서 이유도 모르고, 그냥 외우기만 했던 수학, 답답했죠? 혼자 천천히 생각하면서 내가 스스로 풀고, 내가 푸는 방법이 맞았는지 딱 맞춰서 알려주는 선생님이 있으면 얼마나 좋을까?",
+      "학원에서 이유도 모르고 그냥 외우기만 했던 수학, 답답했죠? 혼자 천천히 생각하면서 내가 스스로 풀고, 내가 푸는 방법이 맞았는지 딱 맞춰서 알려주는 선생님이 있으면 얼마나 좋을까?",
     );
-    expect(first.querySelectorAll("br")).toHaveLength(4);
-    expect(first).toHaveClass("font-semibold", "lg:text-[31px]");
-    const second = slideText(/학생의 아이디어로/);
+    expect(first.querySelectorAll("br")).toHaveLength(3);
+    expect(first).toHaveClass("font-bold", "lg:text-[31px]");
+    const second = slideText(/학생의 아이디어로 시작되었습니다/);
     expect(second.textContent).toBe(
-      "여러분과 같은 학생의 아이디어로 인공지능을 이용해서 내 풀이 방법을 검토해 주고, 궁금증이 풀릴 때까지 질문하면서 답을 끝까지 알려줬으면 좋겠다는 생각, 수풀잉은 여기에서부터 출발했습니다.",
+      "수풀잉은 여러분과 같은 학생의 아이디어로 시작되었습니다 인공지능을 이용해서 내 풀이 방법을 검토해 주고, 궁금증이 풀릴 때까지 질문하면서 답을 끝까지 알려줬으면 좋겠다는 생각, 바로 여기에서부터 출발했습니다.",
     );
-    expect(second.querySelectorAll("br")).toHaveLength(4);
+    expect(second.querySelectorAll("br")).toHaveLength(3);
   });
 
   it("다음/이전 버튼으로 장면을 넘기고, 처음에서 이전을 누르면 마지막 장면으로 간다", () => {
@@ -63,7 +63,7 @@ describe("HeroSlider", () => {
     fireEvent.click(screen.getByRole("button", { name: "다음 장면" }));
     expect(screen.getByText("02 / 02")).toBeInTheDocument();
     expect(screen.getByText("해결 방법 영상")).toBeInTheDocument();
-    expect(slideText(/학생의 아이디어로/)).not.toHaveAttribute("aria-hidden", "true");
+    expect(slideText(/학생의 아이디어로 시작되었습니다/)).not.toHaveAttribute("aria-hidden", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "다음 장면" }));
     fireEvent.click(screen.getByRole("button", { name: "이전 장면" }));

@@ -12,7 +12,7 @@ interface HeroSlide {
   tag: string;
   video: string;
   poster: string;
-  /** 1024 이상에서 줄을 나누는 단위(오너 지정 문구·줄바꿈 2026-12-14, `풀릴떄까지` → `풀릴 때까지`만 고침). */
+  /** 1024 이상에서 줄을 나누는 단위(오너가 Figma `550:156`·`550:170`에서 직접 고친 문구·줄바꿈, 2026-12-14). */
   lines: readonly string[];
 }
 
@@ -22,8 +22,7 @@ const SLIDES: readonly HeroSlide[] = [
     video: problemVideoUrl,
     poster: problemPosterUrl,
     lines: [
-      "학원에서 이유도 모르고, 그냥 외우기만 했던 수학,",
-      "답답했죠?",
+      "학원에서 이유도 모르고 그냥 외우기만 했던 수학, 답답했죠?",
       "혼자 천천히 생각하면서 내가 스스로 풀고,",
       "내가 푸는 방법이 맞았는지",
       "딱 맞춰서 알려주는 선생님이 있으면 얼마나 좋을까?",
@@ -34,19 +33,18 @@ const SLIDES: readonly HeroSlide[] = [
     video: solutionVideoUrl,
     poster: solutionPosterUrl,
     lines: [
-      "여러분과 같은 학생의 아이디어로",
+      "수풀잉은 여러분과 같은 학생의 아이디어로 시작되었습니다",
       "인공지능을 이용해서 내 풀이 방법을 검토해 주고,",
       "궁금증이 풀릴 때까지 질문하면서",
-      "답을 끝까지 알려줬으면 좋겠다는 생각,",
-      "수풀잉은 여기에서부터 출발했습니다.",
+      "답을 끝까지 알려줬으면 좋겠다는 생각, 바로 여기에서부터 출발했습니다.",
     ],
   },
 ];
 
 /**
  * Hero 슬라이더(Figma v2 `550:154`·`550:168`, 1376×720 radius 30). 장면마다 배경 영상(약 5초)이 음소거로 한 번 재생되고,
- * 끝나면 다음 장면으로 넘어간다(마지막 → 처음 반복). `brand/deeper` 60% 막 위에 가운데 흰 글자 — Pretendard SemiBold
- * 31px(1024 이상, 오너 지정: Figma 30 Bold에서 SemiBold·1pt 키움), 좁은 폭은 25/19px.
+ * 끝나면 다음 장면으로 넘어간다(마지막 → 처음 반복). `brand/deeper` 60% 막 위에 가운데 흰 글자 — NanumSquare ac Bold
+ * 31px(1024 이상, Figma `NanumSquare_ac Bold 31`), 좁은 폭은 25/19px.
  * 동작 줄이기·화면 밖·사용자가 멈춤을 누른 경우에는 재생과 자동 넘김을 하지 않는다. 배경 영상은 장식이라 숨긴다.
  */
 export function HeroSlider() {
@@ -128,7 +126,7 @@ export function HeroSlider() {
             <p
               key={slide.tag}
               aria-hidden={i !== index}
-              className={`text-landing-label-on-deep col-start-1 row-start-1 m-0 text-center text-[19px] leading-[1.65] font-semibold text-balance transition-opacity duration-700 motion-reduce:transition-none md:text-[25px] lg:text-[31px] ${
+              className={`text-landing-label-on-deep col-start-1 row-start-1 m-0 text-center text-[19px] leading-[1.65] font-bold text-balance transition-opacity duration-700 motion-reduce:transition-none md:text-[25px] lg:text-[31px] ${
                 i === index ? "opacity-100" : "opacity-0"
               }`}
             >
