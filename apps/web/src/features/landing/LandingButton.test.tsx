@@ -15,8 +15,8 @@ describe("LandingButton", () => {
       </>,
     );
 
-    expect(screen.getByRole("link", { name: "지금 바로 풀어보기" }).className).toContain("shadow-landing-button-deep");
-    expect(screen.getByRole("button", { name: "Google로 시작하기" }).className).toContain("shadow-landing-chip");
+    expect(screen.getByRole("link", { name: "지금 바로 풀어보기" }).className).toContain("shadow-landing-button-soft");
+    expect(screen.getByRole("button", { name: "Google로 시작하기" }).className).toContain("shadow-landing-soft");
   });
 
   it.each(["primary-m", "primary-block", "secondary-block"] as const)(

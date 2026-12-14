@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { supabase } from "../../shared/lib/supabase/client";
-import { loadAndSpy, sendPlayerState, stubIntersectionObserver } from "../../test/youTubeTestUtils";
+import { stubIntersectionObserver } from "../../test/youTubeTestUtils";
 import { LandingPage } from "./LandingPage";
 
 vi.mock("../../shared/lib/supabase/client", () => ({
@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe("LandingPage", () => {
-  it("랜드마크와 제목 구조(H1 1개, 섹션 H2 6개)를 갖는다", () => {
+  it("랜드마크와 제목 구조(H1 1개, 섹션 H2 5개)를 갖는다", () => {
     render(<LandingPage />);
     expect(screen.getByRole("banner")).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "주요 메뉴" })).toBeInTheDocument();
@@ -39,11 +39,10 @@ describe("LandingPage", () => {
       .map((heading) => heading.textContent);
     expect(h2Texts).toEqual([
       "학원이나 과외를 계속하는데,“내 풀이 방법이 어디서 막히는지” 알아야 하잖아요.",
-      "딱 3번 터치면 끝.",
-      "직접 보면 바로 알아요",
+      "공부 잘하는옆집 엄친아가 했던자기주도 수학 공부법,",
       "처음부터 다시?아니요, 막힌 곳부터.",
       "오늘 막힌 문제,지금 바로 풀어봐요.",
-      "홈 화면에 추가하는 방법",
+      "자, 이제 직접 써보세요!",
     ]);
   });
 
@@ -60,35 +59,39 @@ describe("LandingPage", () => {
     expect(within(cta).queryByText(/학년만 받아요/)).toBeNull();
   });
 
-  it("#video에는 사용 방법 영상만, Install 섹션(CTA 다음·Footer 앞)에는 설치 영상을 facade로 그린다", () => {
-    render(<LandingPage />);
-    const video = screen.getByRole("region", { name: "직접 보면 바로 알아요" });
-    expect(video).toHaveAttribute("id", "video");
-    expect(within(video).getAllByRole("button", { name: /영상 재생$/ })).toHaveLength(1);
-    expect(
-      within(video).getByRole("button", { name: "수풀잉 사용 방법 영상 재생" }),
-    ).toBeInTheDocument();
+  it("GNB는 수풀잉이란? → How it works, 왜 수풀잉? → Why, 사용방법 → How to use로 이동한다", () => {
+    const { container } = render(<LandingPage />);
+    const nav = screen.getByRole("navigation", { name: "주요 메뉴" });
+    const expected = [
+      ["수풀잉이란?", "#how", /자기주도 수학 공부법/],
+      ["왜 수풀잉?", "#why", /학원이나 과외를 계속하는데/],
+      ["사용방법", "#how-to-use", /자, 이제 직접 써보세요!/],
+    ] as const;
+    for (const [label, href, sectionName] of expected) {
+      expect(within(nav).getByRole("link", { name: label })).toHaveAttribute("href", href);
+      const target = container.querySelector(href);
+      expect(target).toBe(screen.getByRole("region", { name: sectionName }));
+    }
+    expect(within(nav).getByRole("link", { name: "무료 체험 시작하기" })).toHaveAttribute("href", "#start");
+  });
 
-    const install = screen.getByRole("region", { name: "홈 화면에 추가하는 방법" });
-    expect(install).toHaveAttribute("id", "install");
-    expect(within(install).getByText("INSTALL")).toBeInTheDocument();
-    expect(
-      within(install).getByRole("button", { name: "수풀잉 설치 영상 재생" }),
-    ).toBeInTheDocument();
+  it("How to use 섹션(CTA 다음·Footer 앞)에 사용 방법 영상 하나를 facade로 그린다", () => {
+    render(<LandingPage />);
+    const howToUse = screen.getByRole("region", { name: "자, 이제 직접 써보세요!" });
+    expect(howToUse).toHaveAttribute("id", "how-to-use");
+    expect(within(howToUse).getByText("How to use")).toBeInTheDocument();
+    expect(within(howToUse).getAllByRole("button", { name: /영상 재생$/ })).toHaveLength(1);
 
     const cta = screen.getByRole("region", { name: /오늘 막힌 문제/ });
     const footer = screen.getByRole("contentinfo");
-    expect(cta.compareDocumentPosition(install) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(install.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cta.compareDocumentPosition(howToUse) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(howToUse.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("영상은 maxres 썸네일을 보이고, 포커스 표시는 썸네일 위 장식 span에 그리며, 누르면 nocookie iframe으로 바뀐다", () => {
     const { container } = render(<LandingPage />);
     expect(
       container.querySelector('img[src="https://i.ytimg.com/vi/jI4vfnx2AEk/maxresdefault.jpg"]'),
-    ).not.toBeNull();
-    expect(
-      container.querySelector('img[src="https://i.ytimg.com/vi/2RgyXWjlH9I/maxresdefault.jpg"]'),
     ).not.toBeNull();
 
     const usage = screen.getByRole("button", { name: "수풀잉 사용 방법 영상 재생" });
@@ -103,14 +106,9 @@ describe("LandingPage", () => {
     );
 
     fireEvent.click(usage);
-    fireEvent.click(screen.getByRole("button", { name: "수풀잉 설치 영상 재생" }));
     expect(screen.getByTitle("수풀잉 사용 방법 영상 (YouTube)")).toHaveAttribute(
       "src",
       expect.stringContaining("youtube-nocookie.com/embed/jI4vfnx2AEk?"),
-    );
-    expect(screen.getByTitle("수풀잉 설치 영상 (YouTube)")).toHaveAttribute(
-      "src",
-      expect.stringContaining("youtube-nocookie.com/embed/2RgyXWjlH9I?"),
     );
   });
 
@@ -183,38 +181,17 @@ describe("LandingPage 영상 연결(QA M-R2-1)", () => {
     return iframe;
   }
 
-  it("Video·Install 두 영상 모두 autoplayOnView다 — 가운데에 오면 각각 mute=1 iframe을 만든다", () => {
+  it("How to use 영상은 autoplayOnView다 — 가운데에 오면 mute=1 iframe을 만든다", () => {
     const io = stubIntersectionObserver();
     render(<LandingPage />);
-    expect(io.observers.filter((o) => o.observed.some(inSection("video")))).toHaveLength(2);
-    expect(io.observers.filter((o) => o.observed.some(inSection("install")))).toHaveLength(2);
-
-    io.controlsFor(inSection("video")).enterCenter();
-    expect(iframeIn("video").getAttribute("src")).toContain("embed/jI4vfnx2AEk?");
-    expect(iframeIn("video").getAttribute("src")).toContain("mute=1");
-    expect(document.querySelector("#install iframe")).toBeNull();
-
-    io.controlsFor(inSection("install")).enterCenter();
-    expect(iframeIn("install").getAttribute("src")).toContain("embed/2RgyXWjlH9I?");
-    expect(iframeIn("install").getAttribute("src")).toContain("mute=1");
+    io.controlsFor(inSection("how-to-use")).enterCenter();
+    expect(iframeIn("how-to-use").getAttribute("src")).toContain("embed/jI4vfnx2AEk?");
+    expect(iframeIn("how-to-use").getAttribute("src")).toContain("mute=1");
   });
 
-  it("한 번에 하나만 재생한다 — Install이 재생을 시작하면 Video에 pauseVideo가 간다", () => {
-    const io = stubIntersectionObserver();
-    render(<LandingPage />);
-    io.controlsFor(inSection("video")).enterCenter();
-    const video = loadAndSpy(iframeIn("video"));
-    sendPlayerState(video.contentWindow, 1);
-    expect(video.funcs()).not.toContain("pauseVideo");
-
-    // Video는 화면 밖으로 나가지 않았다 — pause는 그룹(claim)에서만 올 수 있다.
-    io.controlsFor(inSection("install")).enterCenter();
-    expect(video.funcs().at(-1)).toBe("pauseVideo");
-  });
-
-  it("maxres 썸네일을 못 불러오면 hq 썸네일로 바꾼다(두 영상 모두)", () => {
+  it("maxres 썸네일을 못 불러오면 hq 썸네일로 바꾼다", () => {
     const { container } = render(<LandingPage />);
-    for (const id of ["jI4vfnx2AEk", "2RgyXWjlH9I"]) {
+    for (const id of ["jI4vfnx2AEk"]) {
       const maxres = container.querySelector(
         `img[src="https://i.ytimg.com/vi/${id}/maxresdefault.jpg"]`,
       );

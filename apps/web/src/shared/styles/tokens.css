@@ -150,4 +150,8 @@
   --shadow-landing-video-frame: 0px 24px 60px #00000059;
   /* Status Chip / Kakao / Google — Figma에서 확인된 두 레이어만 옮겼다(세 번째 레이어는 결정 필요, §2.5). */
   --shadow-landing-chip: 0px 8px 8px #232b3824, 0px 3px 0px #232b3836;
+  /* 랜딩 v2(2026-12, Figma 효과 스타일 `Landing/Shadow Soft`·`Landing/Button Soft`) — 오너 요청 "그림자가 너무 강하지 않게".
+     기존 Rest/Raised·Button Deep의 단단한 0-blur 오프셋을 없애거나 얕게 줄였다. */
+  --shadow-landing-soft: 0px 1px 2px #232b380f, 0px 8px 24px #232b3812;
+  --shadow-landing-button-soft: 0px 2px 0px #0f1c1e47, 0px 6px 14px #2335381f;
 }

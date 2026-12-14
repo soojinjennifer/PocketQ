@@ -33,18 +33,18 @@ const VARIANT_STYLES: Record<LandingButtonVariant, string> = {
 };
 
 /**
- * 눌리는 버튼(`a`·`button`)에만 주는 입체 그림자. 일러스트(`span`)는 눌릴 것처럼 보이지 않도록 그림자 없이 평평하게
- * 그린다(Figma 2026-11-11 갱신 — How Step 3 `봐 주세요`, Demo `Choice` 버튼의 effect 제거).
+ * 눌리는 버튼(`a`·`button`)에만 주는 그림자. 일러스트(`span`)는 눌릴 것처럼 보이지 않도록 그림자 없이 평평하게
+ * 그린다(Figma 2026-11-11). 랜딩 v2(2026-12)부터 Primary는 얕은 `button-soft`, 나머지는 퍼지는 `soft`만 쓴다.
  */
 const INTERACTIVE_SHADOW: Record<LandingButtonVariant, string> = {
-  "primary-s": "shadow-landing-rest",
-  "primary-m": "shadow-landing-button-deep",
-  "primary-l": "shadow-landing-button-deep",
-  "primary-block": "shadow-landing-button-deep",
-  "secondary-m": "shadow-landing-chip",
-  "secondary-l": "shadow-landing-rest",
-  "secondary-block": "shadow-landing-rest",
-  "kakao-m": "shadow-landing-chip",
+  "primary-s": "shadow-landing-button-soft",
+  "primary-m": "shadow-landing-button-soft",
+  "primary-l": "shadow-landing-button-soft",
+  "primary-block": "shadow-landing-button-soft",
+  "secondary-m": "shadow-landing-soft",
+  "secondary-l": "shadow-landing-soft",
+  "secondary-block": "shadow-landing-soft",
+  "kakao-m": "shadow-landing-soft",
 };
 
 interface CommonProps {

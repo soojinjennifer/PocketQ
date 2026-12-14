@@ -17,7 +17,8 @@ interface CtaSectionProps {
 export const LANDING_DEVICE_NOTICE = "iPad 가로 화면에 최적화되어 있어요";
 
 /**
- * CTA · 시작하기(`447:131`). 카드 p 64 / radius 36 / `brand/tint` / Shadow Raised, 1024 이상 2열(gap 32).
+ * CTA · 시작하기(`447:131`). 랜딩 v2(Figma 코멘트): `brand/tint` 띠가 화면 좌우 끝까지 닿고 모서리 0, 테두리·그림자 없음.
+ * 내용은 1180 그리드 안에서 1024 이상 2열(gap 32).
  * 진행 중에는 두 버튼을 `disabled` + `aria-busy`로 막는다(기존 로그인 화면 패턴, §7.1).
  */
 export function CtaSection({ onStartOAuth }: CtaSectionProps) {
@@ -38,8 +39,8 @@ export function CtaSection({ onStartOAuth }: CtaSectionProps) {
 
   return (
     <section id="start" aria-labelledby="start-title" className={LANDING_SCROLL_MARGIN}>
-      <div className={`${LANDING_CONTAINER} pt-6 pb-14 lg:pb-[88px]`}>
-        <div className="bg-landing-brand-tint border-landing-border-edge rounded-landing-cta shadow-landing-raised flex flex-col gap-8 border p-6 md:p-10 lg:flex-row lg:items-center lg:p-16">
+      <div className="bg-landing-brand-tint">
+        <div className={`${LANDING_CONTAINER} flex flex-col gap-8 py-14 md:py-16 lg:flex-row lg:items-center lg:py-[88px]`}>
           <div className="flex min-w-0 flex-col gap-4 lg:flex-1">
             <h2
               id="start-title"

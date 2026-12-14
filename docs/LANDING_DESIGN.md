@@ -218,6 +218,21 @@ Figma 텍스트 스타일을 그대로 옮겼다. 줄높이 100은 `normal`, 1.6
   - **2026-11-11 Figma 갱신(눌리지 않는 요소의 effect 제거)**: Status Chip 3개는 그림자 없이 `border/edge` 테두리만 둔다. Action Chip 배경은 `brand/green`(실제 CTA의 `brand/deep`과 구분). 같은 규칙으로 How Step 3 `봐 주세요`, Demo `Choice` 버튼 2개, Demo `Diagnosis` 박스(그림자 대신 `border/edge`)도 평평하게 바꿨다. 구현은 `LandingButton`의 `as="span"`(일러스트)일 때 그림자를 빼는 한 가지 규칙이다. 눌리는 버튼(`a`·`button`)은 그대로 입체다.
   - Action Chip만 배경 `brand/deep`, 글자 흰색, `px 16`, `py 11`
 
+### 3.2b 랜딩 v2 (2026-12-14, Figma `550:141` `Supuling Landing · Desktop 1440 · v2`)
+오너 와이어프레임(`548:1467`)과 코멘트를 반영한 Figma v2를 코드로 옮겼다. 이 절이 아래 §3.2~§3.8의 이전 명세보다 우선한다.
+- 순서: GNB → Hero 슬라이더 → 설명 영상 → Why → How it works(단계 슬라이더) → 진단 결과 → 시작하기 → How to use → Footer.
+- 뺀 섹션(와이어프레임에 없음): 칠판 Hero 영상, 이전 Hero(문구+이미지+Status Chip), Statement 섹션(PR #8 초안), How · 3 Touches, Install(설치 영상).
+- GNB: `수풀잉이란?` → `#how`, `왜 수풀잉?` → `#why`, `사용방법` → `#how-to-use`, 버튼 `무료 체험 시작하기` → `#start`.
+- 그림자: 새 토큰 `--shadow-landing-soft`(카드·패널·보조 버튼), `--shadow-landing-button-soft`(Primary 버튼). Figma 효과 스타일 `Landing/Shadow Soft`·`Landing/Button Soft`와 같은 값.
+- Hero 슬라이더(`HeroSlider`): 1376 폭 radius 30, 장면 2개. 배경 영상(약 5초, 음소거)이 끝나면 다음 장면(마지막 → 처음). `brand/deeper` 60% 막 위 가운데 흰 글자. 영상은 오너 제공 `Hero_Section2.mp4`(교실, 문제 인식)·`Hero_section1.mp4`(태블릿, 해결 방법) — 파일 이름이 코멘트와 반대라 내용 기준으로 배치. 1280×720 H.264 각 220~260KB. 페이지 H1은 화면 밖 `수풀잉 · 수학 풀이 진단 튜터`.
+- 설명 영상(`ExplainVideoSection`): `supuling_설명영상.mp4`(54초) 1280×720, 1.7MB. `brand/deeper` 전체 폭, 화면 안에서만 음소거 반복 재생, 기본 컨트롤.
+- Why: 폭 1349(카드 641), 체크 항목 1024 이상 20px, 수풀잉 카드 그림자 `soft`.
+- How it works(`StepSliderSection`, Figma `Landing/Step Slider` `555:390`): 단계 카드 4장이 1180 그리드 왼쪽에서 화면 오른쪽 끝까지 이어지고 잘린다. 단계마다 아래에 그 카드 문구에 해당하는 화면 설명 영상(5초, 시연 녹화에서 잘라냄 `step-1~4.mp4` 65~340KB)이 재생되고, 끝나면 카드가 왼쪽으로 밀리며 다음 단계(4 → 1, 복제 카드로 이어 붙임). ←/→ 즉시 이동. 영상 재생이 거부되면 5초 타이머로 넘긴다.
+- 정지 수단(WCAG 2.2.2): Hero·단계 슬라이더 모두 Figma에 없는 `멈춤` 버튼을 화살표 옆에 덧붙였다(조용한 면). 동작 줄이기·화면 밖에서는 재생과 자동 넘김을 하지 않는다.
+- 진단 결과: Diagnosis Card 그림자 `soft`. 시작하기: `brand/tint` 띠가 화면 좌우 끝까지, 모서리 0, 테두리·그림자 없음(Figma 코멘트). 문구는 사이트 문구(PRD AUTH-4 동의 기록) 유지.
+- How to use(`VideoSection`, `#how-to-use`): Eyebrow `How to use`, H2 `자, 이제 직접 써보세요!`(Figma `548:1535`). YouTube 1분 영상 그대로.
+- 결정 필요: Footer 사업자 정보 줄(Figma에 자리만 있음, 값 미정이라 코드에는 아직 넣지 않음). OG 제목·이미지는 이전 Hero 문구(`학교에서는 알겠다는데…`) 그대로.
+
 ### 3.3 Why · Pain vs Solution (`446:54`)
 - `pt 40`, `pb 64`, 세로 `gap 34`, 가운데 정렬
 - Eyebrow: `자기주도 학습을 통해 진짜 실력을 키우려면`(16 SemiBold, `brand/green`, 자간 1.5)

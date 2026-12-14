@@ -3,15 +3,16 @@ import { LandingButton } from "./LandingButton";
 import { LANDING_APP_ICON_SRC, LANDING_APP_ICON_SRCSET } from "./landingAppIcon";
 import { LANDING_CONTAINER, LANDING_FOCUS_RING, LANDING_HIT_AREA } from "./landingStyles";
 
+/** 랜딩 v2 GNB(Figma `550:142`): 수풀잉이란? → How it works, 왜 수풀잉? → Why, 사용방법 → How to use. */
 const NAV_LINKS = [
-  { href: "#how", label: "사용 방법" },
-  { href: "#video", label: "영상" },
+  { href: "#how", label: "수풀잉이란?" },
   { href: "#why", label: "왜 수풀잉?" },
+  { href: "#how-to-use", label: "사용방법" },
 ] as const;
 
 /**
  * Figma Nav(`446:9`) — 높이 64 + hairline, `bg/nav`(88%). 상단 고정(sticky)과 backdrop-blur는 D-10 잠정이다.
- * 767 이하에서는 앵커 3개를 숨기고 로고와 `무료로 시작`만 둔다(§6.2).
+ * 767 이하에서는 앵커 3개를 숨기고 로고와 `무료 체험 시작하기`만 둔다(§6.2).
  */
 export function LandingNav() {
   return (
@@ -52,7 +53,7 @@ export function LandingNav() {
             ))}
           </ul>
           <LandingButton as="a" href="#start" variant="primary-s">
-            무료로 시작
+            무료 체험 시작하기
           </LandingButton>
         </nav>
       </div>

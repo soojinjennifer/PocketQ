@@ -39,7 +39,7 @@ function DiagnosisCard() {
     <div
       role="img"
       aria-label="진단 예시: 1·2번째 줄은 확인, 3번째 줄에서 막힘. a의 부호를 확인해 보도록 안내"
-      className={`${LANDING_CANVAS_SURFACE} rounded-landing-panel shadow-landing-raised w-full p-4 md:p-[22px] lg:max-w-[567px] lg:flex-1`}
+      className={`${LANDING_CANVAS_SURFACE} rounded-landing-panel shadow-landing-soft w-full p-4 md:p-[22px] lg:max-w-[567px] lg:flex-1`}
     >
       <div aria-hidden="true" className="flex flex-col gap-3">
         <p className="m-0 flex flex-wrap items-center gap-2">
