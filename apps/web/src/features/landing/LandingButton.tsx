@@ -13,7 +13,9 @@ type LandingButtonVariant =
   | "secondary-m"
   | "secondary-l"
   | "secondary-block"
-  | "kakao-m";
+  | "kakao-m"
+  /** `brand/deep` 띠 위의 밝은 버튼(만화 띠 배너). */
+  | "on-deep-s";
 
 /** 라벨 줄높이는 Figma `normal`(Landing/Label·Button 스타일). */
 const BASE = "inline-flex items-center justify-center gap-2 rounded-full leading-normal whitespace-nowrap";
@@ -30,6 +32,7 @@ const VARIANT_STYLES: Record<LandingButtonVariant, string> = {
   "secondary-block":
     "bg-bg-elevated text-landing-brand-deep border border-landing-border-edge w-full px-4 py-3 text-sm font-bold",
   "kakao-m": "bg-kakao-bg text-kakao-label px-[26px] py-[15px] text-base font-bold",
+  "on-deep-s": "bg-landing-bg-page text-landing-brand-deep px-[18px] py-2.5 text-sm font-bold",
 };
 
 /**
@@ -45,6 +48,7 @@ const INTERACTIVE_SHADOW: Record<LandingButtonVariant, string> = {
   "secondary-l": "shadow-landing-soft",
   "secondary-block": "shadow-landing-soft",
   "kakao-m": "shadow-landing-soft",
+  "on-deep-s": "shadow-landing-button-soft",
 };
 
 interface CommonProps {
@@ -61,6 +65,7 @@ type LandingButtonProps = CommonProps &
         onClick: MouseEventHandler<HTMLButtonElement>;
         disabled?: boolean;
         "aria-busy"?: boolean;
+        "aria-haspopup"?: "dialog";
       }
     /** 일러스트(Step 카드, Demo 카드) — 상호작용하지 않는다(탭 순서에 들어가지 않음, §7). 그림자 없이 평평하다. */
     | { as: "span" }
@@ -91,6 +96,7 @@ export function LandingButton(props: LandingButtonProps) {
         onClick={props.onClick}
         disabled={props.disabled}
         aria-busy={props["aria-busy"]}
+        aria-haspopup={props["aria-haspopup"]}
         className={`${classes} ${LANDING_HIT_AREA} cursor-pointer disabled:cursor-default disabled:opacity-50 ${LANDING_FOCUS_RING}`}
       >
         {props.children}
