@@ -1,7 +1,7 @@
 import { useState } from "react";
 import ctaLogoUrl from "../../assets/landing/cta-logo-720.webp";
 import { LandingButton } from "./LandingButton";
-import { LANDING_BODY_L, LANDING_CONTAINER, LANDING_SCROLL_MARGIN } from "./landingStyles";
+import { LANDING_BODY_L, LANDING_SCROLL_MARGIN } from "./landingStyles";
 
 export type LandingOAuthProvider = "kakao" | "google";
 
@@ -18,7 +18,7 @@ export const LANDING_DEVICE_NOTICE = "iPad 가로 화면에 최적화되어 있�
 
 /**
  * CTA · 시작하기(`447:131`). 랜딩 v2(Figma 코멘트): `brand/tint` 띠가 화면 좌우 끝까지 닿고 모서리 0, 테두리·그림자 없음.
- * 내용은 1180 그리드 안에서 1024 이상 2열(gap 32).
+ * 내용은 가운데 940 폭(Figma 좌우 padding 250, 2026-12-14 오너 수정)에서 1024 이상 같은 폭 2열(454 + gap 32 + 454), 세로 가운데 정렬.
  * 진행 중에는 두 버튼을 `disabled` + `aria-busy`로 막는다(기존 로그인 화면 패턴, §7.1).
  */
 export function CtaSection({ onStartOAuth }: CtaSectionProps) {
@@ -40,7 +40,7 @@ export function CtaSection({ onStartOAuth }: CtaSectionProps) {
   return (
     <section id="start" aria-labelledby="start-title" className={LANDING_SCROLL_MARGIN}>
       <div className="bg-landing-brand-tint">
-        <div className={`${LANDING_CONTAINER} flex flex-col gap-8 py-14 md:py-16 lg:flex-row lg:items-center lg:py-[88px]`}>
+        <div className="mx-auto flex w-full max-w-[988px] flex-col gap-8 px-6 py-14 md:py-16 lg:flex-row lg:items-center lg:py-[88px]">
           <div className="flex min-w-0 flex-col gap-4 lg:flex-1">
             <h2
               id="start-title"
@@ -50,7 +50,7 @@ export function CtaSection({ onStartOAuth }: CtaSectionProps) {
               <br />
               지금 바로 풀어봐요.
             </h2>
-            <p className={`text-landing-brand-deep m-0 ${LANDING_BODY_L}`}>
+            <p className={`text-landing-brand-deep m-0 text-balance ${LANDING_BODY_L}`}>
               PC에서, 혹은 iPad, 갤럭시 탭에서 열고, 홈 화면에 추가하면 앱처럼 써요.
               <br />
               이메일·닉네임·학년과 동의 기록만 받아요.
