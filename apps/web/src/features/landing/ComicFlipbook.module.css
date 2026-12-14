@@ -1,0 +1,258 @@
+/*
+ * 만화 팝업의 책 넘김(3D rotateY + 넘기는 동안의 명암 + 제본선 + 남은 쪽 두께).
+ * Tailwind로 표현하기 어려운 3D 변환·keyframes·가상요소만 여기에 둔다(frontend.md §3-4).
+ * 색은 모두 랜딩 토큰에서 color-mix로 만든다.
+ */
+.root {
+  --flip: 1.15s;
+  --ease: cubic-bezier(0.645, 0.045, 0.355, 1);
+  --shade: color-mix(in srgb, var(--color-landing-brand-deeper) 28%, transparent);
+  --shade-soft: color-mix(in srgb, var(--color-landing-brand-deeper) 6%, transparent);
+  --shade-turn: color-mix(in srgb, var(--color-landing-brand-deeper) 45%, transparent);
+  --paper: var(--color-landing-bg-page);
+  --paper-edge: color-mix(in srgb, var(--color-landing-bg-page) 82%, var(--color-landing-brand-deep));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root {
+    --flip: 0.01s;
+  }
+}
+
+/* 펼친 책 폭: 화면 높이에서 머리·컨트롤 영역을 뺀 만큼(16:9 펼침면), 최대 1200. */
+.stage {
+  width: min(100%, 1200px, calc((100dvh - 210px) * 16 / 9));
+}
+
+.shift {
+  transition: transform var(--flip) var(--ease);
+}
+
+.book {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  perspective: 2600px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 남은 쪽 두께(좌·우) */
+.edge {
+  position: absolute;
+  top: 1.2%;
+  bottom: 1.2%;
+  width: 0;
+  border-radius: 2px;
+  transition: width var(--flip);
+  background: repeating-linear-gradient(90deg, var(--paper) 0 1px, var(--paper-edge) 1px 2px);
+  box-shadow: 0 10px 30px -6px var(--shade-turn);
+}
+
+.edgeRight {
+  left: calc(100% - 4px);
+}
+
+.edgeLeft {
+  right: calc(100% - 4px);
+}
+
+.leaf {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 50%;
+  height: 100%;
+  transform-origin: 0 50%;
+  transform-style: preserve-3d;
+  transition: transform var(--flip) var(--ease);
+}
+
+.flipped {
+  transform: rotateY(-180deg);
+}
+
+.face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  background: var(--paper) center / 100% 100% no-repeat;
+  border-radius: 0 6px 6px 0;
+  box-shadow: 0 30px 60px -20px var(--shade-turn);
+}
+
+.back {
+  transform: rotateY(180deg);
+  border-radius: 6px 0 0 6px;
+}
+
+/* 제본선 쪽 그림자 */
+.face::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--shade), var(--shade-soft) 6%, transparent 13%);
+}
+
+.back::before {
+  background: linear-gradient(270deg, var(--shade), var(--shade-soft) 6%, transparent 13%);
+}
+
+/* 넘어가는 동안의 명암 */
+.face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--shade-turn));
+}
+
+.back::after {
+  background: linear-gradient(270deg, transparent, var(--shade-turn));
+}
+
+.turning .front::after,
+.unturning .back::after {
+  animation: shade-in var(--flip) ease-in-out;
+}
+
+.turning .back::after,
+.unturning .front::after {
+  animation: shade-out var(--flip) ease-in-out;
+}
+
+@keyframes shade-in {
+  0% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes shade-out {
+  0% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* 가운데 제본선 */
+.spine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  z-index: 400;
+  width: 30px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.5s;
+  background: linear-gradient(90deg, transparent, var(--shade) 45%, var(--shade) 55%, transparent);
+}
+
+.open .spine {
+  opacity: 1;
+}
+
+/* 표지·뒤표지: 책 크기에 맞춰 글자가 함께 줄도록 컨테이너 단위를 쓴다. */
+.cover {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 3cqw;
+  padding: 7cqw 8cqw 0;
+  background: var(--color-landing-brand-deep);
+  color: var(--color-landing-label-on-deep);
+}
+
+.coverEnd {
+  justify-content: center;
+  align-items: center;
+  gap: 5cqw;
+  padding: 8cqw;
+  text-align: center;
+}
+
+.coverBrand {
+  display: flex;
+  align-items: center;
+  gap: 2cqw;
+  font-size: 3.4cqw;
+  font-weight: 800;
+  color: var(--color-landing-brand-mint);
+}
+
+.coverBrand img {
+  width: 6.5cqw;
+  height: auto;
+  border-radius: 1.4cqw;
+}
+
+.coverTitle {
+  margin: 0;
+  font-size: 8.4cqw;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.coverEnd .coverTitle {
+  font-size: 7cqw;
+}
+
+.coverEpisode {
+  align-self: flex-start;
+  padding: 0.3em 0.9em;
+  border-radius: 999px;
+  font-size: 3.4cqw;
+  font-weight: 800;
+  background: var(--color-landing-brand-mint);
+  color: var(--color-landing-brand-deeper);
+}
+
+.coverArt {
+  flex: 1;
+  margin: 0 -9.5%;
+  border-top: 4px solid var(--color-landing-brand-mint);
+  background: center 25% / cover no-repeat;
+}
+
+.coverNote {
+  margin: 0;
+  font-size: 3.6cqw;
+  color: var(--color-landing-label-on-deep-secondary);
+}
+
+.coverCta {
+  font-size: 3.4cqw;
+}
+
+.coverAgain {
+  font: inherit;
+  font-size: 3.2cqw;
+  font-weight: 700;
+  color: var(--color-landing-brand-mint);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.progress {
+  transition: width var(--flip) ease;
+}
