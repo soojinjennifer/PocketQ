@@ -18,9 +18,11 @@ interface Step {
   tag: string;
   /** 카드·플레이어 제목. 두 줄로 나누는 지점(단어 경계)을 둔다. */
   title: readonly [string, string];
-  /** 카드 본문(오너 와이어프레임 원문, 띄어쓰기만 다듬음). */
+  /** 카드 본문(오너가 Figma Step Slider에서 고친 문구, 2026-12-14 — 겹친 공백만 정리). `\n`은 줄바꿈. */
   body: string;
-  /** 아래 화면 설명 옆 문구(Figma v2 Step Slider 변형). */
+  /** 아래 화면 설명 옆 큰 제목(Figma Step Slider 변형 `Step Title`, 오너 문구 2026-12-14). 카드 제목과 다를 수 있다. */
+  playerTitle: readonly string[];
+  /** 화면 설명 영상의 화면 읽기 프로그램용 설명(화면에는 보이지 않는다 — Figma에서 설명 문단을 뺐다). */
   screenNote: string;
   video: string;
   poster: string;
@@ -30,7 +32,8 @@ const STEPS: readonly Step[] = [
   {
     tag: "사진 · 필기 문제 인식",
     title: ["문제를 사진으로 찍거나", "손글씨로 쓰면,"],
-    body: "문제집을 찍거나, 사진 보관함에서 고르거나, Apple Pencil로 문제를 쓸 수 있어요.",
+    body: "시험지나, 문제집을 찍거나, 사진보관함에서 고르거나, 혹은 Tablet Pencil로 직접 써서 문제를 인식 시킬 수 있어요",
+    playerTitle: ["문제를 사진으로 찍거나", "손글씨로 쓰면,"],
     screenNote: "문제집을 찍거나, 사진 보관함에서 고르거나, Apple Pencil로 문제를 쓰는 모습을 화면 설명 영상으로 보여줘요.",
     video: step1VideoUrl,
     poster: step1PosterUrl,
@@ -38,15 +41,17 @@ const STEPS: readonly Step[] = [
   {
     tag: "풀이 과정 쓰기",
     title: ["풀 수 있는 데까지", "혼자서 한번 풀어 보고,"],
-    body: "처음부터 하나도 모르겠으면 “아직 못 풀겠어요”. 틀려도 괜찮으니 한번 풀어 보고 “봐 주세요”를 누르면, 내 풀이 과정이 맞았는지 알려줘요.",
+    body: "처음부터 모르겠으면 “아직 못 풀겠어요”를 선택하면 바로 풀이를 알려줘요.\n틀려도 괜찮으니 한번 풀어 보고 “봐 주세요”를 누르면, 내 풀이 과정이 맞았는지 알려줄 수도 있죠!",
+    playerTitle: ["봐주세요를 선택하면,", "내가 어디까지 맞았는지", "AI가 바로 체크해줘요"],
     screenNote: "내 풀이를 쓰고 “봐 주세요”를 누르면, 어디까지 맞았는지 진단하는 화면을 보여줘요.",
     video: step2VideoUrl,
     poster: step2PosterUrl,
   },
   {
     tag: "정답과 함께 원리를 끝까지 질문",
-    title: ["정답만이 아닌 과정과", "원리를 끝까지 질문!"],
+    title: ["정답만이 아닌 과정과", "원리를 끝까지 질문하여,"],
     body: "“다른 방법으로”를 고르면 내가 푼 방법과 다른 방법으로도 풀고, 과정과 원리를 설명해요. 관련 질문을 이어서 고르며 끝까지 원리를 깨닫다 보면 응용력이 꾹꾹 채워져요!",
+    playerTitle: ["문제에 숨어있는 원리를", "끝까지 이해해서", "응용력을 키울 수 있어요"],
     screenNote: "“내 방법으로 계속”과 “다른 방법으로”를 고르고, 관련 질문을 이어 가는 화면을 보여줘요.",
     video: step3VideoUrl,
     poster: step3PosterUrl,
@@ -55,6 +60,7 @@ const STEPS: readonly Step[] = [
     tag: "그래프·도형 단계별 설명",
     title: ["종이책처럼 최종 그래프가", "아닌 과정을!"],
     body: "종이 문제집은 최종 정답 그래프만 보이죠? 수풀잉과 함께라면 풀이 과정을 단계별 그래프로 확인하며 논리적인 사고를 길러요.",
+    playerTitle: ["그래프를 그리는 과정까지", "단계별로 알려줘서", "과정 이해가 쏙쏙!"],
     screenNote: "풀이 과정을 단계별 그래프로 확인하는 화면을 보여줘요.",
     video: step4VideoUrl,
     poster: step4PosterUrl,
@@ -167,7 +173,8 @@ export function StepSliderSection() {
         />
         <div className="flex flex-wrap items-center justify-between gap-4">
           <p className="text-landing-brand-green m-0 text-[13px] font-semibold">
-            <span aria-hidden="true">● </span>5초마다 다음 단계로 자동으로 넘어가요
+            <span aria-hidden="true">● </span>
+            {autoplay ? "자동 재생 중" : "멈춤"}
           </p>
           <div className="flex items-center gap-3">
             <span className="text-landing-label-ink text-[15px] font-semibold tabular-nums">
@@ -222,7 +229,7 @@ export function StepSliderSection() {
                   {item.title[0]} <br className="hidden sm:inline" />
                   {item.title[1]}
                 </h3>
-                <p className="text-landing-label-ink m-0 text-[15px] leading-[1.6]">{item.body}</p>
+                <p className="text-landing-label-ink m-0 text-[15px] leading-[1.6] whitespace-pre-line">{item.body}</p>
               </li>
             );
           })}
@@ -243,11 +250,13 @@ export function StepSliderSection() {
           <div className="flex flex-col items-start gap-4" aria-live={autoplay ? "off" : "polite"}>
             <LandingBadge variant="tint-l">{`STEP ${active + 1} · ${step.tag}`}</LandingBadge>
             <p className="text-landing-brand-deep m-0 text-[28px] leading-[1.3] font-extrabold tracking-[-0.5px]">
-              {step.title[0]}
-              <br />
-              {step.title[1]}
+              {step.playerTitle.map((line, i) => (
+                <span key={line}>
+                  {i > 0 ? <br /> : null}
+                  {line}
+                </span>
+              ))}
             </p>
-            <p className="text-landing-label-ink m-0 text-base leading-[1.6]">{step.screenNote}</p>
             <div className="flex w-full flex-col gap-2">
               <p className="text-landing-brand-green m-0 text-[13px] font-semibold">
                 <span aria-hidden="true">▶ </span>
