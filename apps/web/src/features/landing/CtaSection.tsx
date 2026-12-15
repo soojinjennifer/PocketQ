@@ -14,6 +14,9 @@ interface CtaSectionProps {
 }
 
 /** 기기 안내 문구(오너 결정 4) — 폰·세로 화면 사용자에게 가로 화면 요구를 미리 알린다. */
+/** 768 미만(Figma 모바일 `581:423`): 버튼이 폭을 채우고 Button Soft 그림자. */
+const MOBILE_BLOCK_BUTTON = "w-full md:w-auto max-md:shadow-landing-button-soft";
+
 export const LANDING_DEVICE_NOTICE = "iPad 가로 화면에 최적화되어 있어요";
 
 /**
@@ -42,23 +45,37 @@ export function CtaSection({ onStartOAuth }: CtaSectionProps) {
       <div className="bg-landing-brand-tint">
         <div className="mx-auto flex w-full max-w-[988px] flex-col gap-8 px-6 py-14 md:py-16 lg:flex-row lg:items-center lg:py-[88px]">
           <div className="flex min-w-0 flex-col gap-4 lg:flex-1">
-            <h2
-              id="start-title"
-              className="text-landing-brand-deep m-0 text-3xl leading-[1.15] font-extrabold tracking-[-1.2px] md:text-4xl lg:text-5xl"
-            >
-              오늘 막힌 문제,
-              <br />
-              지금 바로 풀어봐요.
-            </h2>
-            <p className={`text-landing-brand-deep m-0 text-balance ${LANDING_BODY_L}`}>
+            {/* 768 미만(Figma 모바일 `578:505`): 제목 옆에 작은 로고(91×69, gap 15). 768 이상은 오른쪽 열의 큰 이미지. */}
+            <div className="flex items-center gap-[15px]">
+              <h2
+                id="start-title"
+                className="text-landing-brand-deep m-0 text-3xl leading-[1.15] font-extrabold tracking-[-1.2px] max-md:whitespace-nowrap md:text-4xl lg:text-5xl"
+              >
+                오늘 막힌 문제,
+                <br />
+                지금 바로 풀어봐요.
+              </h2>
+              <img
+                src={ctaLogoUrl}
+                alt=""
+                aria-hidden="true"
+                width={91}
+                height={69}
+                loading="lazy"
+                decoding="async"
+                className="h-[69px] w-[91px] min-w-0 object-contain opacity-80 md:hidden"
+              />
+            </div>
+            <p className={`text-landing-brand-deep m-0 md:text-balance ${LANDING_BODY_L}`}>
               {/* 오너 Figma 문구(2026-12-14). 수집 안내는 PRD AUTH-4에 따라 "이메일·닉네임·학년과 동의 기록"을 유지한다. */}
               PC에서, 혹은 iPad, 갤럭시 탭에서 열고, 홈 화면에 추가하면 다운로드 없이 앱처럼 쓸 수 있어요.
               이메일·닉네임·학년과 동의 기록만으로 바로 가입할 수 있습니다!
             </p>
-            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+            <div className="flex flex-col gap-3 md:flex-row md:flex-wrap">
               <LandingButton
                 as="button"
                 variant="kakao-m"
+                className={MOBILE_BLOCK_BUTTON}
                 disabled={isBusy}
                 aria-busy={pendingProvider === "kakao"}
                 onClick={() => void handleStart("kakao")}
@@ -68,6 +85,7 @@ export function CtaSection({ onStartOAuth }: CtaSectionProps) {
               <LandingButton
                 as="button"
                 variant="secondary-m"
+                className={`${MOBILE_BLOCK_BUTTON} max-md:font-bold`}
                 disabled={isBusy}
                 aria-busy={pendingProvider === "google"}
                 onClick={() => void handleStart("google")}
@@ -75,14 +93,14 @@ export function CtaSection({ onStartOAuth }: CtaSectionProps) {
                 Google로 시작하기
               </LandingButton>
             </div>
-            <p className="text-landing-label-ink m-0 text-sm">{LANDING_DEVICE_NOTICE}</p>
+            <p className="text-landing-label-ink/72 md:text-landing-label-ink m-0 text-sm">{LANDING_DEVICE_NOTICE}</p>
             {errorMessage ? (
               <p role="alert" className="text-landing-brand-deep m-0 text-sm font-semibold">
                 {errorMessage}
               </p>
             ) : null}
           </div>
-          <div className="bg-landing-brand-tint rounded-landing-media mx-auto flex aspect-[484/360] w-full max-w-[484px] items-center justify-center overflow-hidden lg:mx-0 lg:flex-1">
+          <div className="bg-landing-brand-tint rounded-landing-media mx-auto hidden aspect-[484/360] w-full max-w-[484px] items-center justify-center overflow-hidden md:flex lg:mx-0 lg:flex-1">
             <img
               src={ctaLogoUrl}
               alt="수풀잉"
