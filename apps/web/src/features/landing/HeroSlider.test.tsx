@@ -70,6 +70,20 @@ describe("HeroSlider", () => {
     expect(screen.getByText("02 / 02")).toBeInTheDocument();
   });
 
+  it("←/멈춤/→는 Figma 알약(높이 22)이고, 터치 영역은 44×44 히트 영역으로 넓힌다", () => {
+    stubReducedMotion(false);
+    spyMediaPlayback();
+    render(<HeroSlider />);
+
+    for (const name of ["이전 장면", "장면 자동 넘김 멈춤", "다음 장면"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toHaveClass("h-[22px]", "w-8", "md:w-12", "rounded-full", "after:min-h-11", "after:min-w-11");
+    }
+    expect(screen.getByRole("button", { name: "다음 장면" })).toHaveClass("bg-landing-label-on-deep/95");
+    expect(screen.getByRole("button", { name: "다음 장면" })).not.toHaveClass("shadow-landing-button-soft");
+    expect(screen.getByRole("button", { name: "이전 장면" })).toHaveClass("bg-landing-label-on-deep/14");
+  });
+
   it("현재 장면 영상이 끝나면 다음 장면으로 넘어가고 그 영상을 재생한다", () => {
     stubReducedMotion(false);
     const { play } = spyMediaPlayback();
