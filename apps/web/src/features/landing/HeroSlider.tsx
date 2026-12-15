@@ -147,7 +147,7 @@ export function HeroSlider() {
         </div>
 
         <div className="relative flex items-center gap-4 md:gap-5">
-          <SliderArrowButton direction="prev" tone="dark" label="이전 장면" onClick={() => go(index - 1)} />
+          <SliderArrowButton direction="prev" label="이전 장면" onClick={() => go(index - 1)} />
           <div aria-hidden="true" className="flex items-center gap-2">
             {SLIDES.map((slide, i) => (
               <span
@@ -158,17 +158,16 @@ export function HeroSlider() {
               />
             ))}
           </div>
-          <span className="text-landing-label-on-deep-secondary text-sm font-semibold tabular-nums">
+          <span className="text-landing-label-on-deep-secondary text-sm font-bold tabular-nums">
             <span className="sr-only">장면 </span>
             {`0${index + 1} / 0${SLIDES.length}`}
           </span>
           <SliderPauseButton
-            tone="dark"
             paused={userPaused}
             subject="장면 자동 넘김"
             onToggle={() => setUserPaused((paused) => !paused)}
           />
-          <SliderArrowButton direction="next" tone="dark" label="다음 장면" onClick={() => go(index + 1)} />
+          <SliderArrowButton direction="next" label="다음 장면" onClick={() => go(index + 1)} />
         </div>
       </div>
     </section>
