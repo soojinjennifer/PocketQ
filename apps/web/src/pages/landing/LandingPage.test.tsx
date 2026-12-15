@@ -123,7 +123,12 @@ describe("LandingPage", () => {
       "통신판매업 신고번호: 제2026-서울광진-1298호",
       "주소: 서울특별시 광진구 광나루로 382, 3층 311호(화양동)",
       "전화: 010-8701-8667",
+      "이메일: soojin.jennifer@gmail.com",
     ]);
+    expect(within(info).getByRole("link", { name: "soojin.jennifer@gmail.com" })).toHaveAttribute(
+      "href",
+      "mailto:soojin.jennifer@gmail.com",
+    );
   });
 
   it("Footer 법적 고지는 같은 탭 링크(/privacy.html, /terms.html)다", () => {

@@ -20,6 +20,9 @@ const BUSINESS_INFO = [
   ["전화", "010-8701-8667"],
 ] as const;
 
+/** 문의 이메일 — 개인정보처리방침 §11 개인정보 보호책임자 이메일과 같은 주소다. */
+const CONTACT_EMAIL = "soojin.jennifer@gmail.com";
+
 /**
  * Footer(`447:143`) — 상단 hairline, py 26, 양 끝 정렬. 글꼴은 본문과 같은 NanumSquare ac(랜딩 v2, Figma에서 SF Pro → NanumSquare_ac).
  * 개인정보처리방침·이용약관은 같은 탭에서 여는 정적 페이지 링크다(D-19 → Round 2 F). SW가 가로채지 않는다(vite.config).
@@ -57,6 +60,15 @@ export function LandingFooter() {
             {value}
           </li>
         ))}
+        <li>
+          <span className="font-bold">이메일: </span>
+          <a
+            href={`mailto:${CONTACT_EMAIL}`}
+            className={`text-landing-label-ink rounded-landing-icon-sm ${LANDING_FOCUS_RING}`}
+          >
+            {CONTACT_EMAIL}
+          </a>
+        </li>
       </ul>
     </footer>
   );
