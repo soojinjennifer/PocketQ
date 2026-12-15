@@ -46,6 +46,10 @@ export function useHorizontalSwipe({ onSwipe, threshold = 48 }: Options): Horizo
       if (!origin || origin.pointerId !== event.pointerId) {
         return;
       }
+      // 마우스로 글을 끌어 선택한 경우는 넘김이 아니다.
+      if (event.pointerType === "mouse" && (window.getSelection()?.toString() ?? "") !== "") {
+        return;
+      }
       const dx = event.clientX - origin.x;
       const dy = event.clientY - origin.y;
       if (Math.abs(dx) >= threshold && Math.abs(dx) > Math.abs(dy)) {

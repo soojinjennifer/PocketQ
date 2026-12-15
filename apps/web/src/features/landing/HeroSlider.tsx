@@ -163,7 +163,6 @@ export function HeroSlider() {
             {`0${index + 1} / 0${SLIDES.length}`}
           </span>
           <SliderPauseButton
-           
             paused={userPaused}
             subject="장면 자동 넘김"
             onToggle={() => setUserPaused((paused) => !paused)}

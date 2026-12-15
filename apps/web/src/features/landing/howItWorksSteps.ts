@@ -21,8 +21,8 @@ export interface HowItWorksStep {
 }
 
 /**
- * How it works 단계(Figma 데스크톱 컴포넌트 `555:390` Step=1..4, 2026-12-15 오너 문구). 모바일 프레임 `581:390`의
- * 1단계 설명은 문구가 조금 달라 데스크톱 변형을 양쪽에 쓴다(결정 필요로 기록).
+ * How it works 단계(Figma 데스크톱 컴포넌트 `555:390` Step=1..4, 2026-12-15 오너 문구). 1단계 설명은 오너 지정 문구로
+ * 데스크톱·모바일 공통.
  */
 export const HOW_IT_WORKS_STEPS: readonly HowItWorksStep[] = [
   {

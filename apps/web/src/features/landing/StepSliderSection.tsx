@@ -94,18 +94,28 @@ export function StepSliderSection() {
       <div className={`${LANDING_CONTAINER} flex flex-col gap-8 lg:gap-7`}>
         <StepProgress steps={HOW_IT_WORKS_STEPS} active={active} onSelect={go} />
 
-        <div {...swipeHandlers} className="grid touch-pan-y items-center gap-5 lg:grid-cols-[300px_1fr] lg:gap-8">
-          <div className="flex flex-col items-start gap-4" aria-live={autoplay ? "off" : "polite"}>
-            <LandingBadge variant="tint-l">{`STEP ${active + 1} · ${step.tag}`}</LandingBadge>
-            <h3 className="text-landing-brand-deep m-0 text-[28px] leading-[1.3] font-extrabold tracking-[-0.5px]">
-              {step.title.map((line, i) => (
-                <span key={line}>
-                  {i > 0 ? <br /> : null}
-                  {line}
-                </span>
-              ))}
-            </h3>
-            <p className="text-landing-label-ink m-0 text-[15px] leading-[1.6] whitespace-pre-line">{step.description}</p>
+        <div
+          {...swipeHandlers}
+          className="grid touch-pan-y items-center gap-5 lg:grid-cols-[300px_1fr] lg:gap-8"
+        >
+          <div className="flex flex-col items-start gap-4">
+            <div
+              className="flex flex-col items-start gap-4"
+              aria-live={autoplay ? "off" : "polite"}
+            >
+              <LandingBadge variant="tint-l">{`STEP ${active + 1} · ${step.tag}`}</LandingBadge>
+              <h3 className="text-landing-brand-deep m-0 text-[28px] leading-[1.3] font-extrabold tracking-[-0.5px]">
+                {step.title.map((line, i) => (
+                  <span key={line}>
+                    {i > 0 ? <br /> : null}
+                    {line}
+                  </span>
+                ))}
+              </h3>
+              <p className="text-landing-label-ink m-0 text-[15px] leading-[1.6] whitespace-pre-line">
+                {step.description}
+              </p>
+            </div>
             <StepPlaybackToggle
               stepNumber={active + 1}
               playing={autoplay}
@@ -115,7 +125,9 @@ export function StepSliderSection() {
               onToggle={() => setUserPaused((paused) => !paused)}
             />
           </div>
-          <div className={`${LANDING_CANVAS_SURFACE} rounded-landing-panel shadow-landing-soft p-[9px] md:p-3`}>
+          <div
+            className={`${LANDING_CANVAS_SURFACE} rounded-landing-panel shadow-landing-soft p-[9px] md:p-3`}
+          >
             <video
               key={step.video}
               ref={videoRef}
