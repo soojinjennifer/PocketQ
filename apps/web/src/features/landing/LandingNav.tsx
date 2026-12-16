@@ -13,8 +13,9 @@ const NAV_LINKS = [
 /**
  * Figma Nav(`446:9`) — 높이 64 + hairline, `bg/nav`(88%). 상단 고정(sticky)과 backdrop-blur는 D-10 잠정이다.
  * 767 이하에서는 앵커 3개를 숨기고 로고와 `무료 체험 시작하기`만 둔다(§6.2).
+ * 로그인 사용자(풀이 화면 로고로 온 경우)에게는 가입 권유 대신 `계속 풀기`(`/`)를 보인다(2026-12-16 오너 요청).
  */
-export function LandingNav() {
+export function LandingNav({ isSignedIn = false }: { isSignedIn?: boolean }) {
   return (
     <header className="bg-landing-bg-nav border-landing-border-hairline sticky top-0 z-20 border-b backdrop-blur-md">
       <a
@@ -52,9 +53,15 @@ export function LandingNav() {
               </li>
             ))}
           </ul>
-          <LandingButton as="a" href="#start" variant="primary-s">
-            무료 체험 시작하기
-          </LandingButton>
+          {isSignedIn ? (
+            <LandingButton as="a" href="/" variant="primary-s">
+              계속 풀기
+            </LandingButton>
+          ) : (
+            <LandingButton as="a" href="#start" variant="primary-s">
+              무료 체험 시작하기
+            </LandingButton>
+          )}
         </nav>
       </div>
     </header>
