@@ -742,6 +742,21 @@ design-agent가 Figma `38:21`(3-2 Solve/Landscape)을 재조회한 결과 이 �
 - 도형 저장·재조회(AI 재호출 0, 서버 재검증), 이어풀기 결과(진단에 쓴 줄 포함) 저장, 마이페이지에서 풀이 → 이어풀기 → 대화 + 그림·결과별 단계(`docs/FIGURE_DESIGN.md` §18), 오버레이 `h-dvh`·포커스 관리·배경 inert, "인식됨" 한 줄 배치(S5-V7~V10).
 - CHAT 도형 맥락(서버 on 전용, history 상한, 웹은 지금 보이는 단계만 전송). CHAT은 도형을 만들지 않는다.
 - R3 실제 호출 30회(텍스트 대표본). R1·R2 NOT RUN(오너 미승인). 상세·AC·재현 방법은 `docs/FIGURES_WORKFLOW_STATE.md` §8.
+
+### 3.42 유사 문제 DB SP-1 — AI Hub 71859 문항 정규화 파이프라인 (2026-12-16, stage-qa PASS)
+
+GPU 없이 진행하는 유사 문제 DB 트랙(`Prompt/13. Similar Problem DB.md`)의 첫 단계. "학습"은 파인튜닝이 아니라 평가셋 점수로 검색 설정을 확정하는 것으로 정의. SP-0 오너 결정: TypeScript(`apps/api`)로 구현, OpenAI 크레딧이 필요 없는 단계까지만 먼저 진행.
+
+- **CLI** `pnpm -F api similar:normalize -- --input <dir> --out <file.jsonl> [--report <file.json>] [--limit N] [--recursive]` (`apps/api/src/infrastructure/similarProblem/`). 입력 경로 명시 필수, 저장소 루트·상위 거부, 심볼릭 링크 미추적, 결정적 출력(두 번 실행 시 바이트 동일).
+- **5차 파서 결함 수정**: `정답/해설/문항/오답` × `텍스트/이미지` 변형을 모두 수집(이전엔 `정답(이미지)`만 읽어 20건 중 14건 정답 누락). 2015·2022 성취기준을 `{code, text, areaKey}`로 각각 보존, 빈 2009 항목 제거.
+- **품질 플래그 13종**(문항을 제외하지 않고 표시만): MISSING_PROBLEM/ANSWER/SOLUTION, SHORT_STEM(10자), CHOICES_REFERENCED_BUT_ABSENT, PLACEHOLDER_IN_TEXT(`\square`+숫자), UNBALANCED_LATEX, NO_2022_STANDARD, UNPARSEABLE_STANDARD_CODE, INVALID_METADATA, UNKNOWN_CLASS_NAME, DUPLICATE_ITEM_ID, ITEM_ID_FILENAME_MISMATCH.
+- **출처**: `data/references/aihub-71859/source.json`(REFERENCE_ONLY, 라이선스 미검증, `sourceType=public_dataset`), README에 금지 용도 기록. DB 쓰기·임베딩·외부 AI 호출 없음.
+- **데이터 안전**: `.gitignore`에 `data/aihub/`, `/ProblemDB/` 추가. 테스트는 합성 fixture만 사용.
+- **검증**: typecheck/lint/test/build PASS(api 1186, web 1487 테스트), Stage 1–3.5 검증 CLI 3종 PASS. stage-qa: `STAGE PASS — READY FOR NEXT STAGE`.
+- **NOT VERIFIED**: 실제 AI Hub 전체 데이터 실행(데이터 미연결 — 오너 Mac `ProblemDB/`가 OneDrive 경로라 클라우드 세션 연결 불가). 플래그 임계값은 실데이터로 재조정 필요.
+- **이월 항목(LOW)**: fixture 파일명을 itemId와 일치시키기, JSDoc의 실제 성취기준 문구를 합성 예시로 교체, `retrievedAt: "UNKNOWN"`을 SP-3 DB 적재 전 실제 날짜로 교체, `main()`의 INIT_CWD 경로 처리 자동 테스트, `raw_data_info` 누락 시 플래그 없음.
+- **다음 단계**: SP-2 평가셋·채점 도구(크레딧 불필요). 미결정: AI Hub 텍스트 외부 AI 전송 허용 여부, 평가셋 라벨링 담당.
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.
