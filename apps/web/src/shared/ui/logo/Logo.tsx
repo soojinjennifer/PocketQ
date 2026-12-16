@@ -9,7 +9,8 @@ const SIZE_PX: Record<NonNullable<LogoProps["size"]>, number> = {
   small: 52,
 };
 
-const RADIUS_CLASS: Record<NonNullable<LogoProps["size"]>, string> = {
+/** 사이즈별 모서리(로고를 감싸는 링크의 포커스 링도 같은 값을 쓴다). */
+export const LOGO_RADIUS_CLASS: Record<NonNullable<LogoProps["size"]>, string> = {
   large: "rounded-[18px]",
   small: "rounded-[10px]",
 };
@@ -29,7 +30,7 @@ const OBJECT_FIT_CLASS: Record<NonNullable<LogoProps["size"]>, string> = {
  */
 export function Logo({ size = "large" }: LogoProps) {
   const px = SIZE_PX[size];
-  const radiusClass = RADIUS_CLASS[size];
+  const radiusClass = LOGO_RADIUS_CLASS[size];
   const objectFitClass = OBJECT_FIT_CLASS[size];
 
   return (

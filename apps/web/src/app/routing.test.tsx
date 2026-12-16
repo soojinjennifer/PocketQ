@@ -1,7 +1,7 @@
 import { AuthApiError, type AuthChangeEvent, type Session } from "@supabase/supabase-js";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../features/auth/AuthProvider";
 import { supabase } from "../shared/lib/supabase/client";
 import { createFakeSession, type AuthStateListener } from "../test/supabaseTestUtils";
@@ -52,6 +52,22 @@ function renderApp(initialEntries: string[]) {
 }
 
 describe("라우팅", () => {
+  // 비로그인 '/'는 별도 문서(랜딩)로 전체 페이지 이동한다 — jsdom 탐색 대신 location.replace를 가로챈다.
+  const originalLocation = window.location;
+  let replaceSpy: ReturnType<typeof vi.fn<(path: string) => void>>;
+
+  beforeEach(() => {
+    replaceSpy = vi.fn<(path: string) => void>();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...originalLocation, replace: replaceSpy },
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+  });
+
   it("세션 확인 중(loading)에는 잘못된 리다이렉트가 발생하지 않는다", async () => {
     let resolveGetSession: (value: { data: { session: null }; error: null }) => void = () => {};
     vi.mocked(supabase.auth.getSession).mockReturnValue(
@@ -66,20 +82,19 @@ describe("라우팅", () => {
     expect(screen.queryByLabelText("이메일")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "문제 인식하기" })).not.toBeInTheDocument();
 
+    expect(replaceSpy).not.toHaveBeenCalled();
+
     resolveGetSession({ data: { session: null }, error: null });
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "수풀잉" })).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith("/home.html"));
   });
 
-  it("비로그인 사용자가 '/'에 접근하면 /login으로 이동한다", async () => {
+  it("비로그인 사용자가 '/'에 접근하면 랜딩(/home.html)으로 replace 이동한다", async () => {
     vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null });
 
     renderApp(["/"]);
 
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "수풀잉" })).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith("/home.html"));
+    expect(screen.queryByLabelText("이메일")).not.toBeInTheDocument();
   });
 
   it("로그인된 사용자(학년 설정됨)가 '/'에 접근하면 /solve로 이동한다", async () => {
@@ -247,6 +262,9 @@ describe("라우팅", () => {
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: "수풀잉" })).toBeInTheDocument(),
     );
+    expect(screen.getByLabelText("이메일")).toBeInTheDocument();
+    // 보호 라우트 딥링크는 랜딩이 아니라 로그인 화면으로 간다.
+    expect(replaceSpy).not.toHaveBeenCalled();
   });
 
   it("존재하지 않는 URL은 NotFoundPage를 표시한다", () => {
