@@ -19,7 +19,9 @@ beforeEach(() => {
 
 describe("LandingApp(세션 확인)", () => {
   it("확인하는 동안 Spinner만 보이고, 세션이 있으면 서비스 루트(/)로 replace 이동한다", async () => {
-    let resolveSession: (value: Awaited<ReturnType<typeof supabase.auth.getSession>>) => void = () => {};
+    let resolveSession: (
+      value: Awaited<ReturnType<typeof supabase.auth.getSession>>,
+    ) => void = () => {};
     vi.mocked(supabase.auth.getSession).mockReturnValue(
       new Promise((resolve) => {
         resolveSession = resolve;
@@ -85,18 +87,29 @@ describe("LandingApp(세션 확인)", () => {
 
       expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("수풀잉");
       expect(redirect).not.toHaveBeenCalled();
-      expect(screen.getByRole("link", { name: "계속 풀기" })).toHaveAttribute("href", "/");
+      const continueLinks = screen.getAllByRole("link", { name: "계속 풀기" });
+      expect(continueLinks).toHaveLength(2); // Nav + CTA
+      for (const link of continueLinks) expect(link).toHaveAttribute("href", "/");
+      expect(screen.queryByRole("link", { name: "무료 체험 시작하기" })).toBeNull();
+      expect(screen.queryByText(/바로 가입할 수 있습니다/)).toBeNull();
+      expect(screen.getByText(/풀던 문제로 바로 돌아갈 수 있습니다/)).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "카카오로 시작하기" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Google로 시작하기" })).toBeNull();
       expect(screen.queryByRole("link", { name: "이메일로 로그인 · 가입하기" })).toBeNull();
     });
 
     it("세션이 없으면 소셜 시작 버튼과 이메일 링크(/login)를 보인다", async () => {
-      vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null });
+      vi.mocked(supabase.auth.getSession).mockResolvedValue({
+        data: { session: null },
+        error: null,
+      });
       render(<LandingApp redirectToService={vi.fn()} search="?from=app" />);
 
       expect(await screen.findByRole("button", { name: "카카오로 시작하기" })).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "이메일로 로그인 · 가입하기" })).toHaveAttribute("href", "/login");
+      expect(screen.getByRole("link", { name: "이메일로 로그인 · 가입하기" })).toHaveAttribute(
+        "href",
+        "/login",
+      );
       expect(screen.queryByRole("link", { name: "계속 풀기" })).toBeNull();
     });
 

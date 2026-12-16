@@ -24,7 +24,7 @@ interface LandingPageProps {
 export function LandingPage({ isSignedIn = false }: LandingPageProps) {
   return (
     <div className="bg-landing-bg-page text-landing-label-ink font-landing-sans min-h-dvh overflow-x-clip break-keep">
-      <LandingNav />
+      <LandingNav isSignedIn={isSignedIn} />
       <YouTubePlaybackGroup>
         <main id="main" tabIndex={-1} className="outline-none">
           <HeroSlider />

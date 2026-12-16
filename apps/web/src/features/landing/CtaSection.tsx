@@ -78,9 +78,12 @@ export function CtaSection({ onStartOAuth, isSignedIn = false }: CtaSectionProps
               />
             </div>
             <p className={`text-landing-brand-deep m-0 md:text-balance ${LANDING_BODY_L}`}>
-              {/* 오너 Figma 문구(2026-12-14). 수집 안내는 PRD AUTH-4에 따라 "이메일·닉네임·학년과 동의 기록"을 유지한다. */}
-              PC에서, 혹은 iPad, 갤럭시 탭에서 열고, 홈 화면에 추가하면 다운로드 없이 앱처럼 쓸 수 있어요.
-              이메일·닉네임·학년과 동의 기록만으로 바로 가입할 수 있습니다!
+              {/* 오너 Figma 문구(2026-12-14). 수집 안내는 PRD AUTH-4에 따라 "이메일·닉네임·학년과 동의 기록"을 유지한다.
+                  로그인 사용자에게는 가입 안내 대신 이어 풀기 안내(2026-12-16 오너 요청). */}
+              PC에서, 혹은 iPad, 갤럭시 탭에서 열고, 홈 화면에 추가하면 다운로드 없이 앱처럼 쓸 수 있어요.{" "}
+              {isSignedIn
+                ? "이미 로그인되어 있어요. 풀던 문제로 바로 돌아갈 수 있습니다!"
+                : "이메일·닉네임·학년과 동의 기록만으로 바로 가입할 수 있습니다!"}
             </p>
             {isSignedIn ? (
               <div className="flex flex-col gap-3 md:flex-row md:flex-wrap">
