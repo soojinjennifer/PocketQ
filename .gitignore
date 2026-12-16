@@ -38,3 +38,7 @@ Prompt/*_files/
 
 # 소스 트리 안 에이전트 메모(Stage 4 재작업 1, QA L-F). 루트 .claude/는 추적 대상이라 제외하지 않는다.
 apps/**/.claude/
+
+# AI Hub 원본 라벨 데이터와 정규화 산출물(유사 문제 DB 트랙 SP-1) — 오너 로컬 전용, 커밋 금지
+data/aihub/
+/ProblemDB/

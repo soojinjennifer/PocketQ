@@ -1,0 +1,15 @@
+{
+  "name": "AI Hub 수학 교과 문제 풀이과정 데이터 (71859)",
+  "publisher": "한국지능정보사회진흥원(NIA) AI Hub",
+  "sourceUrl": "https://www.aihub.or.kr/aihubdata/data/view.do?dataSetSn=71859",
+  "sourceType": "public_dataset",
+  "subject": ["MATH"],
+  "curriculumVersion": "2015",
+  "licenseType": null,
+  "licenseUrl": null,
+  "licenseVerified": false,
+  "usageMode": "REFERENCE_ONLY",
+  "attributionText": null,
+  "retrievedAt": "UNKNOWN",
+  "notes": "SP-1(2026-12-16) 등록. sourceUrl(dataSetSn=71859)은 확인 필요 — 오너가 실제 다운로드한 데이터셋 페이지와 일치하는지 아직 검증하지 않았다. retrievedAt은 오너의 실제 다운로드 시점을 모르므로 UNKNOWN으로 둔다(reference_sources.retrieved_at은 timestamptz NOT NULL이라 DB 임포트(SP-3 이후) 전에 실제 ISO 시각으로 바꿔야 한다). 라벨에는 2015 개정 성취기준이 기본이며 2022 개정 성취기준도 함께 들어 있다(curriculumVersion은 2015로 기록). AI Hub 이용약관/라이선스 조건 미검증, AI Hub 텍스트의 외부 AI API 전송 허용 여부 미결정. 원본 데이터(ProblemDB/, data/aihub/)는 오너 로컬 머신에만 두며 저장소에 커밋하지 않는다."
+}

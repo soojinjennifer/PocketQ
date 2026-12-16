@@ -1,0 +1,69 @@
+{
+  "raw_data_info": {
+    "raw_data_name": "synthetic-raw-0000",
+    "date": "2026-01-01",
+    "publisher": "합성출판사",
+    "publication_year": "2026-01-01",
+    "school": "고등학교",
+    "grade": "1학년",
+    "semester": "1학기",
+    "subject": "수학",
+    "revision_year": "2015"
+  },
+  "source_data_info": {
+    "source_data_name": "SYN_TEST_000003",
+    "2009_achievement_standard": [
+      " "
+    ],
+    "2015_achievement_standard": [
+      "[10수학01-01] 합성 성취기준"
+    ],
+    "2022_achievement_standard": [
+      "[10공수1-01-01] 합성 성취기준"
+    ],
+    "level_of_difficulty": "상",
+    "types_of_problems": "주관식"
+  },
+  "learning_data_info": [
+    {
+      "class_num": 1,
+      "class_name": "문항(텍스트)",
+      "class_info_list": [
+        {
+          "Type": "bounding_box",
+          "Type_value": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              1.0,
+              1.0
+            ]
+          ],
+          "text_description": "합성 문항: $y=2x$에서 $x=4$일 때 $y$의 값을 구하시오."
+        }
+      ]
+    },
+    {
+      "class_num": 1,
+      "class_name": "정답(텍스트)",
+      "class_info_list": [
+        {
+          "Type": "bounding_box",
+          "Type_value": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              1.0,
+              1.0
+            ]
+          ],
+          "text_description": "$8$"
+        }
+      ]
+    }
+  ]
+}

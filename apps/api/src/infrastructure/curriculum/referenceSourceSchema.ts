@@ -10,6 +10,7 @@ export const KNOWN_REFERENCE_SOURCE_TYPES = [
   "textbook",
   "past_exam",
   "official_sample_exam",
+  "public_dataset",
 ] as const;
 
 export function isKnownReferenceSourceType(sourceType: string): boolean {

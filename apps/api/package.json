@@ -16,6 +16,7 @@
     "reference:validate-features": "tsx src/infrastructure/referenceAnalysis/cli/validate-reference-features.ts",
     "exam:ingest-gold-set": "tsx --env-file=.env src/infrastructure/examCalibration/cli/ingest-gold-set.ts",
     "exam:validate-features": "tsx src/infrastructure/examCalibration/cli/validate-exam-features.ts",
+    "similar:normalize": "tsx src/infrastructure/similarProblem/cli/normalize-aihub-items.ts",
     "exam:calibrate-families": "tsx --env-file=.env src/infrastructure/examCalibration/cli/calibrate-problem-families.ts"
   },
   "dependencies": {
