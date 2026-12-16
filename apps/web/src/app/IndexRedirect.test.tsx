@@ -17,13 +17,22 @@ function authValue(overrides: Partial<AuthContextValue>): AuthContextValue {
   };
 }
 
-function renderIndex(auth: Partial<AuthContextValue>, { standalone = false } = {}) {
+function renderIndex(
+  auth: Partial<AuthContextValue>,
+  { standalone = false, authCallback = false } = {},
+) {
   const redirectToLanding = vi.fn<(path: string) => void>();
   const router = createMemoryRouter(
     [
       {
         path: "/",
-        element: <IndexRedirect redirectToLanding={redirectToLanding} isStandalone={() => standalone} />,
+        element: (
+          <IndexRedirect
+            redirectToLanding={redirectToLanding}
+            isStandalone={() => standalone}
+            isAuthCallback={authCallback}
+          />
+        ),
       },
       { path: "/login", element: <div>LoginPage</div> },
       { path: "/grade-setup", element: <div>GradeSetupPage</div> },
@@ -57,11 +66,24 @@ describe("IndexRedirect", () => {
   });
 
   it("설치 PWA(standalone)의 비로그인 방문자는 랜딩 대신 /login으로 보낸다", async () => {
-    const { redirectToLanding, router } = renderIndex({ status: "unauthenticated" }, { standalone: true });
+    const { redirectToLanding, router } = renderIndex(
+      { status: "unauthenticated" },
+      { standalone: true },
+    );
 
     expect(await screen.findByText("LoginPage")).toBeInTheDocument();
     expect(redirectToLanding).not.toHaveBeenCalled();
     expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("인증 콜백 주소(만료된 재설정 링크·실패한 OAuth)로 돌아온 비로그인은 랜딩 대신 /login으로 보낸다", async () => {
+    const { redirectToLanding } = renderIndex(
+      { status: "unauthenticated" },
+      { authCallback: true },
+    );
+
+    expect(await screen.findByText("LoginPage")).toBeInTheDocument();
+    expect(redirectToLanding).not.toHaveBeenCalled();
   });
 
   it("로그인 사용자(학년 설정됨)는 /solve/pencilcanvas로 보낸다", async () => {

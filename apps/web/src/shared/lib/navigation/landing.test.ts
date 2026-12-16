@@ -1,10 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LANDING_FROM_APP_HREF, isLandingFromApp, isStandaloneDisplay } from "./landing";
+import {
+  LANDING_FROM_APP_HREF,
+  hasAuthCallbackParams,
+  isLandingFromApp,
+  isStandaloneDisplay,
+} from "./landing";
 
 describe("landing navigation", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     Reflect.deleteProperty(window.navigator, "standalone");
+  });
+
+  it("인증 콜백 흔적(오류·토큰·recovery)을 알아본다", () => {
+    expect(hasAuthCallbackParams("", "#error=access_denied&error_code=otp_expired")).toBe(true);
+    expect(hasAuthCallbackParams("?error=server_error", "")).toBe(true);
+    expect(hasAuthCallbackParams("", "#access_token=x&type=recovery")).toBe(true);
+    expect(hasAuthCallbackParams("?code=abc", "")).toBe(true);
+    expect(hasAuthCallbackParams("", "")).toBe(false);
+    expect(hasAuthCallbackParams("?utm_source=naver", "#start")).toBe(false);
   });
 
   it("앱에서 랜딩으로 가는 주소는 /home.html?from=app이다", () => {
@@ -21,7 +35,9 @@ describe("landing navigation", () => {
   });
 
   it("display-mode: standalone이면 설치 앱으로 본다", () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(display-mode: standalone)" }));
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(display-mode: standalone)",
+    }));
     expect(isStandaloneDisplay()).toBe(true);
   });
 

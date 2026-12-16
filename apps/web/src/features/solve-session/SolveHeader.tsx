@@ -1,7 +1,7 @@
 import { useState, type MouseEvent } from "react";
 import { CANVAS_OCCLUDER_PROPS } from "../../shared/lib/canvas/useOccluderMask";
 import { LANDING_FROM_APP_HREF, assignLocation } from "../../shared/lib/navigation/landing";
-import { Logo } from "../../shared/ui/logo/Logo";
+import { LOGO_RADIUS_CLASS, Logo } from "../../shared/ui/logo/Logo";
 import { Modal } from "../../shared/ui/modal/Modal";
 import { SolveNavTabs } from "./SolveNavTabs";
 
@@ -48,7 +48,7 @@ export function SolveHeader({ hasWorkInProgress, navigateToLanding = assignLocat
           href={LANDING_FROM_APP_HREF}
           aria-label="수풀잉 홈"
           onClick={handleLogoClick}
-          className="focus-visible:ring-brand block rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+          className={`focus-visible:ring-brand block ${LOGO_RADIUS_CLASS.small} outline-none focus-visible:ring-2 focus-visible:ring-offset-2`}
         >
           <Logo size="small" />
         </a>
