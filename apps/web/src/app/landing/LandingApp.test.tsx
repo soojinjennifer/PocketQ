@@ -74,6 +74,54 @@ describe("LandingApp(세션 확인)", () => {
     expect(redirect).not.toHaveBeenCalled();
   });
 
+  describe("앱 로고에서 온 방문(?from=app)", () => {
+    it("세션이 있어도 서비스로 되돌려 보내지 않고 랜딩을 그리며, CTA는 '계속 풀기'(/) 하나만 보인다", async () => {
+      vi.mocked(supabase.auth.getSession).mockResolvedValue({
+        data: { session: createFakeSession() },
+        error: null,
+      });
+      const redirect = vi.fn();
+      render(<LandingApp redirectToService={redirect} search="?from=app" />);
+
+      expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("수풀잉");
+      expect(redirect).not.toHaveBeenCalled();
+      expect(screen.getByRole("link", { name: "계속 풀기" })).toHaveAttribute("href", "/");
+      expect(screen.queryByRole("button", { name: "카카오로 시작하기" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Google로 시작하기" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "이메일로 로그인 · 가입하기" })).toBeNull();
+    });
+
+    it("세션이 없으면 소셜 시작 버튼과 이메일 링크(/login)를 보인다", async () => {
+      vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null });
+      render(<LandingApp redirectToService={vi.fn()} search="?from=app" />);
+
+      expect(await screen.findByRole("button", { name: "카카오로 시작하기" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "이메일로 로그인 · 가입하기" })).toHaveAttribute("href", "/login");
+      expect(screen.queryByRole("link", { name: "계속 풀기" })).toBeNull();
+    });
+
+    it("쿼리가 없으면 세션이 있을 때 기존대로 서비스 루트(/)로 보낸다", async () => {
+      vi.mocked(supabase.auth.getSession).mockResolvedValue({
+        data: { session: createFakeSession() },
+        error: null,
+      });
+      const redirect = vi.fn();
+      render(<LandingApp redirectToService={redirect} search="" />);
+
+      await waitFor(() => expect(redirect).toHaveBeenCalledWith("/"));
+    });
+  });
+
+  it("비로그인이면 CTA에 이메일 로그인·가입 링크(/login)를 보인다", async () => {
+    vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null });
+    render(<LandingApp redirectToService={vi.fn()} />);
+
+    expect(await screen.findByRole("link", { name: "이메일로 로그인 · 가입하기" })).toHaveAttribute(
+      "href",
+      "/login",
+    );
+  });
+
   describe("getSession이 늦거나 멈출 때", () => {
     type SessionResult = Awaited<ReturnType<typeof supabase.auth.getSession>>;
 

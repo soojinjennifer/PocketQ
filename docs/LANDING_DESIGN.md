@@ -605,6 +605,8 @@ Figma 텍스트 스타일을 그대로 옮겼다. 줄높이 100은 `normal`, 1.6
 ## 11. 구현 기록(development-agent, 2026-10-25)
 
 - 진입점: `apps/web/home.html` → `src/app/landing/main.tsx`(`LandingApp`). 앱(`index.html`)과 번들을 나눈 멀티 페이지 빌드다(`vite.config.ts` `BUILD_INPUT`, SW `navigateFallbackDenylist: [/^\/home\.html$/]`). `App.tsx`, `routes.tsx`, `IndexRedirect`, `ViewportGuard`, manifest `start_url`은 바꾸지 않았다(D-2, D-6 → 별도 경로 `/home.html` 채택).
+  - **2026-12-16 갱신(오너 결정)**: 위 "`IndexRedirect`는 바꾸지 않는다"를 바꾼다. 비로그인 방문자가 `/`로 오면 `IndexRedirect`가 `location.replace("/home.html")`로 랜딩에 보낸다. 단, 설치 PWA(standalone: `display-mode: standalone` 또는 iOS `navigator.standalone`)는 지금처럼 `/login`으로 보낸다. 보호 라우트 딥링크·로그아웃 후 이동은 계속 `/login`, `/login`·`/register` 직접 접근도 그대로다. manifest `start_url: "/"`는 바꾸지 않는다. 경로 상수·이동 함수·standalone 판별은 `shared/lib/navigation/landing.ts`.
+  - **2026-12-16 추가**: 풀이 화면(`SolveHeader`) 로고가 `/home.html?from=app` 링크가 됐다(작업 중이면 "홈으로 갈까요?" 확인 모달). `LandingApp`은 `?from=app`이면 세션이 있어도 `/`로 되돌려 보내지 않고 랜딩을 그리며, 로그인 사용자의 CTA는 소셜 버튼·이메일 링크 대신 "계속 풀기"(`/`) 버튼 하나만 보인다. 비로그인 CTA에는 Figma `Landing/Text Link`(`588:103`) "이메일로 로그인 · 가입하기"(`/login`)를 버튼 줄과 기기 안내 사이에 둔다. `apps/web/index.html`에 `meta description`을 추가했다(canonical 없음).
 - 로그인 상태면 `location.replace("/")`, 확인 중에는 Spinner만 보인다. `getSession`이 3000ms(`SESSION_CHECK_TIMEOUT_MS`) 안에 끝나지 않으면 랜딩을 먼저 그리고, 늦게 세션이 확인되면 그래도 `/`로 이동한다.
 - 기기 안내 문구: "iPad 가로 화면에 최적화되어 있어요"(오너 결정, 폰·세로 화면 사용자 대상).
 - 토큰: `--color-landing-*`, `--font-landing-*`, `--radius-landing-*`, `--shadow-landing-*`(`shared/styles/tokens.css`, D-3 A안·D-20 랜딩 한정).
@@ -796,7 +798,7 @@ Chromium과 WebKit(헤드리스 근사. 실제 iPad Safari 아님)에서 폭 320
 |---|---|
 | `useAuthActions` diff | PASS. `startOAuthSignIn`으로 옮긴 본문이 원본과 글자 단위로 같다(`provider`, `redirectTo: window.location.origin`, `error.message` 반환). `OAuthProvider`/`AuthActionResult` 타입은 re-export |
 | 로그인 테스트 | PASS. `auth`, `pages/login`, 랜딩, video-embed, MyPage.figures 10 파일 85 테스트 |
-| 변경 금지 파일 | PASS. `App.tsx`, `routes.tsx`, `IndexRedirect.tsx`, `ViewportGuard.tsx`는 `git status`에 없다. manifest `start_url: "/"`와 `vite.config.ts`의 삭제된 줄 0개 |
+| 변경 금지 파일 | PASS. `App.tsx`, `routes.tsx`, `IndexRedirect.tsx`, `ViewportGuard.tsx`는 `git status`에 없다. manifest `start_url: "/"`와 `vite.config.ts`의 삭제된 줄 0개(당시 기록. 2026-12-16 오너 결정으로 `IndexRedirect.tsx`는 비로그인 → `/home.html` 리다이렉트를 갖도록 바뀌었다 — §11 참고) |
 | 토큰 | PASS. `tokens.css`, `theme.css` 삭제 줄 0, 추가 선언 66개가 전부 `*-landing-*`다. 기존 값 변경 없음 |
 | 새 의존성 | 없음. `package.json`, lockfile 무변경 |
 | 코드 감사 | TODO, FIXME, console, debugger, `@ts-ignore`, `eslint-disable`, `dangerouslySetInnerHTML`, 하드코딩 비밀 0건. 랜딩 → auth는 `pages/landing`에서만 주입해 feature 간 참조 금지를 지켰다 |

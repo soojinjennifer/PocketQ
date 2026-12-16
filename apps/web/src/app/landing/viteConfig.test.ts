@@ -60,6 +60,7 @@ describe("vite 멀티 페이지 설정(랜딩 /home.html)", () => {
   it.each([
     ["/home.html", true],
     ["/home.html?ref=x", true],
+    ["/home.html?from=app", true],
     ["/home.html?ref=kakao&utm_source=share", true],
     ["/home.html#video", true],
     ["/privacy.html", true],

@@ -14,7 +14,7 @@
 | 마이페이지 | `4 · MyPage` | [Figma 열기](https://www.figma.com/design/ltyPrCk8UT8DsB3tFuw7Sr/MathService?node-id=40-34&t=BQOVa0ToV9nrqwFf-4) | 1194×834 | `/mypage`       | 미구현 |
 | 문제 촬영 · 카메라 | `5 · Capture.Camera` | [Figma 열기](https://www.figma.com/design/ltyPrCk8UT8DsB3tFuw7Sr/MathService?node-id=48-110&t=BQOVa0ToV9nrqwFf-4) | 1194×834 | `/camera`       | 미구현 |
 | 문제 촬영 · 미리보기 | `6 · preview.Camera` | [Figma 열기](https://www.figma.com/design/ltyPrCk8UT8DsB3tFuw7Sr/MathService?node-id=51-129&t=BQOVa0ToV9nrqwFf-4) | 1194×834 | `/camera/preview` | 미구현 |
-| 랜딩(소개) | `Supuling Landing · Desktop 1440 · v2` / 모바일 | [데스크톱](https://www.figma.com/design/ltyPrCk8UT8DsB3tFuw7Sr/MathService?node-id=550-141) · [모바일](https://www.figma.com/design/ltyPrCk8UT8DsB3tFuw7Sr/MathService?node-id=581-343) · [섹션](https://www.figma.com/design/ltyPrCk8UT8DsB3tFuw7Sr/MathService?node-id=558-1691) | 1440 / 390 | `/home.html` | 구현 (상세 `docs/LANDING_DESIGN.md` §3.2b) |
+| 랜딩(소개) | `Supuling Landing · Desktop 1440 · v2` / 모바일 | [데스크톱](https://www.figma.com/design/ltyPrCk8UT8DsB3tFuw7Sr/MathService?node-id=550-141) · [모바일](https://www.figma.com/design/ltyPrCk8UT8DsB3tFuw7Sr/MathService?node-id=581-343) · [섹션](https://www.figma.com/design/ltyPrCk8UT8DsB3tFuw7Sr/MathService?node-id=558-1691) | 1440 / 390 | `/home.html` | 구현 (상세 `docs/LANDING_DESIGN.md` §3.2b). 비로그인 `/` 진입 시 여기로 리다이렉트(설치 앱은 `/login`), 풀이 화면 로고는 `/home.html?from=app`(2026-12-16) |
 
 
 > 2026-07-26: Figma MCP(`get_metadata`, `get_screenshot`, `get_variable_defs`)로 6개 프레임 모두 실측 확인 완료. 프레임명·크기는 기존 표와 일치. 각 프레임의 실제 하위 컴포넌트 인스턴스는 `docs/COMPONENT_MAP.md` 참고.
