@@ -127,6 +127,28 @@ describe("problemRepository", () => {
       });
     });
 
+    it("재열람 계보(C1): sourceProblemId가 있으면 source_problem_id를 함께 쓰고, 컬럼이 없으면 계보 없이 한 번 다시 쓴다", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const input = {
+        problemId: "problem-2",
+        userId: "user-1",
+        grade: "M2" as const,
+        inputType: "handwriting" as const,
+        problem: { recognizedText: "2x + 1 = 5", recognizedLatex: "2x+1=5" },
+        createdAt: "2026-08-16T00:00:00.000Z",
+        sourceProblemId: "problem-1",
+      };
+      const ok = createFakeClient();
+      await createProblemRepository(ok.client).saveProblem(input);
+      expect(ok.calls).toHaveLength(1);
+      expect(ok.calls[0]?.payload).toMatchObject({ id: "problem-2", source_problem_id: "problem-1" });
+
+      const missing = createFakeClient({ error: { code: "42703", message: "column does not exist" } });
+      await createProblemRepository(missing.client).saveProblem(input);
+      expect(missing.calls).toHaveLength(2);
+      expect(missing.calls[1]?.payload).not.toHaveProperty("source_problem_id");
+    });
+
     it("userId가 unknown이면 Supabase를 호출하지 않는다", async () => {
       const { client, calls } = createFakeClient();
 

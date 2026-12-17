@@ -22,6 +22,11 @@ export interface SaveProblemInput {
   inputType: "photo" | "handwriting";
   problem: RecognizedProblem;
   createdAt: string;
+  /**
+   * 재열람 계보(선불 크레딧 C1, DC-2): 원본(root) 문제 id. 있을 때만 `problems.source_problem_id`에 쓴다 — 없으면 upsert 값이
+   * 기존과 같다. 컬럼이 없으면(C1 SQL 적용 전) 계보 없이 한 번 다시 저장한다.
+   */
+  sourceProblemId?: string;
 }
 
 export interface SaveSolutionInput {
@@ -477,7 +482,7 @@ export function createProblemRepository(
   }
 
   return {
-    async saveProblem({ problemId, userId, grade, inputType, problem, createdAt }) {
+    async saveProblem({ problemId, userId, grade, inputType, problem, createdAt, sourceProblemId }) {
       // 인증 미들웨어가 항상 유효한 id를 채우지만, 방어적으로 확인한다.
       // problems.user_id는 auth.users FK라 "unknown"으로는 저장할 수 없다.
       if (userId === "unknown") {
@@ -489,18 +494,22 @@ export function createProblemRepository(
       }
 
       try {
-        const { error } = await client.from("problems").upsert(
-          {
-            id: problemId,
-            user_id: userId,
-            grade,
-            input_type: inputType,
-            recognized_text: problem.recognizedText,
-            recognized_latex: problem.recognizedLatex,
-            created_at: createdAt,
-          },
-          { onConflict: "id", ignoreDuplicates: true },
-        );
+        const row = {
+          id: problemId,
+          user_id: userId,
+          grade,
+          input_type: inputType,
+          recognized_text: problem.recognizedText,
+          recognized_latex: problem.recognizedLatex,
+          created_at: createdAt,
+        };
+        const upsert = (payload: Record<string, unknown>) =>
+          client.from("problems").upsert(payload, { onConflict: "id", ignoreDuplicates: true });
+        let { error } = await upsert(sourceProblemId ? { ...row, source_problem_id: sourceProblemId } : row);
+        if (sourceProblemId && isMissingColumnError(error)) {
+          console.warn("[problemRepository] problems.source_problem_id 컬럼이 없어 계보 없이 저장합니다(C1 SQL 적용 전).");
+          ({ error } = await upsert(row));
+        }
         logIfError("saveProblem", error);
       } catch (error) {
         console.error("[problemRepository] saveProblem 실패", error);

@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import type { Grade } from "shared-types";
 import { workLinesResponseSchema } from "validation";
 import { authenticate } from "../../middleware/authenticate";
-import { requireEntitlement } from "../../middleware/require-entitlement";
+import { requireEntitlementPerProblem } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { AppError } from "../../shared/errors/AppError";
 import type { LLMAdapter } from "../../infrastructure/ai/adapter";
@@ -10,6 +10,7 @@ import { resolveAdapter } from "../../infrastructure/ai/resolve-adapter";
 import { inMemoryProblemStore } from "../../infrastructure/store/inMemoryProblemStore";
 import { getRequestUser } from "../../shared/lib/request-user";
 import { uploadProblemImage } from "../recognition/upload";
+import { creditCharging } from "../billing/credits/creditCharging";
 
 function requireImageFile(req: Request, _res: Response, next: NextFunction): void {
   if (!req.file) {
@@ -61,6 +62,13 @@ function createHandleRecognizeWork(adapter: LLMAdapter) {
       return;
     }
 
+    // 선불 크레딧(C1): 차감 없음. 이미 차감된 문제면 통과(세지 않음), 아니면 잔액 ≥ 문제당 차감액 + 하루 인식 상한(DC-4)을 센다.
+    const creditBlock = await creditCharging.admitUnchargedCall(req, problemId);
+    if (creditBlock) {
+      next(creditBlock);
+      return;
+    }
+
     try {
       const workLines = await adapter.recognizeWork(imageBuffer, grade);
       inMemoryProblemStore.setWorkLines(problemId, workLines);
@@ -80,7 +88,7 @@ export function createWorkRouter(adapter: LLMAdapter = resolveAdapter()): Router
   router.post(
     "/problems/:problemId/work-lines",
     authenticate,
-    requireEntitlement,
+    requireEntitlementPerProblem,
     rateLimiter,
     uploadProblemImage,
     requireImageFile,

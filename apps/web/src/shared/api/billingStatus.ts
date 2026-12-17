@@ -2,7 +2,7 @@ import type { BillingNoticeKind, BillingStatusResponse, EntitlementState } from 
 import { ApiError, parseApiErrorBody } from "./ApiError";
 import { buildApiUrl, createTimeoutSignal, fetchWithNetworkError, getAuthHeaders } from "./httpClient";
 
-const ENTITLEMENT_STATES: readonly EntitlementState[] = ["basic_active", "open_promo", "trial", "expired"];
+const ENTITLEMENT_STATES: readonly EntitlementState[] = ["basic_active", "open_promo", "trial", "credit", "expired"];
 const NOTICE_KINDS: readonly BillingNoticeKind[] = ["open_promo", "trial", "expired"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {

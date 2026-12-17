@@ -105,6 +105,8 @@ describe("EXPIRED_MESSAGES / expiredMessageFor — 오너 결정 문구", () => 
       canceled: "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.",
       refunded: "환불이 처리되어 Basic 이용이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.",
       ended: "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.",
+      // 선불 크레딧 C1(DC-5). 최종 문구는 L1 개정·Figma BILL-12D에서 확정.
+      credits_exhausted: "크레딧이 부족해요. 충전하거나 Basic을 구독하면 학습을 이어갈 수 있어요.",
     });
   });
 

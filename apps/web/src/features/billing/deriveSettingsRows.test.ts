@@ -61,6 +61,8 @@ describe("planSummaryTone", () => {
     expect(planSummaryTone(status({ entitlement: "trial" }), none)).toBe("free");
     expect(planSummaryTone(status({ entitlement: "expired" }), none)).toBe("ended");
     expect(planSummaryTone(status({ entitlement: "basic_active" }), none)).toBe("basic");
+    // 선불 크레딧(C1): 전용 색(BILL-10F) 결정 전까지 free 계열
+    expect(planSummaryTone(status({ entitlement: "credit", notice: null }), none)).toBe("free");
   });
 
   it("구독 요약이 있으면(10C/10D/10E — 결제 실패로 권한이 끝나도) basic", () => {
@@ -99,6 +101,18 @@ describe("deriveUnsubscribedSettingsRows", () => {
       planOffer: "Basic 월 27,000원",
     });
     expect(rows.entryRow).toEqual({ label: "구독 신청 및 관리", value: "무료 체험 이용 중", to: "/billing/subscribe" });
+  });
+
+  it("선불 크레딧(C1): '구독 신청 및 관리 · 선불 크레딧 이용 중'(\"이용 중\" 한 번만)", () => {
+    const rows = deriveUnsubscribedSettingsRows({
+      status: status({ entitlement: "credit", notice: null, checkoutAvailable: true }),
+      managed: deriveSettingsSubscription(EMPTY),
+      subscription: EMPTY,
+      checkoutAvailable: true,
+      planOffer: "Basic 월 27,000원",
+    });
+    expect(rows.entryRow).toEqual({ label: "구독 신청 및 관리", value: "선불 크레딧 이용 중", to: "/billing/subscribe" });
+    expect(rows.entryRow?.value).not.toMatch(/이용 중 이용 중/);
   });
 
   it("10B 결제 열림: '구독 신청 · Basic 월 27,000원' → 구독 신청 + '없음' 2행", () => {

@@ -19,6 +19,19 @@ export interface EntitlementInput {
   /** profiles.trial_ends_at(없으면 가입 시각으로 계산한 값). 알 수 없으면 null. */
   trialEndsAt: Date | null;
   subscriptions: readonly SubscriptionSnapshot[];
+  /**
+   * 선불 크레딧(C1). 크레딧 스위치가 꺼져 있거나 잔액을 읽지 않았으면 생략·null — 이때 판정은 기존(basic_active → open_promo →
+   * trial → expired)과 같다.
+   */
+  credit?: CreditSnapshot | null;
+}
+
+/** 판정에 쓰는 크레딧 값. */
+export interface CreditSnapshot {
+  /** 지금 쓸 수 있는 잔액(예약 중 제외). */
+  balance: number;
+  /** 문제 1개당 차감액. 잔액이 이 값 이상이어야 credit이다. */
+  creditsPerProblem: number;
 }
 
 export interface EntitlementDecision {
@@ -55,14 +68,20 @@ function findEntitlingSubscription(now: Date, subscriptions: readonly Subscripti
   return best;
 }
 
-/** L1 §3.4 우선순위: basic_active → open_promo → trial → expired. 결제사(toss/apple)를 보지 않는다. */
-export function decideEntitlement({ now, settings, trialEndsAt, subscriptions }: EntitlementInput): EntitlementDecision {
+/**
+ * L1 §3.4 우선순위: basic_active → open_promo → trial → credit → expired. 결제사(toss/apple)를 보지 않는다.
+ * credit(C1): 구독·무료 운영·체험이 아닐 때만 — 그동안 크레딧은 차감하지 않고 보존한다(계획 §3.3).
+ */
+export function decideEntitlement({ now, settings, trialEndsAt, subscriptions, credit }: EntitlementInput): EntitlementDecision {
   const freeAccessEnd = computeFreeAccessEnd(trialEndsAt, settings);
   const activeSubscription = findEntitlingSubscription(now, subscriptions);
   if (activeSubscription) return { state: "basic_active", canUseAi: true, freeAccessEnd, activeSubscription };
   if (isOpenPromo(now, settings)) return { state: "open_promo", canUseAi: true, freeAccessEnd, activeSubscription: null };
   if (trialEndsAt && now.getTime() < trialEndsAt.getTime()) {
     return { state: "trial", canUseAi: true, freeAccessEnd, activeSubscription: null };
+  }
+  if (credit && credit.balance >= credit.creditsPerProblem) {
+    return { state: "credit", canUseAi: true, freeAccessEnd, activeSubscription: null };
   }
   return { state: "expired", canUseAi: false, freeAccessEnd, activeSubscription: null };
 }
@@ -96,8 +115,20 @@ export interface LastPaidSubscriptionSnapshot {
 export function decideExpiredReason(input: {
   freeAccessEnd: Date | null;
   last: LastPaidSubscriptionSnapshot | null;
+  /**
+   * 크레딧 스위치가 켜져 있고 크레딧 계정이 있는데(한 번이라도 지급받음) 잔액이 문제당 차감액보다 적다(C1, DC-5).
+   * 우선순위(오너 결정 Q35, 2026-12-17): 구독 결제 실패(payment_failed — 토스 past_due·이번 기간 갱신 실패, Apple past_due·
+   * 결제 실패로 만료)가 먼저다. 그 밖(결제 이력 없음·체험 종료·해지·정상 종료·환불)이면 credits_exhausted.
+   */
+  creditsExhausted?: boolean;
 }): BillingExpiredReason {
-  const { freeAccessEnd, last } = input;
+  const reason = decideSubscriptionExpiredReason(input.freeAccessEnd, input.last);
+  if (input.creditsExhausted && reason !== "payment_failed") return "credits_exhausted";
+  return reason;
+}
+
+/** 구독 이력만으로 정한 expired 사유(V-5 규칙 1~6). */
+function decideSubscriptionExpiredReason(freeAccessEnd: Date | null, last: LastPaidSubscriptionSnapshot | null): BillingExpiredReason {
   if (!last) return "trial_ended";
   const subscriptionEnd = last.status === "refunded" ? (last.refundedAt ?? last.currentPeriodEnd) : last.currentPeriodEnd;
   if (freeAccessEnd && subscriptionEnd && freeAccessEnd.getTime() > subscriptionEnd.getTime()) return "trial_ended";
@@ -127,6 +158,8 @@ export const EXPIRED_MESSAGES: Readonly<Record<BillingExpiredReason, string>> = 
   canceled: "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.",
   refunded: "환불이 처리되어 Basic 이용이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.",
   ended: "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요.",
+  // C1(DC-5). 최종 문구는 L1 개정·Figma(BILL-12D)에서 확정한다.
+  credits_exhausted: "크레딧이 부족해요. 충전하거나 Basic을 구독하면 학습을 이어갈 수 있어요.",
 };
 
 /** Apple 결제 실패 문구(카드가 없다 — 토스 문구 대신). */
@@ -175,7 +208,8 @@ export function buildBillingNotice(input: {
   expired?: ExpiredDetail | null;
 }): BillingNotice | null {
   const { now, settings, decision, trialEndsAt, expired } = input;
-  if (decision.state === "basic_active") return null;
+  // credit(C1): 안내 배너 종류가 없다 — 잔액 표시는 `GET /api/billing/credits`(C4 화면)가 한다.
+  if (decision.state === "basic_active" || decision.state === "credit") return null;
   if (decision.state === "expired") {
     return { kind: "expired", message: expired ? expiredMessageFor(expired.reason, expired.provider) : EXPIRED_NOTICE_MESSAGE };
   }

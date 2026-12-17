@@ -70,7 +70,9 @@ export type BillingAlertKind =
   | "guardian_notifier_config_invalid"
   | "guardian_mail_failed"
   | "guardian_mail_rejected"
-  | "guardian_receipt_failed";
+  | "guardian_receipt_failed"
+  // 선불 크레딧 C1(DC-6): 차감 RPC 실패로 차감 없이 허용함, 또는 확정 전에 예약이 반환돼 결과가 무료로 나감(critical)
+  | "credit_charge_failed";
 
 export type BillingAlertLevel = "critical" | "warn";
 

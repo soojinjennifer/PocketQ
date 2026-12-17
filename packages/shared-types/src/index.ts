@@ -486,10 +486,12 @@ export interface ResumeWorkContext {
 }
 
 /**
- * 결제·구독 이용 권한 상태(L1_BILLING §3.4). 우선순위 basic_active → open_promo → trial → expired.
+ * 결제·구독 이용 권한 상태(L1_BILLING §3.4). 우선순위 basic_active → open_promo → trial → credit → expired.
  * 결제사(toss/apple)와 무관하게 같은 규칙으로 판정한다.
+ * credit(선불 크레딧 C1): 크레딧 스위치(`billing_settings.credits_enabled`)가 켜져 있고 잔액이 문제당 차감액 이상이다.
+ * 스위치가 꺼져 있으면 서버는 credit을 내려주지 않는다.
  */
-export type EntitlementState = "basic_active" | "open_promo" | "trial" | "expired";
+export type EntitlementState = "basic_active" | "open_promo" | "trial" | "credit" | "expired";
 
 /** 화면 안내 배너 종류(L1_BILLING §4.1). 무료 운영 안내 / 체험 남은 기간 / 무료 이용 종료. */
 export type BillingNoticeKind = "open_promo" | "trial" | "expired";
@@ -498,7 +500,14 @@ export type BillingNoticeKind = "open_promo" | "trial" | "expired";
  * 이용 권한이 없는(expired) 이유(V-5). 402 `details.reason`·`BillingStatusResponse.expiredReason`에 쓴다 — 판정(`entitlement`)은 바꾸지 않는다.
  * trial_ended 무료 체험·운영 종료(결제 이력 없음 포함) / payment_failed 결제 실패 / canceled 해지 후 기간 종료 / refunded 환불 / ended 그 밖의 종료·사유 조회 실패.
  */
-export type BillingExpiredReason = "trial_ended" | "payment_failed" | "canceled" | "refunded" | "ended";
+export type BillingExpiredReason =
+  | "trial_ended"
+  | "payment_failed"
+  | "canceled"
+  | "refunded"
+  | "ended"
+  /** 선불 크레딧 C1(DC-5): 크레딧 계정이 있는데 잔액이 문제당 차감액보다 적다. 크레딧 스위치가 켜져 있을 때만 나온다. */
+  | "credits_exhausted";
 
 /** 구독을 결제한 곳. 웹은 토스페이먼츠, iOS 앱은 Apple 인앱결제. */
 export type BillingProvider = "toss" | "apple";
@@ -915,6 +924,8 @@ export interface BillingTickResponse {
   apple: AppleTickResult | null;
   /** 토스 일일 전체 대조(3-2). 실행 조건이 아니거나 범위가 아니면 null. */
   tossDaily?: TossDailyReconcileResult | null;
+  /** 선불 크레딧 C1: 기한이 지난 예약(hold)을 반환한 건수. 크레딧 단계가 없거나 범위가 아니면 생략·null. */
+  creditHoldsReleased?: number | null;
 }
 
 /** 갱신 미리보기 예상 결과(claim 조건과 같은 순서). */
@@ -1064,4 +1075,36 @@ export interface AppleTestNotificationResponse {
 /** `GET /admin/billing/apple/test-notification/:token?environment=` */
 export interface AppleTestNotificationStatusResponse {
   sendAttempts: { attemptDate: string | null; result: string | null }[];
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// 선불 크레딧 C1 — 잔액·충전권·설정 조회(`GET /api/billing/credits`). 화면(C4)은 이 값을 그대로 보여준다.
+// 1크레딧 = won_per_credit원, 문제 1개 = credits_per_problem크레딧(서버 설정값).
+// ───────────────────────────────────────────────────────────────────────────
+
+/** 충전권 1종. 금액·크레딧은 서버 값이다(화면이 계산하지 않는다). */
+export interface CreditPackSummary {
+  id: string;
+  name: string;
+  /** 결제 금액(원). */
+  amount: number;
+  /** 유상 크레딧. */
+  credits: number;
+  /** 보너스 크레딧(환불 대상 아님, 유상보다 나중에 차감). */
+  bonusCredits: number;
+  /** credits + bonusCredits. */
+  totalCredits: number;
+}
+
+/** `GET /api/billing/credits` 응답. */
+export interface BillingCreditsResponse {
+  /** 크레딧 스위치. false면 크레딧으로 AI를 쓸 수 없고 차감도 없다. */
+  enabled: boolean;
+  /** 지금 쓸 수 있는 잔액(예약 중인 크레딧 제외). */
+  balance: number;
+  paidBalance: number;
+  bonusBalance: number;
+  creditsPerProblem: number;
+  wonPerCredit: number;
+  packs: CreditPackSummary[];
 }

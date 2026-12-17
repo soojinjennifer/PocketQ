@@ -45,12 +45,14 @@ export interface BillingJobsDeps {
   tossDaily?: { run(options?: { budgetMs?: number }): Promise<TossDailyReconcileResult | null> };
   /** 3-2 웹훅 유지(지문 백필 + 백필 대기 웹훅 재처리) — 대사 단계. */
   tossWebhook?: { maintain(): Promise<TossWebhookMaintenanceResult> };
+  /** 선불 크레딧 C1: 기한 지난 예약(hold) 반환. 만료 단계 뒤(scope all). 없으면 응답에 키도 넣지 않는다. */
+  creditSweep?: { sweep(): Promise<number> };
   holder?: () => string;
   /** tick 시작 시각·예산 계산용 시계. */
   clock?: () => Date;
 }
 
-export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, tossDaily, tossWebhook, holder = () => randomUUID(), clock = () => new Date() }: BillingJobsDeps): BillingJobs {
+export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, tossDaily, tossWebhook, creditSweep, holder = () => randomUUID(), clock = () => new Date() }: BillingJobsDeps): BillingJobs {
   async function step<T>(name: string, fn: () => Promise<T>): Promise<T | null> {
     try {
       return await fn();
@@ -81,6 +83,7 @@ export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, toss
       let renewals: RenewalRunResult | null = null;
       let appleResult: AppleTickResult | null = null;
       let dailyResult: TossDailyReconcileResult | null = null;
+      let creditHoldsReleased: number | null = null;
       const remaining = () => TICK_HARD_LIMIT_MS - (clock().getTime() - startedAt.getTime());
       try {
         if (scope === "all" || scope === "reconcile") {
@@ -88,6 +91,8 @@ export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, toss
           if (tossWebhook) await step("toss_webhook", () => tossWebhook.maintain());
         }
         if (scope === "all") expired = await step("expiry", () => expiry.sweep());
+        // 선불 크레딧: 기한 지난 예약 반환(토스·Apple과 무관, 실패해도 다음 단계 진행).
+        if (creditSweep && scope === "all") creditHoldsReleased = await step("credit_sweep", () => creditSweep.sweep());
         if (scope === "all" || scope === "renewals") {
           renewals = await step("renewals", () => renewal.runDue({ startedAt, budgetMs: TICK_TIME_BUDGET_MS }));
           await step("renewal_overdue", () => renewal.alertOverdue());
@@ -123,7 +128,16 @@ export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, toss
       }
       // 억제·집계 중이던 알림 중 간격이 지난 것을 요약 줄(repeat)로 낸다(3-2 §5).
       flushBillingAlerts();
-      return { ran: true, leaseHeld: false, reconcile: reconcileResult, expired, renewals, apple: appleResult, tossDaily: dailyResult };
+      return {
+        ran: true,
+        leaseHeld: false,
+        reconcile: reconcileResult,
+        expired,
+        renewals,
+        apple: appleResult,
+        tossDaily: dailyResult,
+        ...(creditSweep ? { creditHoldsReleased } : {}),
+      };
     },
   };
 }

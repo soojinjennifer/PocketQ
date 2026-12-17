@@ -15,6 +15,7 @@ import { AppError } from "../../shared/errors/AppError";
 import { problemRepository } from "../../infrastructure/persistence/problemRepository";
 import { inMemoryProblemStore } from "../../infrastructure/store/inMemoryProblemStore";
 import { getRequestUser } from "../../shared/lib/request-user";
+import { creditCharging } from "../billing/credits/creditCharging";
 
 /** 조회 실패는 원본 에러를 서버 로그에만 남기고 클라이언트에는 일반 메시지만 노출한다. */
 function historyQueryFailed(operation: string, error: unknown): AppError {
@@ -119,8 +120,10 @@ async function handleReopenProblem(req: Request, res: Response, next: NextFuncti
     recognizedText: detail.recognizedText,
     recognizedLatex: detail.recognizedLatex,
   };
+  // 선불 크레딧(C1, DC-2): 원본 문제의 차감 키를 이어받는다 — 다시 풀어도 차감이 없다. 크레딧 스위치가 꺼져 있으면 null(기존과 같다).
+  const rootProblemId = await creditCharging.resolveReopenRoot(userId, sourceProblemId);
 
-  inMemoryProblemStore.set({ problemId, userId, grade, problem, createdAt });
+  inMemoryProblemStore.set({ problemId, userId, grade, problem, createdAt, ...(rootProblemId ? { rootProblemId } : {}) });
   // best-effort 영구 저장 — 실패해도 throw하지 않으므로 응답에 영향 없다(saveProblem 계약대로).
   // 이 호출이 없으면 solve 완료 시 saveSolution이 문제 행이 없어 FK 위반으로 조용히 실패한다.
   await problemRepository.saveProblem({
@@ -130,6 +133,7 @@ async function handleReopenProblem(req: Request, res: Response, next: NextFuncti
     inputType: "handwriting",
     problem,
     createdAt,
+    ...(rootProblemId ? { sourceProblemId: rootProblemId } : {}),
   });
 
   res.status(200).json(

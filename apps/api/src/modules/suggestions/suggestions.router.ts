@@ -1,13 +1,14 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { suggestedQuestionsResponseSchema } from "validation";
 import { authenticate } from "../../middleware/authenticate";
-import { requireEntitlement } from "../../middleware/require-entitlement";
+import { requireEntitlementPerProblem } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { AppError } from "../../shared/errors/AppError";
 import type { LLMAdapter } from "../../infrastructure/ai/adapter";
 import { resolveAdapter } from "../../infrastructure/ai/resolve-adapter";
 import { resolveSolutionContext } from "../../infrastructure/store/resolveSolutionContext";
 import { getRequestUser } from "../../shared/lib/request-user";
+import { creditCharging, type ChargeTicket } from "../billing/credits/creditCharging";
 
 function createHandleSuggestQuestions(adapter: LLMAdapter) {
   return async function handleSuggestQuestions(
@@ -23,11 +24,18 @@ function createHandleSuggestQuestions(adapter: LLMAdapter) {
 
     const { problemId } = req.params as { problemId: string };
 
+    let ticket: ChargeTicket | null = null;
     try {
       const { problem, solution, grade } = resolveSolutionContext(problemId, userId);
+      // 선불 크레딧(C1): 문제를 확인한 뒤 예약 — 성공 응답 뒤 확정, 오류면 반환.
+      const charge = await creditCharging.begin(req, { problemId, route: "suggestions" });
+      if (!charge.ok) throw charge.error;
+      ticket = charge.ticket;
       const questions = await adapter.suggestQuestions({ problem, solution, grade });
       res.status(200).json(suggestedQuestionsResponseSchema.parse({ questions }));
+      await ticket.commit();
     } catch (error) {
+      await ticket?.release("error");
       next(error);
     }
   };
@@ -40,7 +48,7 @@ export function createSuggestionsRouter(adapter: LLMAdapter = resolveAdapter()):
   router.post(
     "/problems/:problemId/suggestions",
     authenticate,
-    requireEntitlement,
+    requireEntitlementPerProblem,
     rateLimiter,
     createHandleSuggestQuestions(adapter),
   );

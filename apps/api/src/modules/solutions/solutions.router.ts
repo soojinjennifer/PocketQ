@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import type { Grade, RecognizedProblem, Solution } from "shared-types";
 import { solveRequestSchema, type SolveRequestDto } from "validation";
 import { authenticate } from "../../middleware/authenticate";
-import { requireEntitlement } from "../../middleware/require-entitlement";
+import { requireEntitlementPerProblem } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
 import { AppError } from "../../shared/errors/AppError";
@@ -14,6 +14,7 @@ import { getRequestUser } from "../../shared/lib/request-user";
 import { env } from "../../config/env";
 import { generateSolutionFigures } from "../figures/generateSolutionFigures";
 import { abortOnClientClose, streamFiguresPhase, type FiguresRouteOptions } from "../figures/streamFigures";
+import { creditCharging, createStreamCharge } from "../billing/credits/creditCharging";
 
 interface ResolvedProblem {
   problem: RecognizedProblem;
@@ -63,6 +64,13 @@ function createHandleSolve(adapter: LLMAdapter, figures: Required<Pick<FiguresRo
       return;
     }
 
+    // 선불 크레딧(C1): 스트림 헤더 전에 예약한다 — 잔액 부족이면 JSON 402. 차감 대상이 아니면 아무것도 하지 않는다.
+    const charge = await creditCharging.begin(req, { problemId, route: "solve" });
+    if (!charge.ok) {
+      next(charge.error);
+      return;
+    }
+
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
@@ -71,6 +79,7 @@ function createHandleSolve(adapter: LLMAdapter, figures: Required<Pick<FiguresRo
 
     // 도형 시각화 off면 아래 figures 관련 분기는 모두 건너뛴다 — 요청·SSE 바이트가 기존과 같다(S3-1).
     const figureAbort = figures.figuresEnabled ? abortOnClientClose(res) : null;
+    const streamCharge = createStreamCharge(res, charge.ticket);
     let doneResult: Solution | null = null;
 
     try {
@@ -89,6 +98,7 @@ function createHandleSolve(adapter: LLMAdapter, figures: Required<Pick<FiguresRo
           await problemRepository.saveSolution({ problemId, solution: event.result });
           res.write(`event: done\ndata: ${JSON.stringify(event.result)}\n\n`);
           doneResult = event.result;
+          await streamCharge.done();
         }
       }
 
@@ -128,6 +138,8 @@ function createHandleSolve(adapter: LLMAdapter, figures: Required<Pick<FiguresRo
       }
     } finally {
       res.end();
+      // done 전에 끝났으면(오류·연결 끊김) 예약을 반환한다. done을 보냈으면 이미 확정됐다.
+      await streamCharge.finish();
     }
   };
 }
@@ -145,7 +157,7 @@ export function createSolutionsRouter(
   router.post(
     "/problems/:problemId/solve",
     authenticate,
-    requireEntitlement,
+    requireEntitlementPerProblem,
     rateLimiter,
     validateRequest(solveRequestSchema),
     createHandleSolve(adapter, { figuresEnabled, ...figureOptions }),

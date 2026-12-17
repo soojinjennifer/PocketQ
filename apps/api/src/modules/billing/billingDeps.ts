@@ -27,6 +27,7 @@ import { createTossDailyReconcileService } from "./tossDailyReconcileService";
 import { createTossWebhookService, type TossWebhookService, type TossWebhookSettings } from "./tossWebhookService";
 import { createAgeDeclarationService, type AgeDeclarationService } from "./ageDeclarationService";
 import { createBillingJobs, type BillingJobs } from "./billingJobs";
+import { creditSweep as defaultCreditSweep } from "./credits/creditCharging";
 import { createCardChangeService, type CardChangeService } from "./cardChangeService";
 import { createExpiryService } from "./expiryService";
 import { createPaymentHistoryService, type PaymentHistoryService } from "./paymentHistoryService";
@@ -121,6 +122,8 @@ export interface BillingPhase2Parts {
   reconcileSleep?: (ms: number) => Promise<void>;
   /** 3-2 웹훅 서명 시각 비교·일일 대조 예산 측정(테스트 주입). 기본 Date.now. */
   nowMs?: () => number;
+  /** 선불 크레딧 C1 예약 반환 단계. 생략하면 기본 저장소(DB 활성화 전에는 0건, Supabase 호출 없음). */
+  creditSweep?: { sweep(): Promise<number> };
 }
 
 export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase2Deps {
@@ -205,7 +208,17 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
     management: createSubscriptionManagementService({ repo, ops, guardianRepo, history, expiry, renewal, availability, config, clock }),
     cardChange: createCardChangeService({ repo, ops, expiry, tossFactory, config, clock, ...(parts.sleep ? { sleep: parts.sleep } : {}) }),
     history,
-    jobs: createBillingJobs({ ops, reconcile, expiry, renewal, apple: appleReconcile, tossDaily, tossWebhook, clock }),
+    jobs: createBillingJobs({
+      ops,
+      reconcile,
+      expiry,
+      renewal,
+      apple: appleReconcile,
+      tossDaily,
+      tossWebhook,
+      creditSweep: parts.creditSweep ?? defaultCreditSweep,
+      clock,
+    }),
     tossWebhook,
     renewal,
     async reconcileReports(date) {

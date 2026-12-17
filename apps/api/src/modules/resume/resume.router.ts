@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import type { Diagnosis, Grade, ResumeMode, ResumeSolution, ResumeWorkContext, WorkLine } from "shared-types";
 import { resumeRequestSchema, type ResumeRequestDto } from "validation";
 import { authenticate } from "../../middleware/authenticate";
-import { requireEntitlement } from "../../middleware/require-entitlement";
+import { requireEntitlementPerProblem } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
 import { AppError } from "../../shared/errors/AppError";
@@ -17,6 +17,7 @@ import { env } from "../../config/env";
 import { buildPriorWork } from "../../infrastructure/ai/prompts/figures";
 import { generateSolutionFigures } from "../figures/generateSolutionFigures";
 import { abortOnClientClose, streamFiguresPhase, type FiguresRouteOptions } from "../figures/streamFigures";
+import { creditCharging, createStreamCharge } from "../billing/credits/creditCharging";
 
 /** resume 라우터 주입 옵션(테스트·운영 공통). */
 export interface ResumeRouteOptions extends FiguresRouteOptions {
@@ -132,6 +133,13 @@ function createHandleResume(
       return;
     }
 
+    // 선불 크레딧(C1): 스트림 헤더 전에 예약한다 — 잔액 부족이면 JSON 402. 차감 대상이 아니면 아무것도 하지 않는다.
+    const charge = await creditCharging.begin(req, { problemId, route: "resume" });
+    if (!charge.ok) {
+      next(charge.error);
+      return;
+    }
+
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
@@ -140,6 +148,7 @@ function createHandleResume(
 
     // 도형 시각화 off면 아래 figures 관련 분기는 모두 건너뛴다 — 요청·SSE 바이트가 기존과 같다(S3-R1).
     const figureAbort = figures.figuresEnabled ? abortOnClientClose(res) : null;
+    const streamCharge = createStreamCharge(res, charge.ticket);
     let doneResult: ResumeSolution | null = null;
 
     try {
@@ -174,6 +183,7 @@ function createHandleResume(
           }
           res.write(`event: done\ndata: ${JSON.stringify(result)}\n\n`);
           doneResult = result;
+          await streamCharge.done();
         } else if (!(figureAbort && doneResult)) {
           res.write(`event: error\ndata: ${JSON.stringify({ code: "provider_error", message: event.error })}\n\n`);
         }
@@ -217,6 +227,8 @@ function createHandleResume(
       }
     } finally {
       res.end();
+      // done 전에 끝났으면(오류 이벤트·예외·연결 끊김) 예약을 반환한다. done을 보냈으면 이미 확정됐다.
+      await streamCharge.finish();
     }
   };
 }
@@ -239,7 +251,7 @@ export function createResumeRouter(
   router.post(
     "/problems/:problemId/resume",
     authenticate,
-    requireEntitlement,
+    requireEntitlementPerProblem,
     rateLimiter,
     validateRequest(resumeRequestSchema),
     createHandleResume(adapter, casClient, { figuresEnabled, resumePersistEnabled, ...figureOptions }),

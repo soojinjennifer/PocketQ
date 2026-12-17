@@ -17,6 +17,9 @@ export function planSummaryTone(status: BillingStatusResponse, managed: Settings
     case "open_promo":
     case "trial":
       return "free";
+    // 선불 크레딧(서버 C1, 스위치 off로 배포). 전용 색(BILL-10F)은 Figma·토큰 결정 전이라 C4에서 정한다 — 그 전까지 free 계열.
+    case "credit":
+      return "free";
     case "expired":
       return "ended";
   }

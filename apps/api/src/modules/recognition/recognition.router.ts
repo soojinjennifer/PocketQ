@@ -12,6 +12,7 @@ import { problemRepository } from "../../infrastructure/persistence/problemRepos
 import { inMemoryProblemStore } from "../../infrastructure/store/inMemoryProblemStore";
 import { getRequestUser } from "../../shared/lib/request-user";
 import { uploadProblemImage } from "./upload";
+import { creditCharging } from "../billing/credits/creditCharging";
 
 function requireImageFile(req: Request, _res: Response, next: NextFunction): void {
   if (!req.file) {
@@ -78,6 +79,13 @@ function createHandleRecognize(adapter: LLMAdapter) {
 
       if (!imageBuffer) {
         next(new AppError("validation_error", "이미지 파일(image)이 필요합니다.", 400));
+        return;
+      }
+
+      // 선불 크레딧(C1): 차감 없음(잔액은 requireEntitlement가 확인). 하루 인식 상한(DC-4)만 센다 — 선불 모드·상한 설정이 있을 때만.
+      const precallBlock = await creditCharging.admitUnchargedCall(req, null);
+      if (precallBlock) {
+        next(precallBlock);
         return;
       }
 

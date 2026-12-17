@@ -1,7 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { chatRequestSchema, chatResponseSchema, type ChatRequestDto } from "validation";
 import { authenticate } from "../../middleware/authenticate";
-import { requireEntitlement } from "../../middleware/require-entitlement";
+import { requireEntitlementPerProblem } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
 import { AppError } from "../../shared/errors/AppError";
@@ -10,6 +10,7 @@ import { resolveAdapter } from "../../infrastructure/ai/resolve-adapter";
 import { problemRepository } from "../../infrastructure/persistence/problemRepository";
 import { resolveSolutionContext } from "../../infrastructure/store/resolveSolutionContext";
 import { getRequestUser } from "../../shared/lib/request-user";
+import { creditCharging, type ChargeTicket } from "../billing/credits/creditCharging";
 import { env } from "../../config/env";
 import { buildChatFigureContext, capChatHistory } from "./chatContext";
 
@@ -30,6 +31,7 @@ function createHandleChat(adapter: LLMAdapter, figuresEnabled: boolean) {
       return;
     }
 
+    let ticket: ChargeTicket | null = null;
     try {
       // 장부 §8.16 B-1(on 전용): 학생이 보고 있는 결과(`figureContext.source`)가 오면 그 결과를 우선한다. off거나 source가
       // 없으면 인자를 넘기지 않는다 — 기존 solve 우선 순서 그대로다.
@@ -39,6 +41,11 @@ function createHandleChat(adapter: LLMAdapter, figuresEnabled: boolean) {
           ? resolveSolutionContext(problemId, userId, requestedSource)
           : resolveSolutionContext(problemId, userId);
       const { problem, solution, grade } = context;
+
+      // 선불 크레딧(C1): 문제를 확인한 뒤 예약(+ 문제당 질문 상한, DC-3) — 성공 응답 뒤 확정, 오류면 반환.
+      const charge = await creditCharging.begin(req, { problemId, route: "chat", chat: true });
+      if (!charge.ok) throw charge.error;
+      ticket = charge.ticket;
 
       // 요청한 결과가 없어 다른 결과로 fallback했으면, 학생이 본 단계 번호는 그 결과의 단계가 아니므로 최종(null)으로 본다.
       const step = requestedSource !== undefined && requestedSource !== context.solutionSource ? null : (figureContext?.step ?? null);
@@ -60,7 +67,9 @@ function createHandleChat(adapter: LLMAdapter, figuresEnabled: boolean) {
       const responseBody = chatResponseSchema.parse({ answerMd });
 
       res.status(200).json(responseBody);
+      await ticket.commit();
     } catch (error) {
+      await ticket?.release("error");
       next(error);
     }
   };
@@ -76,7 +85,7 @@ export function createChatRouter(
   router.post(
     "/problems/:problemId/chat",
     authenticate,
-    requireEntitlement,
+    requireEntitlementPerProblem,
     rateLimiter,
     validateRequest(chatRequestSchema),
     createHandleChat(adapter, figuresEnabled),

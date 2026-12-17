@@ -38,6 +38,11 @@ export interface StoredProblem {
   diagnosedWorkLines?: WorkLine[];
   /** `resume`이 끝난 뒤 채워지는 이어풀기 결과(RESUME). 아직 이어풀기 전이면 undefined. */
   resumeSolution?: ResumeSolution;
+  /**
+   * 재열람(reopen)으로 만든 문제의 원본(root) 문제 id(선불 크레딧 C1, DC-2). 차감 키로 쓴다 — 원본에서 이미 차감됐으면
+   * 다시 풀어도 차감이 없다. 원본 문제이거나 크레딧 스위치가 꺼져 있을 때 만든 문제면 undefined(차감 키 = 자기 id).
+   */
+  rootProblemId?: string;
 }
 
 /**

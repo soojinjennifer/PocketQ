@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import type { Grade, WorkLine } from "shared-types";
 import { diagnoseRequestSchema, diagnoseResponseSchema, type DiagnoseRequestDto } from "validation";
 import { authenticate } from "../../middleware/authenticate";
-import { requireEntitlement } from "../../middleware/require-entitlement";
+import { requireEntitlementPerProblem } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
 import { AppError } from "../../shared/errors/AppError";
@@ -12,6 +12,7 @@ import type { CasClient } from "../../infrastructure/cas/casClient";
 import { resolveCasClient } from "../../infrastructure/cas/resolveCasClient";
 import { inMemoryProblemStore } from "../../infrastructure/store/inMemoryProblemStore";
 import { getRequestUser } from "../../shared/lib/request-user";
+import { creditCharging, type ChargeTicket } from "../billing/credits/creditCharging";
 
 interface ResolvedDiagnoseContext {
   problemText: string;
@@ -43,8 +44,14 @@ function createHandleDiagnose(adapter: LLMAdapter, casClient: CasClient) {
       return;
     }
 
+    let ticket: ChargeTicket | null = null;
     try {
       const { problemText, grade } = resolveDiagnoseContext(problemId, userId);
+
+      // 선불 크레딧(C1): 문제를 확인한 뒤 예약 — 성공 응답 뒤 확정, 오류면 반환.
+      const charge = await creditCharging.begin(req, { problemId, route: "diagnose" });
+      if (!charge.ok) throw charge.error;
+      ticket = charge.ticket;
 
       // 클라이언트가 확인/수정한 줄만 보내므로 진단 시점의 인식 메타데이터(`isLowConfidence`)는
       // 더 이상 유효하지 않다 — 확정된 값으로 간주해 false로 채운다.
@@ -60,7 +67,9 @@ function createHandleDiagnose(adapter: LLMAdapter, casClient: CasClient) {
 
       const responseBody = diagnoseResponseSchema.parse(diagnosis);
       res.status(200).json(responseBody);
+      await ticket.commit();
     } catch (error) {
+      await ticket?.release("error");
       next(error);
     }
   };
@@ -79,7 +88,7 @@ export function createDiagnosisRouter(
   router.post(
     "/problems/:problemId/diagnose",
     authenticate,
-    requireEntitlement,
+    requireEntitlementPerProblem,
     rateLimiter,
     validateRequest(diagnoseRequestSchema),
     createHandleDiagnose(adapter, casClient),

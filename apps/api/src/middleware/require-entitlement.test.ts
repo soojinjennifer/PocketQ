@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AiAccess, EntitlementService } from "../modules/billing/getEntitlement";
 import { AppError } from "../shared/errors/AppError";
 import { setRequestUser } from "../shared/lib/request-user";
+import { getRequestCreditMode } from "../modules/billing/credits/requestCreditMode";
 import { createRequireEntitlement } from "./require-entitlement";
 
 const TRIAL_ENDED: AiAccess = {
@@ -66,5 +67,57 @@ describe("requireEntitlement", () => {
     const next = await run(createRequireEntitlement(service(check)), false);
     expect((next.mock.calls[0]?.[0] as AppError).status).toBe(401);
     expect(check).not.toHaveBeenCalled();
+  });
+});
+
+describe("requireEntitlement — 선불 크레딧(C1)", () => {
+  const MODE = {
+    kind: "credit" as const,
+    userId: "user-1",
+    balance: 0,
+    sufficient: false,
+    settings: {
+      enabled: true,
+      creditsPerProblem: 10,
+      wonPerCredit: 100,
+      holdTtlSeconds: 1800,
+      chatLimitPerProblem: null,
+      unchargedPrecallDailyLimit: null,
+    },
+  };
+  const EXHAUSTED: AiAccess = { allowed: false, reason: "credits_exhausted", message: "크레딧이 부족해요.", mode: MODE };
+
+  function runWithReq(handler: ReturnType<typeof createRequireEntitlement>) {
+    const req = {} as Request;
+    setRequestUser(req, { id: "user-1" });
+    const next = vi.fn() as NextFunction & ReturnType<typeof vi.fn>;
+    return Promise.resolve(handler(req, {} as Response, next)).then(() => ({ next, req }));
+  }
+
+  it("기본(인식): 크레딧 부족이면 402 credits_exhausted", async () => {
+    const { next } = await runWithReq(createRequireEntitlement(service(() => Promise.resolve(EXHAUSTED))));
+    const error = next.mock.calls[0]?.[0] as AppError;
+    expect(error.status).toBe(402);
+    expect(error.details).toEqual({ reason: "credits_exhausted" });
+  });
+
+  it("문제 단위: 크레딧 부족이어도 통과하고 요청에 모드를 붙인다", async () => {
+    const { next, req } = await runWithReq(createRequireEntitlement(service(() => Promise.resolve(EXHAUSTED)), { perProblem: true }));
+    expect(next).toHaveBeenCalledWith();
+    expect(getRequestCreditMode(req)).toEqual(MODE);
+  });
+
+  it("문제 단위여도 모드 없는 차단(구독·체험 종료, 스위치 off)은 기존대로 402", async () => {
+    const { next } = await runWithReq(createRequireEntitlement(service(() => Promise.resolve(TRIAL_ENDED)), { perProblem: true }));
+    expect((next.mock.calls[0]?.[0] as AppError).status).toBe(402);
+  });
+
+  it("credit 허용이면 모드를 붙이고, 모드 없는 허용은 붙이지 않는다", async () => {
+    const credit = await runWithReq(
+      createRequireEntitlement(service(() => Promise.resolve<AiAccess>({ allowed: true, mode: { ...MODE, sufficient: true, balance: 50 } }))),
+    );
+    expect(getRequestCreditMode(credit.req)).toMatchObject({ sufficient: true, balance: 50 });
+    const free = await runWithReq(createRequireEntitlement(service(() => Promise.resolve<AiAccess>({ allowed: true }))));
+    expect(getRequestCreditMode(free.req)).toBeUndefined();
   });
 });

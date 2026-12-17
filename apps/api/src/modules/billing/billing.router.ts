@@ -5,6 +5,7 @@ import { rateLimiter } from "../../middleware/rate-limiter";
 import { AppError } from "../../shared/errors/AppError";
 import { getRequestUser } from "../../shared/lib/request-user";
 import type { CheckoutAvailability } from "./checkoutAvailability";
+import { creditStatusService, type CreditStatusService } from "./credits/creditCharging";
 import { entitlementService, type EntitlementResult, type EntitlementService } from "./getEntitlement";
 
 export function toBillingStatusResponse(result: EntitlementResult, checkoutAvailable = false): BillingStatusResponse {
@@ -51,6 +52,7 @@ async function isCheckoutAvailable(availability: CheckoutAvailability | undefine
 export function createBillingRouter(
   service: EntitlementService = entitlementService,
   availability?: CheckoutAvailability,
+  credits: CreditStatusService = creditStatusService,
 ): Router {
   const router = Router();
 
@@ -63,6 +65,23 @@ export function createBillingRouter(
     try {
       const [result, checkoutAvailable] = await Promise.all([service.getEntitlement(user), isCheckoutAvailable(availability)]);
       res.status(200).json(toBillingStatusResponse(result, checkoutAvailable));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * `GET /api/billing/credits` — 선불 크레딧 잔액·충전권·설정(C1). 화면(C4)이 쓴다. `/status` 응답은 바꾸지 않는다.
+   * 스위치가 꺼져 있어도 조회는 된다(enabled false). 크레딧 SQL 적용 전이면 잔액 0·충전권 없음.
+   */
+  router.get("/billing/credits", authenticate, rateLimiter, async (req: Request, res: Response, next: NextFunction) => {
+    const user = getRequestUser(req);
+    if (!user) {
+      next(new AppError("unauthorized", "인증이 필요합니다.", 401));
+      return;
+    }
+    try {
+      res.status(200).json(await credits.getStatus(user.id));
     } catch (error) {
       next(error);
     }
