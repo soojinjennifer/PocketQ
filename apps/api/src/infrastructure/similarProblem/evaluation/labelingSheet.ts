@@ -1,6 +1,6 @@
 import type { NormalizedItem } from "../normalizedItemSchema";
 import { codes2022, gradeKey, type Corpus } from "./corpus";
-import type { EvalSet } from "./evalSetSchema";
+import type { EvalQuery, EvalSet } from "./evalSetSchema";
 import { deriveSeed, mulberry32, seededShuffle } from "./prng";
 
 /**
@@ -20,6 +20,16 @@ export const LABELING_GUIDE = [
   "",
   "라벨은 초안 JSON의 각 쿼리 `labels`에 `{ \"itemId\": ..., \"relevance\": 0|1|2 }`로 넣고 `labeler`, `labeledAt`(YYYY-MM-DD)을 채운다.",
 ].join("\n");
+
+/**
+ * 블라인드 후보 순서(시드 셔플). Markdown 시트와 HTML 라벨링 페이지가 같은 순서를 쓴다.
+ */
+export function blindCandidateOrder(query: Pick<EvalQuery, "queryId" | "candidates">, seed: string): string[] {
+  return seededShuffle(
+    (query.candidates ?? []).map((candidate) => candidate.itemId),
+    mulberry32(deriveSeed(seed, "sheet", query.queryId)),
+  );
+}
 
 function oneLine(text: string | null): string {
   return text === null ? "(없음)" : text.replace(/\s*\n\s*/g, " ").trim();
@@ -59,10 +69,7 @@ export function renderLabelingSheet(evalSet: EvalSet, corpus: Corpus, seed: stri
     }
     lines.push(`- ${describe(item)}`, "", "문항:", "", blockQuote(item.problemText), "", "정답:", "", blockQuote(item.answerText), "");
     lines.push("### 후보", "");
-    const candidates = seededShuffle(
-      (query.candidates ?? []).map((candidate) => candidate.itemId),
-      mulberry32(deriveSeed(seed, "sheet", query.queryId)),
-    );
+    const candidates = blindCandidateOrder(query, seed);
     candidates.forEach((candidateId, index) => {
       const candidate = corpus.byId.get(candidateId);
       lines.push(`${index + 1}. itemId: ${candidateId}`);

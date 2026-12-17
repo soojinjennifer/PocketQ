@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { z } from "zod";
@@ -6,6 +6,7 @@ import { resolveRepoPath } from "../../curriculum/loadCurriculumSource";
 import { loadAihubReferenceSource } from "../aihubReferenceSource";
 import { compareCodeUnits } from "./normalizeAihubItems.core";
 import { formatZodIssue, parseNormalizedJsonl, type Corpus } from "../evaluation/corpus";
+import { evalSetSchema, type EvalSet } from "../evaluation/evalSetSchema";
 import type { EvalSetValidationReport } from "../evaluation/validateEvalSet";
 
 /**
@@ -101,10 +102,32 @@ export function resolveRealOutputPath(absolutePath: string): string {
 }
 
 /**
+ * 출력 경로 자체가 심볼릭 링크(깨진 링크 포함)이거나, 아직 없는 중간 경로 요소가 깨진 심볼릭 링크면 거부한다(LOW-1).
+ * 살아 있는 중간 디렉터리 링크(예: macOS `/var` → `/private/var`)는 허용하고 realpath 경계 판단에 맡긴다.
+ */
+function assertNoSymlinkHazard(absolutePath: string, label: string): void {
+  const resolved = path.resolve(absolutePath);
+  if (lstatSync(resolved, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new CliUsageError(`${label}: 출력 경로가 심볼릭 링크입니다(깨진 링크 포함): ${absolutePath}`);
+  }
+  let current = path.dirname(resolved);
+  while (!existsSync(current)) {
+    if (lstatSync(current, { throwIfNoEntry: false }) !== undefined) {
+      throw new CliUsageError(`${label}: 출력 경로 중간에 깨진 심볼릭 링크가 있습니다: ${absolutePath}`);
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+}
+
+/**
  * 출력 경계: 출력 위치가 저장소 안이면 반드시 `<repo>/data/aihub/` 아래(git 무시)여야 한다.
- * 저장소 밖(예: os.tmpdir())은 허용한다. 이미 있는 경로가 정규 파일이 아니면 거부한다. 위반 시 CliUsageError(1).
+ * 저장소 밖(예: os.tmpdir())은 허용한다. 이미 있는 경로가 정규 파일이 아니면 거부한다.
+ * 저장소 안팎과 무관하게 최종 경로가 심볼릭 링크(깨진 링크 포함)면 거부한다. 위반 시 CliUsageError(1).
  */
 export function assertSafeOutputPath(absolutePath: string, label: string, options: { repoRoot?: string } = {}): void {
+  assertNoSymlinkHazard(absolutePath, label);
   const real = resolveRealOutputPath(absolutePath);
   const repoRoot = realpathSync(options.repoRoot ?? resolveRepoPath("."));
   if (isInsideOrEqual(repoRoot, real)) {
@@ -157,6 +180,18 @@ export function readJsonFile<S extends z.ZodType>(absolutePath: string, label: s
     throw new CliInputError(`${label}: ${issues.join("; ")}`);
   }
   return result.data;
+}
+
+/**
+ * 쓰기 직전 출력 평가셋을 `evalSetSchema`로 다시 검사한다(LOW-2). 실패하면 경로·코드만 로그하고 null.
+ */
+export function parseOutputEvalSet(evalSet: unknown, log: Log): EvalSet | null {
+  const result = evalSetSchema.safeParse(evalSet);
+  if (result.success) return result.data;
+  for (const issue of result.error.issues.slice(0, MAX_REPORTED_ISSUES)) {
+    log(`[ERROR] OUTPUT_SCHEMA_INVALID: ${formatZodIssue(issue)}`);
+  }
+  return null;
 }
 
 /** 코퍼스(SP-1 정규화 JSONL)를 읽는다. 줄 오류가 하나라도 있으면 CliInputError(줄 번호·사유만). */

@@ -773,6 +773,19 @@ GPU 없이 진행하는 유사 문제 DB 트랙(`Prompt/13. Similar Problem DB.m
 - 오너 결정 대기: 라벨링 담당(D1), dev/test 분할, 라벨 입력 방식, OpenAI 크레딧(SP-3).
 - 다음 단계: SP-3 (임베딩·로컬 pgvector, 크레딧 필요) — 자동 시작하지 않음.
 
+### 3.44 유사 문제 DB SP-2.1 — 오너 라벨링 도구 + SP-2 LOW 수정 (2026-12-17, stage-qa PASS)
+
+- 오너 결정: 평가셋 라벨링은 오너가 직접(D1). 지시서 `Prompt/13. Similar Problem DB.md` SP-2.1.
+- `similar:label-html`: 평가셋 초안 + 코퍼스 → 단일 HTML 라벨링 페이지(블라인드 후보 순서, reason 미노출, 2/1/0 버튼·단축키, 진행률, localStorage 자동 저장, 라벨 내보내기/가져오기). 외부 자원은 KaTeX 0.18.4 jsDelivr(SRI)뿐, CSP(default-src 'none', 인라인 스크립트 sha256), 문항 텍스트는 textContent로만 렌더, JSON 임베딩 이스케이프, KaTeX trust:false. KaTeX 실패 시 원문 LaTeX + 안내.
+- `similar:label-import`: `sp2-labels-v1` 파일 검증 후 후보 풀 전체를 라벨한 쿼리만 반영(부분 쿼리 건너뜀), 충돌 유지/`--overwrite`, 재가져오기 멱등, 쓰기 전 스키마+검증, 오류 시 all-or-nothing. labeledAt = 내보낸 시각의 UTC 날짜.
+- SP-2 LOW-1(깨진/최종 심볼릭 링크 출력 우회) · LOW-2(eval-draft 출력 스키마 검사) 해결.
+- 코드: `similarProblem/evaluation/{labelsFileSchema,importLabels,labelingPageData,labelingHtml}.ts`, `evaluation/labelingPage/labelingPage.client.js|.css`, `cli/{label-html,label-import}.ts`, 합성 적대 fixture `__fixtures__/labeling-synthetic/`, 수동 브라우저 QA `apps/api/scripts/qaLabelingPage.cjs`(`NODE_PATH=/opt/node-tools/node_modules node ...`). similar CLI는 tsx 전용(dist에 페이지 자산 미포함).
+- 검증: typecheck/lint/test/build PASS (api 102 files / 1386 tests, +58), Stage 1–3.5 검증 CLI 3종 PASS. Playwright A~H + I-local/I-tamper PASS, QA 추가 공격(적대 itemId·텍스트·KaTeX 명령·가져오기 파일) 실행 0건.
+- 실데이터: `data/aihub/71859/eval/labeling-s1.html`(쿼리 100, 후보 3,000, 약 2.7MB, 생성 약 1.1초, 부팅 약 200ms). git 무시.
+- NOT VERIFIED: 실제 jsDelivr CDN 경로(이 환경 403) — 오너 Mac에서 수식 렌더 확인 필요, Safari/Firefox 다운로드·확인창, 한글 IME 입력.
+- 이월 LOW: (a) 한 문항의 KaTeX 비-ParseError가 해당 쿼리 전체 조판을 중단(평문으로 대체됨), (b) 페이지 가져오기가 labeler를 trim/100자 제한하지 않음, 그 외 SP-2 이월(저장소 밖 출력 허용 D3, 풀링 편향, SHORT_STEM 임계값).
+- 다음: 오너 라벨링 → `similar:label-import` → 기준 검색기 실제 점수. SP-3(크레딧 필요)는 자동 시작하지 않음.
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

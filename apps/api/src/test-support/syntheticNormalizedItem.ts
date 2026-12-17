@@ -15,6 +15,8 @@ export const EVAL_FIXTURE_DIR = path.resolve(
 export const EVAL_FIXTURE_CORPUS = path.join(EVAL_FIXTURE_DIR, "corpus.jsonl");
 export const EVAL_FIXTURE_GOLD = path.join(EVAL_FIXTURE_DIR, "evalset.gold.json");
 export const EVAL_FIXTURE_RUN = path.join(EVAL_FIXTURE_DIR, "run.handcomputed.json");
+/** SP-2.1 적대 텍스트 합성 코퍼스(라벨링 HTML 이스케이프·Playwright QA용). */
+export const LABELING_FIXTURE_CORPUS = path.resolve(EVAL_FIXTURE_DIR, "../labeling-synthetic/corpus.jsonl");
 
 export interface SyntheticItemInput {
   itemId: string;
@@ -24,6 +26,10 @@ export interface SyntheticItemInput {
   problemType?: NormalizedItem["problemType"];
   difficulty?: NormalizedItem["difficulty"];
   problemText?: string | null;
+  /** 기본값 "합성 정답". */
+  answerText?: string;
+  /** 기본값 "합성 해설". */
+  solutionText?: string;
 }
 
 /** 스키마를 통과하는 최소 합성 문항. problemText가 null이면 MISSING_PROBLEM, 코드가 없으면 NO_2022_STANDARD. */
@@ -48,9 +54,9 @@ export function makeSyntheticItem(input: SyntheticItemInput): NormalizedItem {
     standards2015: [],
     standards2022: codes.map((code) => ({ code, text: "합성 성취기준", areaKey: deriveAreaKey(code) })),
     problemText,
-    answerText: "합성 정답",
+    answerText: input.answerText ?? "합성 정답",
     wrongChoiceTexts: [],
-    solutionText: "합성 해설",
+    solutionText: input.solutionText ?? "합성 해설",
     contentSources: { problem: problemText === null ? "NONE" : "TEXT", answer: "TEXT", wrongChoice: "NONE", solution: "TEXT" },
     qualityFlags: flags,
     parserVersion: "sp1-v1",

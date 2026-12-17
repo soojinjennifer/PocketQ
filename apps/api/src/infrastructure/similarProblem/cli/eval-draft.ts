@@ -12,6 +12,7 @@ import {
   isDirectExecution,
   loadCorpus,
   logSourceHeader,
+  parseOutputEvalSet,
   parsePositiveInt,
   requireNonEmpty,
   resolveFromInitCwd,
@@ -151,6 +152,7 @@ export function runEvalDraft(
       excludeFlags: options.excludeFlags,
       evalSetVersion: options.evalSetVersion,
     });
+    if (parseOutputEvalSet(draft.evalSet, log) === null) return { exitCode: EXIT.VALIDATION_FAILED, draft: null };
     const validation = validateEvalSet(draft.evalSet, corpus);
     if (!validation.ok) {
       for (const error of validation.errors) log(`[ERROR] ${error.code} queryId=${error.queryId ?? "-"} itemId=${error.itemId ?? "-"}`);

@@ -12,6 +12,7 @@ import {
   assertSafeOutputPath,
   exitCodeForError,
   loadCorpus,
+  parseOutputEvalSet,
   parsePositiveInt,
   readJsonFile,
   readRegularFile,
@@ -121,6 +122,61 @@ describe("파일 경계", () => {
   it("assertSafeOutputPath: 실제 저장소 루트 기본값, 출력 경로가 디렉터리면 거부", () => {
     expect(() => assertSafeOutputPath(resolveRepoPath("apps/api/out.json"), "--out")).toThrow(CliUsageError);
     expect(() => assertSafeOutputPath(tempRoot, "--out")).toThrow(CliUsageError);
+  });
+
+  it("assertSafeOutputPath(LOW-1): 저장소 밖 출력이 저장소 안을 가리키는 깨진 링크면 거부, 대상 미생성", () => {
+    const options = { repoRoot: fakeRepo };
+    const outside = path.join(tempRoot, "out.json");
+    symlinkSync(path.join(fakeRepo, "apps", "evil.json"), outside);
+    expect(() => assertSafeOutputPath(outside, "--out", options)).toThrow(/심볼릭 링크/);
+    expect(readdirSync(fakeRepo)).toEqual([]);
+  });
+
+  it("assertSafeOutputPath(LOW-1): data/aihub 안의 깨진 링크가 저장소 밖을 가리켜도 거부", () => {
+    const options = { repoRoot: fakeRepo };
+    const aihub = path.join(fakeRepo, "data", "aihub");
+    mkdirSync(aihub, { recursive: true });
+    const link = path.join(aihub, "o.json");
+    symlinkSync(path.join(tempRoot, "elsewhere", "target.json"), link);
+    expect(() => assertSafeOutputPath(link, "--out", options)).toThrow(CliUsageError);
+    expect(readdirSync(tempRoot).sort()).toEqual(["repo"]);
+  });
+
+  it("assertSafeOutputPath(LOW-1): 살아 있는 최종 링크도 거부", () => {
+    const target = path.join(tempRoot, "real.json");
+    writeFileSync(target, "{}");
+    const link = path.join(tempRoot, "live-link.json");
+    symlinkSync(target, link);
+    expect(() => assertSafeOutputPath(link, "--out", { repoRoot: fakeRepo })).toThrow(/심볼릭 링크/);
+  });
+
+  it("assertSafeOutputPath(LOW-1): 중간 디렉터리가 깨진 링크면 거부, 살아 있는 중간 링크는 허용", () => {
+    const brokenDir = path.join(tempRoot, "broken-dir");
+    symlinkSync(path.join(tempRoot, "missing-dir"), brokenDir);
+    expect(() => assertSafeOutputPath(path.join(brokenDir, "sub", "o.json"), "--out", { repoRoot: fakeRepo })).toThrow(
+      /깨진 심볼릭 링크/,
+    );
+    const liveTarget = path.join(tempRoot, "live-dir");
+    mkdirSync(liveTarget);
+    const liveDir = path.join(tempRoot, "live-dir-link");
+    symlinkSync(liveTarget, liveDir);
+    expect(() => assertSafeOutputPath(path.join(liveDir, "sub", "o.json"), "--out", { repoRoot: fakeRepo })).not.toThrow();
+  });
+
+  it("parseOutputEvalSet(LOW-2): 통과하면 데이터, 실패하면 경로·코드만 로그하고 null", () => {
+    const lines: string[] = [];
+    const valid = {
+      schemaVersion: "sp2-evalset-v1",
+      evalSetVersion: "v",
+      dataset: "AIHUB_71859",
+      corpusParserVersion: "sp1-v1",
+      generator: null,
+      queries: [],
+    };
+    expect(parseOutputEvalSet(valid, (m) => lines.push(m))).toEqual(valid);
+    expect(lines).toEqual([]);
+    expect(parseOutputEvalSet({ ...valid, queries: [{ queryId: "q bad" }] }, (m) => lines.push(m))).toBeNull();
+    expect(lines[0]).toMatch(/^\[ERROR\] OUTPUT_SCHEMA_INVALID: queries\.0\./);
   });
 
   it("assertDistinctPaths: 같은 파일이면 거부", () => {

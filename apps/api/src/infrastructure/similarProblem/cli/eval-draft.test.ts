@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EVAL_FIXTURE_CORPUS } from "../../../test-support/syntheticNormalizedItem";
+import { EVAL_FIXTURE_CORPUS, makeSyntheticItem } from "../../../test-support/syntheticNormalizedItem";
 import { evalSetSchema } from "../evaluation/evalSetSchema";
 import { parseEvalDraftArgs, resolveEvalDraftPaths, runEvalDraft, type EvalDraftCliOptions } from "./eval-draft";
 
@@ -141,6 +141,33 @@ describe("runEvalDraft", () => {
     const corpusCopy = path.join(tempRoot, "c.jsonl");
     writeFileSync(corpusCopy, readFileSync(EVAL_FIXTURE_CORPUS, "utf-8"));
     expect(runEvalDraft(options({ corpus: corpusCopy, out: corpusCopy }), silent).exitCode).toBe(1);
+  });
+
+  it("LOW-1: --out이 깨진 심볼릭 링크면 종료 코드 1, 링크 대상 미생성", () => {
+    const target = path.join(tempRoot, "target", "draft.json");
+    const link = path.join(tempRoot, "draft-link.json");
+    symlinkSync(target, link);
+    expect(runEvalDraft(options({ out: link }), silent).exitCode).toBe(1);
+    expect(existsSync(path.join(tempRoot, "target"))).toBe(false);
+  });
+
+  it("LOW-2: 출력이 evalSetSchema를 통과하지 못하면(queryId 형식) 종료 코드 3, 파일 없음", () => {
+    const corpusFile = path.join(tempRoot, "bad-corpus.jsonl");
+    const items = [
+      makeSyntheticItem({ itemId: "SYN BAD 1", codes: ["9수01-01"] }),
+      makeSyntheticItem({ itemId: "SYN_OK_2", codes: ["9수01-01"] }),
+      makeSyntheticItem({ itemId: "SYN_OK_3", codes: ["9수01-02"] }),
+      makeSyntheticItem({ itemId: "SYN_OK_4", codes: ["9수02-01"] }),
+    ];
+    writeFileSync(corpusFile, `${items.map((item) => JSON.stringify(item)).join("\n")}\n`);
+    const lines: string[] = [];
+    const out = path.join(tempRoot, "out", "draft.json");
+    const sheet = path.join(tempRoot, "out", "sheet.md");
+    const result = runEvalDraft(options({ corpus: corpusFile, out, sheet, size: 4, poolSize: 3 }), (m) => lines.push(m));
+    expect(result.exitCode).toBe(3);
+    expect(lines.some((line) => /OUTPUT_SCHEMA_INVALID: queries\.\d+\.queryId/.test(line))).toBe(true);
+    expect(lines.join("\n")).not.toContain("합성 문항");
+    expect(existsSync(path.join(tempRoot, "out"))).toBe(false);
   });
 
   it("resolveEvalDraftPaths는 상대경로를 기준 디렉터리로 해석", () => {
