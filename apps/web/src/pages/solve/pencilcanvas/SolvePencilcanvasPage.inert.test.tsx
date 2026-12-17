@@ -26,6 +26,19 @@ vi.mock("../../../shared/api/billingCheckout", async (importOriginal) => ({
   fetchCheckoutPreview: () => mockFetchPreview(),
 }));
 
+// NOTICE-1: 페이지가 `useAuth`로 사용자 id를 받는다 — 이 파일은 AuthProvider 없이 화면만 렌더링하므로 비로그인 값으로 대신한다
+// (고지 팝업 검증은 `app/legalNotice.integration.test.tsx`).
+vi.mock("../../../features/auth/useAuth", () => ({
+  useAuth: () => ({
+    status: "authenticated",
+    user: null,
+    holdPublicRedirect: false,
+    setHoldPublicRedirect: () => {},
+    isPasswordRecovery: false,
+    setIsPasswordRecovery: () => {},
+  }),
+}));
+
 function createMockContext() {
   return {
     fillStyle: "",

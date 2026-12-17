@@ -61,7 +61,8 @@ export function PanelDialog({
     }
     const card = overlayRef.current?.querySelector<HTMLElement>('[role="dialog"]');
     const firstEnabled = card?.querySelector<HTMLButtonElement>("button:not(:disabled)");
-    (firstEnabled ?? card)?.focus();
+    // 카드 아래쪽 버튼에 포커스해도 카드가 맨 아래로 스크롤된 채 열리지 않게 한다(NOTICE-1 사후 검수).
+    (firstEnabled ?? card)?.focus({ preventScroll: true });
   }, []);
 
   useEffect(() => {

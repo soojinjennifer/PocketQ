@@ -18,6 +18,9 @@ import { HistoryRow } from "../../features/learning-history/HistoryRow";
 import { ProfileHeaderCard } from "../../features/learning-history/ProfileHeaderCard";
 import { useProblemHistoryDetail } from "../../features/learning-history/useProblemHistoryDetail";
 import { useProblemHistoryList } from "../../features/learning-history/useProblemHistoryList";
+import { LegalNoticeBanner } from "../../features/notice/LegalNoticeBanner";
+import { LegalNoticeDialog } from "../../features/notice/LegalNoticeDialog";
+import { useLegalNotice } from "../../features/notice/useLegalNotice";
 import { bulkDeleteProblemHistory } from "../../shared/api/problemHistory";
 import { deriveWorkLineJudgments } from "../../shared/lib/solve/deriveWorkLineJudgments";
 import { AppHeader } from "../../shared/ui/app-header/AppHeader";
@@ -53,6 +56,8 @@ export function MyPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { signOut } = useAuthActions();
+  // NOTICE-1: 약관 개정 고지 팝업(미확인 1회)·배너(기간 안 항상). Solve에서 확인했으면 팝업은 뜨지 않는다.
+  const legalNotice = useLegalNotice(user?.id);
 
   const { status: listStatus, items, errorMessage: listError, reload } = useProblemHistoryList();
 
@@ -98,6 +103,17 @@ export function MyPage() {
   // Stage 5(§18.13): 오버레이를 닫을 때 포커스 복귀 대체 대상 — 연 행의 상세 버튼 → 목록 첫 행 → NavTabBar 현재 탭.
   // (열기 직전 포커스 요소가 남아 있으면 HistoryDetailPanel이 그쪽으로 먼저 돌려준다.)
   const headerRef = useRef<HTMLElement>(null);
+  // 고지 팝업을 닫으면(확인했어요) 포커스가 body로 빠지지 않게 헤더의 현재 탭("마이페이지")으로 돌려준다(Figma 없음, 사후 검수 지적).
+  const wasLegalNoticeOpenRef = useRef(false);
+  useEffect(() => {
+    if (legalNotice.dialog) {
+      wasLegalNoticeOpenRef.current = true;
+      return;
+    }
+    if (!wasLegalNoticeOpenRef.current) return;
+    wasLegalNoticeOpenRef.current = false;
+    headerRef.current?.querySelector<HTMLElement>('button[aria-pressed="true"]')?.focus();
+  }, [legalNotice.dialog]);
   const listRef = useRef<HTMLElement>(null);
   const lastOpenedIdRef = useRef<string | null>(null);
   const visibleIdsRef = useRef<string[]>([]);
@@ -192,14 +208,18 @@ export function MyPage() {
   const grade = getUserGrade(user);
   const gradeLabel = GRADE_OPTIONS.find((option) => option.value === grade)?.label ?? null;
   const profileSubtitle = [gradeLabel, user?.email].filter(Boolean).join(" · ");
+  // 다시 보기 오버레이·고지 팝업이 열린 동안 배경(header·main)은 inert.
+  const isBackgroundInert = selectedProblemId !== null || legalNotice.dialog !== null;
 
   return (
     <div className="bg-bg-canvas min-h-dvh">
       {/* 오버레이가 열린 동안 배경(header·main)은 inert — Tab·VoiceOver가 대화상자 밖으로 나가지 않는다(§18.13, JS 트랩 없음). */}
       {/* 결제 Phase 2: 헤더는 설정·구독 신청 화면과 공유(`AppHeader`), 오른쪽 위에 설정 버튼(Figma 488:4, Q-O11 항상 노출). */}
-      <AppHeader ref={headerRef} inert={selectedProblemId !== null} activeId="mypage" trailing={<SettingsButton />} />
+      <AppHeader ref={headerRef} inert={isBackgroundInert} activeId="mypage" trailing={<SettingsButton />} />
 
-      <main inert={selectedProblemId !== null} className="mx-auto flex w-full max-w-[760px] flex-col gap-4 px-6 pb-10">
+      <main inert={isBackgroundInert} className="mx-auto flex w-full max-w-[760px] flex-col gap-4 px-6 pb-10">
+        {/* NOTICE-1: 약관 개정 고지 배너(닫기 없음) — 결제 안내 배너보다 위(DN-9). */}
+        {legalNotice.banner ? <LegalNoticeBanner active={legalNotice.banner} /> : null}
         {/* 결제 Phase 1: 무료 운영·체험 안내(서버 문구, 안내할 것이 없으면 렌더링 없음). */}
         <BillingNoticeBanner />
         <ProfileHeaderCard
@@ -418,6 +438,10 @@ export function MyPage() {
           cancelLabel="취소"
           onCancel={() => setIsDeleteConfirmOpen(false)}
         />
+      ) : null}
+
+      {legalNotice.dialog ? (
+        <LegalNoticeDialog active={legalNotice.dialog} onAcknowledge={legalNotice.acknowledge} />
       ) : null}
 
       {deleteErrorMessage ? (

@@ -6,8 +6,11 @@ import {
   HandwritingCanvas,
   type HandwritingCanvasHandle,
 } from "../../../features/drawing-canvas/HandwritingCanvas";
+import { useAuth } from "../../../features/auth/useAuth";
 import { SubscriptionRequiredModal } from "../../../features/billing/SubscriptionRequiredModal";
 import { PenRail } from "../../../features/drawing-canvas/PenRail";
+import { LegalNoticeDialog } from "../../../features/notice/LegalNoticeDialog";
+import { useLegalNotice } from "../../../features/notice/useLegalNotice";
 import { SolveScroll } from "../../../features/drawing-canvas/SolveScroll";
 import type { PhotoUploadErrorKind } from "../../../features/problem-input/preparePhotoForUpload";
 import { usePhotoUpload } from "../../../features/problem-input/usePhotoUpload";
@@ -88,6 +91,8 @@ export function SolvePencilcanvasPage() {
 
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
+  const legalNotice = useLegalNotice(user?.id);
   const {
     capturedImage,
     clearCapturedImage,
@@ -383,6 +388,9 @@ export function SolvePencilcanvasPage() {
       cancelLabel="인식취소"
       onCancel={cancelRecognition}
     />
+  ) : legalNotice.dialog ? (
+    // NOTICE-1: 약관 개정 고지는 우선순위가 가장 낮다 — 인식·오류·402 팝업이 닫힌 뒤에 뜬다.
+    <LegalNoticeDialog active={legalNotice.dialog} onAcknowledge={legalNotice.acknowledge} />
   ) : null;
 
   return (

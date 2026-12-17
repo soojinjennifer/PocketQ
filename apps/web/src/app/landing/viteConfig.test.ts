@@ -51,10 +51,19 @@ describe("vite 멀티 페이지 설정(랜딩 /home.html)", () => {
 
   it("VitePWA workbox 옵션이 정적 HTML(home·privacy·terms)을 precache에서 뺀다(항상 네트워크에서 새로 받음)", () => {
     const workbox = resolveWorkboxOptions();
-    expect(STATIC_HTML_PAGES).toEqual(["home.html", "privacy.html", "terms.html"]);
-    expect(workbox.globIgnores).toEqual(
-      expect.arrayContaining(["home.html", "privacy.html", "terms.html"]),
-    );
+    const pages = [
+      "home.html",
+      "privacy.html",
+      "terms.html",
+      "terms-v1.1.html",
+      "terms-v1.2.html",
+      "terms-v1.2-changes.html",
+      "privacy-v1.0.html",
+      "privacy-v1.1.html",
+      "privacy-v1.1-changes.html",
+    ];
+    expect(STATIC_HTML_PAGES).toEqual(pages);
+    expect(workbox.globIgnores).toEqual(expect.arrayContaining(pages));
   });
 
   it.each([
@@ -66,6 +75,14 @@ describe("vite 멀티 페이지 설정(랜딩 /home.html)", () => {
     ["/privacy.html?v=2", true],
     ["/terms.html", true],
     ["/terms.html#section-3", true],
+    ["/terms-v1.1.html", true],
+    ["/terms-v1.2.html#refund", true],
+    ["/terms-v1.2-changes.html", true],
+    ["/privacy-v1.0.html", true],
+    ["/privacy-v1.1.html?x=1", true],
+    ["/privacy-v1.1-changes.html", true],
+    ["/terms-v1.2-changesx.html", false],
+    ["/terms-latest.html", false],
     ["/privacy", false],
     ["/terms.htmlx", false],
     ["/legal/terms.html", false],

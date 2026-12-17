@@ -15,16 +15,28 @@ export const BUILD_INPUT = {
 };
 
 /**
- * SW가 건드리지 않는 정적 HTML 문서. 랜딩(`home.html`)과, 오너가 `public/`에 올리는 법적 고지 두 페이지(Round 2 F).
+ * SW가 건드리지 않는 정적 HTML 문서. 랜딩(`home.html`)과, 오너가 `public/`에 올리는 법적 고지 페이지(Round 2 F).
+ * NOTICE-1(2026-12): 약관·처리방침 보관본(`-v{버전}`)·개정본 초안·비교 페이지(`-v{버전}-changes`)를 더했다.
  * precache에서 빼서 배포 뒤에도 항상 네트워크에서 새로 받는다.
  */
-export const STATIC_HTML_PAGES = ["home.html", "privacy.html", "terms.html"] as const;
+export const STATIC_HTML_PAGES = [
+  "home.html",
+  "privacy.html",
+  "terms.html",
+  "terms-v1.1.html",
+  "terms-v1.2.html",
+  "terms-v1.2-changes.html",
+  "privacy-v1.0.html",
+  "privacy-v1.1.html",
+  "privacy-v1.1-changes.html",
+] as const;
 
 /**
  * SW의 SPA 내비게이션 fallback(`index.html`)이 정적 문서를 가로채지 않게 한다. workbox는 pathname+search로
- * 비교하므로 `/home.html?ref=kakao` 같은 쿼리·해시도 막아야 한다(Stage QA M-QA-1).
+ * 비교하므로 `/home.html?ref=kakao` 같은 쿼리·해시도 막아야 한다(Stage QA M-QA-1). 약관·처리방침은 버전 사본
+ * (`/terms-v1.1.html`)과 비교 페이지(`/terms-v1.2-changes.html`)도 막는다(NOTICE-1).
  */
-export const NAVIGATE_FALLBACK_DENYLIST = [/^\/(?:home|privacy|terms)\.html(?:[?#]|$)/];
+export const NAVIGATE_FALLBACK_DENYLIST = [/^\/(?:home|(?:privacy|terms)(?:-v\d+\.\d+(?:-changes)?)?)\.html(?:[?#]|$)/];
 
 /**
  * SW workbox 옵션. 테스트(`src/app/landing/viteConfig.test.ts`)가 VitePWA에 실제로 넘어가는 값을 검증한다.

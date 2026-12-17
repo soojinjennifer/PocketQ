@@ -1,5 +1,6 @@
 import { useAuthActions } from "../../features/auth/useAuthActions";
 import { BillingSettingsSections } from "../../features/billing/BillingSettingsSections";
+import { LegalNoticeSettingsRow } from "../../features/notice/LegalNoticeSettingsRow";
 import { MenuRow } from "../../shared/ui/menu-row/MenuRow";
 import { AppPageShell } from "../../shared/ui/page-shell/AppPageShell";
 import { PAGE_STACK } from "../../shared/ui/page-shell/layoutStyles";
@@ -20,6 +21,8 @@ export function SettingsPage() {
         <BillingSettingsSections
           accountSection={
             <SettingsSection title="계정">
+              {/* NOTICE-1(Figma 595:1571): 개정 안내 행은 계정 카드의 첫 행(노출 시작 전에는 렌더링 없음). */}
+              <LegalNoticeSettingsRow />
               <MenuRow label="이용약관" href="/terms.html" />
               <MenuRow label="개인정보처리방침" href="/privacy.html" />
               <MenuRow label="로그아웃" onClick={() => void signOut()} />
