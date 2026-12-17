@@ -17,6 +17,10 @@
     "exam:ingest-gold-set": "tsx --env-file=.env src/infrastructure/examCalibration/cli/ingest-gold-set.ts",
     "exam:validate-features": "tsx src/infrastructure/examCalibration/cli/validate-exam-features.ts",
     "similar:normalize": "tsx src/infrastructure/similarProblem/cli/normalize-aihub-items.ts",
+    "similar:eval-draft": "tsx src/infrastructure/similarProblem/cli/eval-draft.ts",
+    "similar:eval-validate": "tsx src/infrastructure/similarProblem/cli/eval-validate.ts",
+    "similar:baseline": "tsx src/infrastructure/similarProblem/cli/baseline.ts",
+    "similar:score": "tsx src/infrastructure/similarProblem/cli/score.ts",
     "exam:calibrate-families": "tsx --env-file=.env src/infrastructure/examCalibration/cli/calibrate-problem-families.ts"
   },
   "dependencies": {

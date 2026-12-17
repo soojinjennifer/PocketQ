@@ -757,6 +757,22 @@ GPU 없이 진행하는 유사 문제 DB 트랙(`Prompt/13. Similar Problem DB.m
 - **이월 항목(LOW)**: fixture 파일명을 itemId와 일치시키기, JSDoc의 실제 성취기준 문구를 합성 예시로 교체, `retrievedAt: "UNKNOWN"`을 SP-3 DB 적재 전 실제 날짜로 교체, `main()`의 INIT_CWD 경로 처리 자동 테스트, `raw_data_info` 누락 시 플래그 없음.
 - **다음 단계**: SP-2 평가셋·채점 도구(크레딧 불필요). 미결정: AI Hub 텍스트 외부 AI 전송 허용 여부, 평가셋 라벨링 담당.
 
+### 3.43 유사 문제 DB SP-2 — 평가셋·채점 도구 (2026-12-17, stage-qa PASS)
+
+- 지시서: `Prompt/13. Similar Problem DB.md` SP-2. 크레딧·외부 AI·DB 쓰기·새 의존성 없음.
+- 사전 작업: SP-1 CLI를 실데이터(`soojinjennifer/ProblemDB` 저장소의 AI Hub 71859 라벨링 zip, 중1~고1)로 실행 — 10,228 파일 → 10,226 정규화, 실패 2(라벨 정보 없는 원본). 결과는 git 무시 `data/aihub/71859/`.
+- 코드: `apps/api/src/infrastructure/similarProblem/evaluation/` (prng, corpus, evalSetSchema, validateEvalSet, runFileSchema, metrics, scoreRun, evalDraft, labelingSheet, baselines/standardMatch, baselines/lexicalTfidf), `cli/` (evalCliShared, eval-draft, eval-validate, baseline, score), 합성 fixture `__fixtures__/eval-synthetic/`, 테스트 헬퍼 `src/test-support/syntheticNormalizedItem.ts`.
+- 스크립트: `similar:eval-draft`, `similar:eval-validate`, `similar:baseline`(standard-match / lexical 문자 2·3-gram TF-IDF, `--restrict-area`), `similar:score`.
+- 평가셋: 관련도 2(같은 개념)/1(같은 단원)/0. 초안은 학년×유형 균등 층화, 시드 결정적, 후보 풀 30(같은 코드 18 / 같은 영역 9 / 다른 영역 3), 라벨링 시트(Markdown, 후보 사유 블라인드).
+- 지표: Recall@5/10, nDCG@5/10(gain 2^rel−1), MRR@10, Top-1 코드/영역 일치, Hit@5(rel≥1), 학년·유형·난이도 슬라이스, 오검색표. 손계산 fixture + QA의 독립 Python 재구현(300 쿼리)과 불일치 0.
+- 출력 경계: 저장소 안이면 `data/aihub/` 아래만 허용(심볼릭 링크·경로 우회 차단), 리포트에 문항 텍스트 없음.
+- 검증: typecheck/lint/test/build PASS (api 94 files / 1328 tests, +142), Stage 1–3.5 검증 CLI 3종 PASS.
+- 실데이터 스모크: 초안 100문항(중1 26·중2 24·중3 24·고1 26, 객관식 50·주관식 50, 코드 84종) 약 2초, 베이스라인 3종 각 2~3초, 채점 `NOT_VERIFIED_NO_LABELS`.
+- NOT VERIFIED: 실데이터 점수(라벨링 담당 미정), 초등 데이터 없음.
+- 이월 LOW: (1) 깨진(dangling) 심볼릭 링크로 출력 경계 우회 가능 — `evalCliShared.ts`에서 lstat 거부 필요, (2) eval-draft가 출력에 `evalSetSchema.parse`를 하지 않음, (3) 저장소 밖 출력 허용(D3) 오너 확인, (4) 라벨이 후보 풀 안에만 붙는 풀링 편향 — SP-3 전 풀 보강 검토, (5) SHORT_STEM 임계값 재조정은 라벨 후.
+- 오너 결정 대기: 라벨링 담당(D1), dev/test 분할, 라벨 입력 방식, OpenAI 크레딧(SP-3).
+- 다음 단계: SP-3 (임베딩·로컬 pgvector, 크레딧 필요) — 자동 시작하지 않음.
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

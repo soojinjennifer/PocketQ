@@ -1,0 +1,126 @@
+{
+  "schemaVersion": "sp2-evalset-v1",
+  "evalSetVersion": "sp2-synthetic-gold-v1",
+  "dataset": "AIHUB_71859",
+  "corpusParserVersion": "sp1-v1",
+  "generator": null,
+  "queries": [
+    {
+      "queryId": "q1",
+      "itemId": "SYN_EVAL_0001",
+      "split": "dev",
+      "notes": "합성 손계산 Q1",
+      "labeler": "synthetic-labeler",
+      "labeledAt": "2026-12-17",
+      "candidates": [
+        {
+          "itemId": "SYN_EVAL_0002",
+          "reason": "SAME_STANDARD_CODE"
+        },
+        {
+          "itemId": "SYN_EVAL_0003",
+          "reason": "SAME_STANDARD_CODE"
+        },
+        {
+          "itemId": "SYN_EVAL_0004",
+          "reason": "SAME_AREA_KEY"
+        },
+        {
+          "itemId": "SYN_EVAL_0005",
+          "reason": "SAME_AREA_KEY"
+        },
+        {
+          "itemId": "SYN_EVAL_0009",
+          "reason": "CROSS_AREA_DISTRACTOR"
+        }
+      ],
+      "labels": [
+        {
+          "itemId": "SYN_EVAL_0002",
+          "relevance": 2
+        },
+        {
+          "itemId": "SYN_EVAL_0003",
+          "relevance": 2
+        },
+        {
+          "itemId": "SYN_EVAL_0004",
+          "relevance": 1
+        },
+        {
+          "itemId": "SYN_EVAL_0005",
+          "relevance": 0
+        }
+      ]
+    },
+    {
+      "queryId": "q2",
+      "itemId": "SYN_EVAL_0009",
+      "labeler": "synthetic-labeler",
+      "labeledAt": "2026-12-17",
+      "labels": [
+        {
+          "itemId": "SYN_EVAL_0010",
+          "relevance": 1
+        },
+        {
+          "itemId": "SYN_EVAL_0001",
+          "relevance": 0
+        }
+      ]
+    },
+    {
+      "queryId": "q3",
+      "itemId": "SYN_EVAL_0006",
+      "labeler": "synthetic-labeler",
+      "labeledAt": "2026-12-17",
+      "labels": [
+        {
+          "itemId": "SYN_EVAL_0007",
+          "relevance": 2
+        }
+      ]
+    },
+    {
+      "queryId": "q4",
+      "itemId": "SYN_EVAL_0010",
+      "split": "test",
+      "labeler": "synthetic-labeler",
+      "labeledAt": "2026-12-17",
+      "labels": [
+        {
+          "itemId": "SYN_EVAL_0012",
+          "relevance": 2
+        }
+      ]
+    },
+    {
+      "queryId": "q5",
+      "itemId": "SYN_EVAL_0004",
+      "labeler": null,
+      "labeledAt": null,
+      "labels": [
+        {
+          "itemId": "SYN_EVAL_0005",
+          "relevance": 2
+        }
+      ]
+    },
+    {
+      "queryId": "q6",
+      "itemId": "SYN_EVAL_0003",
+      "labeler": "synthetic-labeler",
+      "labeledAt": "2026-12-17",
+      "labels": [
+        {
+          "itemId": "SYN_EVAL_0002",
+          "relevance": 0
+        },
+        {
+          "itemId": "SYN_EVAL_0009",
+          "relevance": 0
+        }
+      ]
+    }
+  ]
+}

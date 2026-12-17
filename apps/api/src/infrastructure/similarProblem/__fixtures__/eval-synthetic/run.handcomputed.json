@@ -1,0 +1,80 @@
+{
+  "runFormatVersion": "sp2-run-v1",
+  "runId": "synthetic-handcomputed",
+  "description": "synthetic run for hand-computed metric checks",
+  "corpusParserVersion": "sp1-v1",
+  "params": {
+    "method": "hand",
+    "depth": 6,
+    "restrictArea": false
+  },
+  "results": [
+    {
+      "queryId": "q1",
+      "ranked": [
+        {
+          "itemId": "SYN_EVAL_0006"
+        },
+        {
+          "itemId": "SYN_EVAL_0002"
+        },
+        {
+          "itemId": "SYN_EVAL_0004"
+        },
+        {
+          "itemId": "SYN_EVAL_0005"
+        },
+        {
+          "itemId": "SYN_EVAL_0007"
+        },
+        {
+          "itemId": "SYN_EVAL_0003"
+        }
+      ]
+    },
+    {
+      "queryId": "q2",
+      "ranked": [
+        {
+          "itemId": "SYN_EVAL_0001"
+        },
+        {
+          "itemId": "SYN_EVAL_0002"
+        }
+      ]
+    },
+    {
+      "queryId": "q4",
+      "ranked": [
+        {
+          "itemId": "SYN_EVAL_0012",
+          "score": 0.9
+        }
+      ]
+    },
+    {
+      "queryId": "q5",
+      "ranked": [
+        {
+          "itemId": "SYN_EVAL_0016"
+        }
+      ]
+    },
+    {
+      "queryId": "q6",
+      "ranked": [
+        {
+          "itemId": "SYN_EVAL_0004"
+        }
+      ]
+    },
+    {
+      "queryId": "q-not-in-set",
+      "ranked": [
+        {
+          "itemId": "SYN_EVAL_0001"
+        }
+      ]
+    }
+  ]
+}
