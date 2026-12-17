@@ -148,7 +148,11 @@ describe("useAuthActions", () => {
           age14_confirmed_at: "2026-10-26T09:00:00.000Z",
           terms_agreed_at: "2026-10-26T09:00:00.000Z",
           privacy_agreed_at: "2026-10-26T09:00:00.000Z",
-          consent_policy_version: "2026-10-29",
+          consent_policy_version: "2026-12-30",
+          age_band: "14_plus",
+          consent_history: [
+            { version: "2026-12-30", agreed_at: "2026-10-26T09:00:00.000Z", age_band: "14_plus", source: "register" },
+          ],
         },
       },
     });

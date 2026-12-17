@@ -1,13 +1,14 @@
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../features/auth/AuthProvider";
 import { deleteUnconsentedAccount } from "../shared/api/deleteUnconsentedAccount";
 import { supabase } from "../shared/lib/supabase/client";
 import {
   CONSENTED_METADATA,
   createFakeSession,
+  createPreRevisionSession,
   createUnconsentedSession,
   type AuthStateListener,
 } from "../test/supabaseTestUtils";
@@ -102,9 +103,9 @@ function renderApp(initialEntries: string[]) {
 }
 
 function tickAllConsents() {
-  fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 만 14세 이상입니다" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다" }));
+  fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다 (v1.2)" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다 (v1.1)" }));
 }
 
 function consentedVersionOf(session: Session): Session {
@@ -205,13 +206,13 @@ describe("가입 동의 게이트 — 라우터 통합", () => {
     expect(screen.queryByRole("button", { name: "문제 인식하기" })).not.toBeInTheDocument();
   });
 
-  it("4. '다른 계정으로 로그인'을 누르면 /login에 도착한다", async () => {
+  it("4. '동의하지 않고 나가기'를 누르면 로그아웃 뒤 /login에 도착한다(기존 '다른 계정으로 로그인'과 같은 동작)", async () => {
     startWith(createUnconsentedSession({ user_metadata: { grade: "M2" } }));
 
     const router = renderApp(["/mypage"]);
     await screen.findByRole("heading", { name: GATE_HEADING });
 
-    fireEvent.click(screen.getByRole("button", { name: "다른 계정으로 로그인" }));
+    fireEvent.click(screen.getByRole("button", { name: "동의하지 않고 나가기" }));
 
     expect(await screen.findByRole("button", { name: "이메일로 계속하기" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/login");
@@ -251,7 +252,7 @@ describe("가입 동의 게이트 — 라우터 통합", () => {
     const router = renderApp(["/solve/pencilcanvas"]);
     await screen.findByRole("heading", { name: GATE_HEADING });
 
-    fireEvent.click(screen.getByRole("button", { name: "만 14세 미만이에요" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^만 14세 미만이에요/ }));
     fireEvent.click(screen.getByRole("button", { name: "삭제하고 나가기" }));
 
     expect(await screen.findByRole("button", { name: "이메일로 계속하기" })).toBeInTheDocument();
@@ -262,5 +263,187 @@ describe("가입 동의 게이트 — 라우터 통합", () => {
     expect(deleteUnconsentedAccount).toHaveBeenCalledTimes(1);
     expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
     expect(supabase.auth.updateUser).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * AUTH-12 재동의 — 실제 라우터 통합. 시각은 가짜 시계(`Date`만)로 고정한다. 구버전(2026-10-29) 동의 사용자는 2026-12-30 00:00:00 KST
+ * 정각부터 모든 보호 경로에서 재동의 게이트를 보고, 1초 전에는 보지 않는다.
+ */
+describe("재동의 게이트(AUTH-12) — 라우터 통합", () => {
+  const RECONSENT_HEADING = "이용약관과 개인정보처리방침이 바뀌었어요";
+  const CUTOVER = new Date("2026-12-30T00:00:00+09:00");
+  const ONE_SECOND_BEFORE = new Date("2026-12-29T23:59:59+09:00");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(CUTOVER);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function oldVersionSession(): Session {
+    return createPreRevisionSession({ id: "old-user", user_metadata: { grade: "M2", nickname: "새싹" } });
+  }
+
+  /** 로그인 폼으로 로그인한다. `signInWithPassword`가 SIGNED_IN을 보낸다. */
+  function signInWith(session: Session) {
+    startWith(null);
+    vi.mocked(supabase.auth.signInWithPassword).mockImplementation(() => {
+      emitAuthChange("SIGNED_IN", session);
+      return Promise.resolve({ data: { user: session.user, session }, error: null } as Awaited<
+        ReturnType<typeof supabase.auth.signInWithPassword>
+      >);
+    });
+  }
+
+  async function logInWithEmail() {
+    await waitFor(() => expect(screen.getByLabelText("이메일")).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "student@example.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "correct-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "이메일로 계속하기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "계속하기" }));
+  }
+
+  /** Supabase처럼 `data`를 최상위 키 단위로 합쳐 저장하고 USER_UPDATED를 보낸다. */
+  function mergeOnUpdate(session: Session) {
+    vi.mocked(supabase.auth.updateUser).mockImplementation((attributes) => {
+      const updated: Session = {
+        ...session,
+        user: { ...session.user, user_metadata: { ...session.user.user_metadata, ...(attributes.data ?? {}) } },
+      };
+      emitAuthChange("USER_UPDATED", updated);
+      return Promise.resolve({ data: { user: updated.user }, error: null } as Awaited<
+        ReturnType<typeof supabase.auth.updateUser>
+      >);
+    });
+  }
+
+  it("R1. 12/30 00:00:00 KST 구버전 사용자: 로그인 → /solve 재동의 게이트 → 동의 → 같은 /solve, 이력 보존, 재진입 시 게이트 없음", async () => {
+    const session = oldVersionSession();
+    signInWith(session);
+    mergeOnUpdate(session);
+
+    const router = renderApp(["/login"]);
+    await logInWithEmail();
+
+    expect(await screen.findByRole("heading", { name: RECONSENT_HEADING })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/solve/pencilcanvas");
+    expect(screen.queryByRole("button", { name: "문제 인식하기" })).not.toBeInTheDocument();
+
+    tickAllConsents();
+    fireEvent.click(screen.getByRole("button", { name: "동의하고 계속하기" }));
+
+    expect(await screen.findByRole("button", { name: "문제 인식하기" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/solve/pencilcanvas");
+    expect(screen.queryByRole("heading", { name: RECONSENT_HEADING })).not.toBeInTheDocument();
+
+    const [attributes] = vi.mocked(supabase.auth.updateUser).mock.calls[0] ?? [];
+    const data = (attributes?.data ?? {}) as Record<string, unknown>;
+    expect(data["consent_policy_version"]).toBe("2026-12-30");
+    expect(data["consent_history"]).toEqual([
+      { version: "2026-10-29", agreed_at: "2026-11-01T00:00:00.000Z", age_band: "14_plus", source: "migrated" },
+      { version: "2026-12-30", agreed_at: CUTOVER.toISOString(), age_band: "14_plus", source: "reconsent" },
+    ]);
+
+    // 다른 보호 화면으로 갔다가 돌아와도 게이트는 다시 나오지 않는다.
+    await act(async () => {
+      await router.navigate("/mypage");
+    });
+    expect(await screen.findByRole("button", { name: "학년 변경" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: RECONSENT_HEADING })).not.toBeInTheDocument();
+    await act(async () => {
+      await router.navigate("/solve/pencilcanvas");
+    });
+    expect(await screen.findByRole("button", { name: "문제 인식하기" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: RECONSENT_HEADING })).not.toBeInTheDocument();
+    expect(supabase.auth.updateUser).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["/solve/pencilcanvas", "/mypage", "/grade-setup", "/camera"])(
+    "R2. 시행 시각부터 구버전 사용자는 %s에서도 같은 경로에서 재동의 게이트를 본다",
+    async (path) => {
+      startWith(oldVersionSession());
+
+      const router = renderApp([path]);
+
+      expect(await screen.findByRole("heading", { name: RECONSENT_HEADING })).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(path);
+    },
+  );
+
+  it("R3. 12/29 23:59:59 KST에는 구버전 사용자도 게이트 없이 원래 화면을 본다", async () => {
+    vi.setSystemTime(ONE_SECOND_BEFORE);
+    startWith(oldVersionSession());
+
+    renderApp(["/solve/pencilcanvas"]);
+
+    expect(await screen.findByRole("button", { name: "문제 인식하기" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: RECONSENT_HEADING })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: GATE_HEADING })).not.toBeInTheDocument();
+  });
+
+  it.each(["/solve/pencilcanvas", "/mypage"])(
+    "R4. 이 배포 뒤 동의한 사용자(버전 2026-12-30)는 시행 시각에 %s에서 게이트를 보지 않는다",
+    async (path) => {
+      startWith(createFakeSession({ user_metadata: { grade: "M2", nickname: "새싹" } }));
+
+      renderApp([path]);
+
+      if (path === "/mypage") {
+        expect(await screen.findByRole("button", { name: "학년 변경" })).toBeInTheDocument();
+      } else {
+        expect(await screen.findByRole("button", { name: "문제 인식하기" })).toBeInTheDocument();
+      }
+      expect(screen.queryByRole("heading", { name: RECONSENT_HEADING })).not.toBeInTheDocument();
+    },
+  );
+
+  it("R5. 동의 기록이 없는 사용자는 시행 뒤에도 재동의가 아니라 최초 동의 게이트를 본다", async () => {
+    startWith(createUnconsentedSession({ user_metadata: { grade: "M2" } }));
+
+    renderApp(["/solve/pencilcanvas"]);
+
+    expect(await screen.findByRole("heading", { name: GATE_HEADING })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: RECONSENT_HEADING })).not.toBeInTheDocument();
+  });
+
+  it("R6. '동의하지 않아요' → 계정 삭제 → 삭제 API, 로컬 로그아웃 뒤 /login", async () => {
+    startWith(oldVersionSession());
+    vi.mocked(deleteUnconsentedAccount).mockResolvedValue("deleted");
+
+    const router = renderApp(["/solve/pencilcanvas"]);
+    await screen.findByRole("heading", { name: RECONSENT_HEADING });
+
+    fireEvent.click(screen.getByRole("button", { name: "동의하지 않아요" }));
+    fireEvent.click(screen.getByRole("button", { name: "계정 삭제" }));
+
+    expect(await screen.findByRole("button", { name: "이메일로 계속하기" })).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(deleteUnconsentedAccount).toHaveBeenCalledTimes(1);
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(supabase.auth.updateUser).not.toHaveBeenCalled();
+  });
+
+  it("R7. '동의하지 않아요' → 로그아웃 → /login, 다시 로그인하면 재동의 게이트가 다시 나온다", async () => {
+    const session = oldVersionSession();
+    signInWith(session);
+
+    const router = renderApp(["/login"]);
+    await logInWithEmail();
+    await screen.findByRole("heading", { name: RECONSENT_HEADING });
+
+    fireEvent.click(screen.getByRole("button", { name: "동의하지 않아요" }));
+    fireEvent.click(screen.getByRole("button", { name: "로그아웃" }));
+
+    expect(await screen.findByRole("button", { name: "이메일로 계속하기" })).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(deleteUnconsentedAccount).not.toHaveBeenCalled();
+    expect(supabase.auth.updateUser).not.toHaveBeenCalled();
+
+    await logInWithEmail();
+    expect(await screen.findByRole("heading", { name: RECONSENT_HEADING })).toBeInTheDocument();
   });
 });

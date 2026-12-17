@@ -23,16 +23,32 @@ const { env } = await import("../../config/env");
 const { FakeLLMAdapter } = await import("../../infrastructure/ai/fake-adapter");
 
 const AUTH_HEADER = { Authorization: "Bearer valid-token" };
+/** 최신 버전(`2026-12-30`)에 동의한 계정 — 시행 전후 어느 시각에도 409. */
 const CONSENTED_METADATA = {
   nickname: "새싹",
-  age14_confirmed_at: "2026-10-26T00:00:00.000Z",
-  terms_agreed_at: "2026-10-26T00:00:00.000Z",
-  privacy_agreed_at: "2026-10-26T00:00:00.000Z",
-  consent_policy_version: "2026-10-26",
+  age14_confirmed_at: "2026-12-22T09:00:00.000Z",
+  terms_agreed_at: "2026-12-22T09:00:00.000Z",
+  privacy_agreed_at: "2026-12-22T09:00:00.000Z",
+  consent_policy_version: "2026-12-30",
+};
+/** 시행 전 버전(`2026-10-29`)에 동의한 기존 회원(AUTH-12 재동의 대상). */
+const OLD_VERSION_METADATA = {
+  ...CONSENTED_METADATA,
+  age14_confirmed_at: "2026-11-01T00:00:00.000Z",
+  terms_agreed_at: "2026-11-01T00:00:00.000Z",
+  privacy_agreed_at: "2026-11-01T00:00:00.000Z",
+  consent_policy_version: "2026-10-29",
 };
 
-function createTestApp() {
-  return createApp(new FakeLLMAdapter());
+/** 2026-12-30 00:00:00 KST(시행 시각)와 그 1초 전·1ms 전. */
+const CUTOVER = new Date("2026-12-29T15:00:00.000Z");
+const ONE_SECOND_BEFORE_CUTOVER = new Date("2026-12-29T14:59:59.000Z");
+const ONE_MS_BEFORE_CUTOVER = new Date("2026-12-29T14:59:59.999Z");
+/** 기본 판정 시각 — 시행 뒤. 실제 시계에 기대지 않는다. */
+const DEFAULT_NOW = new Date("2027-01-05T00:00:00.000Z");
+
+function createTestApp(now: Date = DEFAULT_NOW) {
+  return createApp(new FakeLLMAdapter(), undefined, { accountClock: () => now });
 }
 
 function storedUser(userMetadata: Record<string, unknown>, id = "user-1") {
@@ -76,7 +92,7 @@ describe("DELETE /api/account/unconsented", () => {
     expect(deleteUserMock).toHaveBeenCalledWith("user-1");
   });
 
-  it("동의 기록이 모두 있는 계정은 409이고 deleteUser를 호출하지 않는다", async () => {
+  it("최신 버전 동의 기록이 있는 계정은 409이고 deleteUser를 호출하지 않는다", async () => {
     getUserByIdMock.mockResolvedValue(storedUser(CONSENTED_METADATA));
 
     const res = await request(createTestApp()).delete("/api/account/unconsented").set(AUTH_HEADER);
@@ -101,6 +117,69 @@ describe("DELETE /api/account/unconsented", () => {
 
     expect(res.status).toBe(204);
     expect(deleteUserMock).toHaveBeenCalledWith("user-1");
+  });
+
+  describe("구버전 동의 계정(AUTH-12, 시행 시각 2026-12-30 00:00 KST 기준)", () => {
+    it.each([
+      ["시행 1초 전", ONE_SECOND_BEFORE_CUTOVER],
+      ["시행 1ms 전", ONE_MS_BEFORE_CUTOVER],
+    ])("%s에는 2026-10-29 버전이 아직 최신이라 409이고 지우지 않는다", async (_label, now) => {
+      getUserByIdMock.mockResolvedValue(storedUser(OLD_VERSION_METADATA));
+
+      const res = await request(createTestApp(now)).delete("/api/account/unconsented").set(AUTH_HEADER);
+
+      expect(res.status).toBe(409);
+      expect(deleteUserMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["시행 시각 정각", CUTOVER],
+      ["시행 뒤", DEFAULT_NOW],
+    ])("%s부터 2026-10-29 버전 계정은 재동의 대상이라 삭제한다(204)", async (_label, now) => {
+      getUserByIdMock.mockResolvedValue(storedUser(OLD_VERSION_METADATA));
+
+      const res = await request(createTestApp(now)).delete("/api/account/unconsented").set(AUTH_HEADER);
+
+      expect(res.status).toBe(204);
+      expect(deleteUserMock).toHaveBeenCalledWith("user-1");
+    });
+
+    it("2026-10-26 버전(초기 배포분) 계정은 시행 1초 전 409, 시행 시각 정각부터 204", async () => {
+      const metadata = { ...OLD_VERSION_METADATA, consent_policy_version: "2026-10-26" };
+      getUserByIdMock.mockResolvedValue(storedUser(metadata));
+
+      const before = await request(createTestApp(ONE_SECOND_BEFORE_CUTOVER))
+        .delete("/api/account/unconsented")
+        .set(AUTH_HEADER);
+      expect(before.status).toBe(409);
+      expect(deleteUserMock).not.toHaveBeenCalled();
+
+      const at = await request(createTestApp(CUTOVER)).delete("/api/account/unconsented").set(AUTH_HEADER);
+      expect(at.status).toBe(204);
+      expect(deleteUserMock).toHaveBeenCalledWith("user-1");
+    });
+
+    it.each([ONE_SECOND_BEFORE_CUTOVER, CUTOVER])("2026-12-30 버전 동의 계정은 %s에도 409다", async (now) => {
+      getUserByIdMock.mockResolvedValue(storedUser(CONSENTED_METADATA));
+
+      const res = await request(createTestApp(now)).delete("/api/account/unconsented").set(AUTH_HEADER);
+
+      expect(res.status).toBe(409);
+      expect(deleteUserMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["버전 없음", { ...OLD_VERSION_METADATA, consent_policy_version: undefined }],
+      ["버전 모양이 날짜가 아님", { ...CONSENTED_METADATA, consent_policy_version: "latest" }],
+      ["시행 전 초기 버전(2026-10-26)", { ...OLD_VERSION_METADATA, consent_policy_version: "2026-10-26" }],
+    ])("버전을 최신으로 볼 수 없는 계정(%s)은 시행 뒤 삭제한다(204)", async (_label, metadata) => {
+      getUserByIdMock.mockResolvedValue(storedUser(metadata));
+
+      const res = await request(createTestApp(CUTOVER)).delete("/api/account/unconsented").set(AUTH_HEADER);
+
+      expect(res.status).toBe(204);
+      expect(deleteUserMock).toHaveBeenCalledWith("user-1");
+    });
   });
 
   it("409 응답은 conflict 코드와 고정 메시지를 쓴다", async () => {

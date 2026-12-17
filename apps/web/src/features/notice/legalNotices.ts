@@ -7,11 +7,15 @@
  * 문구 출처: Figma NOTICE-1A 팝업 카드 `595:1268`(Solve `595:1253`·마이페이지 `595:1310`), NOTICE-1B 배너 `595:1500`,
  * 설정 메뉴 행 `595:1571`. 시행일(`effectiveAt`) 전후로 "시행돼요"/"시행되고 있어요", "시행"/"시행 중"이 바뀐다.
  *
- * 재동의(DN-10 변경, 2026-12-17 오너 결정 — 12/30 뒤 기존 회원 재동의)는 아직 구현하지 않는다. 붙일 자리:
- * `features/auth/signupConsent.ts`의 `CONSENT_POLICY_VERSION`을 올리고, 지금은 버전을 비교하지 않는 `hasSignupConsent`(D4,
- * 서버 `validation`의 `hasSignupConsentMetadata`와 같은 규칙)에 버전 비교를 더하면 `SignupConsentGate`가 기존 회원에게 다시
- * 동의를 받는다. 서버 판정도 함께 바꿔야 한다. 이 고지의 `effectiveAt` 이후에만 켠다.
+ * 재동의(DN-10 변경, AUTH-12)는 `features/auth`의 재동의 게이트가 맡는다(시행 시각은 `validation`의 `CONSENT_CUTOVER_AT`).
+ * 최신 버전 동의자에게는 고지 팝업을 띄우지 않는다(D16) — 판정은 page가 `useLegalNotice`의 `hasCurrentConsent`로 넘긴다.
+ * 개정 요약 두 줄과 비교 페이지 주소는 재동의 게이트와 함께 쓰므로 `shared/lib/legal/legalRevision.ts`에 있다.
  */
+
+import {
+  LEGAL_REVISION_SUMMARY_LINES,
+  TERMS_CHANGES_HREF,
+} from "../../shared/lib/legal/legalRevision";
 
 /** 시행일 전(`upcoming`)·시행일부터(`effective`) — 팝업 부제·배너 문구가 바뀐다. */
 export type LegalNoticePhase = "upcoming" | "effective";
@@ -55,7 +59,6 @@ export interface LegalNotice {
  */
 const TERMS_FULL_TEXT_HREF = "/terms-v1.2.html";
 const PRIVACY_FULL_TEXT_HREF = "/privacy-v1.1.html";
-const TERMS_CHANGES_HREF = "/terms-v1.2-changes.html";
 
 export const TERMS_V1_2_NOTICE: LegalNotice = {
   id: "terms-v1.2",
@@ -68,10 +71,7 @@ export const TERMS_V1_2_NOTICE: LegalNotice = {
     upcoming: "2026년 12월 30일부터 새 이용약관(v1.2)과 개인정보처리방침(v1.1)이 시행돼요.",
     effective: "2026년 12월 30일부터 새 이용약관(v1.2)과 개인정보처리방침(v1.1)이 시행되고 있어요.",
   },
-  boxLines: [
-    "· 월정액 Basic과 선불 충전의 요금, 환불 기준을 정했어요.",
-    "· 결제 정보와 보호자 정보를 처리하는 내용을 더했어요.",
-  ],
+  boxLines: LEGAL_REVISION_SUMMARY_LINES,
   links: [
     { label: "바뀐 내용 비교 보기", href: TERMS_CHANGES_HREF },
     { label: "이용약관 전문", href: TERMS_FULL_TEXT_HREF },

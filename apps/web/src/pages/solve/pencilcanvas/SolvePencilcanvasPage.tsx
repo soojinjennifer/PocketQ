@@ -6,6 +6,7 @@ import {
   HandwritingCanvas,
   type HandwritingCanvasHandle,
 } from "../../../features/drawing-canvas/HandwritingCanvas";
+import { hasAgreedToLatestConsent } from "../../../features/auth/signupConsent";
 import { useAuth } from "../../../features/auth/useAuth";
 import { SubscriptionRequiredModal } from "../../../features/billing/SubscriptionRequiredModal";
 import { PenRail } from "../../../features/drawing-canvas/PenRail";
@@ -92,7 +93,8 @@ export function SolvePencilcanvasPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
-  const legalNotice = useLegalNotice(user?.id);
+  // D16: 개정 약관·방침에 이미 동의한 사용자는 고지 팝업 없이 배너만 본다.
+  const legalNotice = useLegalNotice(user?.id, { hasCurrentConsent: hasAgreedToLatestConsent(user) });
   const {
     capturedImage,
     clearCapturedImage,

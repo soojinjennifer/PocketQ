@@ -1,18 +1,28 @@
+import { useId } from "react";
+import { ChoiceGroup } from "../../shared/ui/choice-group/ChoiceGroup";
 import {
   ConsentChecklist as SharedConsentChecklist,
   type ConsentChecklistRow,
 } from "../../shared/ui/consent-checklist/ConsentChecklist";
+import { SUBHEADLINE_SEMIBOLD } from "../../shared/ui/page-shell/layoutStyles";
+import {
+  AGE_BAND_LABEL,
+  AGE_BAND_OPTIONS,
+  PRIVACY_CONSENT_LABEL,
+  TERMS_CONSENT_LABEL,
+} from "./consentGateCopy";
 import type { ConsentState } from "./signupConsent";
 
 /** 비활성 제출 버튼의 사유를 스크린리더에 알리는 안내(A-5). 게이트와 회원가입이 공유한다. */
-export const CONSENT_INCOMPLETE_HINT = "세 항목에 모두 동의하면 시작할 수 있어요";
+export const CONSENT_INCOMPLETE_HINT = "나이를 고르고 두 항목에 모두 동의하면 시작할 수 있어요";
 
-const CONSENT_ROWS: readonly ConsentChecklistRow<keyof ConsentState>[] = [
-  { key: "age14", label: "만 14세 이상입니다" },
-  { key: "terms", label: "이용약관에 동의합니다", link: { href: "/terms.html", documentName: "이용약관" } },
+type DocumentConsentKey = "terms" | "privacy";
+
+const CONSENT_ROWS: readonly ConsentChecklistRow<DocumentConsentKey>[] = [
+  { key: "terms", label: TERMS_CONSENT_LABEL, link: { href: "/terms.html", documentName: "이용약관" } },
   {
     key: "privacy",
-    label: "개인정보처리방침에 동의합니다",
+    label: PRIVACY_CONSENT_LABEL,
     link: { href: "/privacy.html", documentName: "개인정보처리방침" },
   },
 ];
@@ -20,7 +30,12 @@ const CONSENT_ROWS: readonly ConsentChecklistRow<keyof ConsentState>[] = [
 interface ConsentChecklistProps {
   value: ConsentState;
   onChange: (next: ConsentState) => void;
-  /** 제출 중에는 체크박스를 비활성화한다. 문서 링크는 계속 열 수 있다. */
+  /**
+   * 체크리스트 표면. `boxed`(기본, 흰 카드 + 구분선)는 `/register` 폼, `plain`(배경·구분선 없음)은 흰 카드 안에 놓이는 가입 동의
+   * 게이트(AUTH-G1·G2)가 쓴다.
+   */
+  variant?: "boxed" | "plain";
+  /** 제출 중에는 연령 선택과 체크박스를 비활성화한다. 문서 링크는 계속 열 수 있다. */
   disabled?: boolean;
   /**
    * 넘기면 이 id로 sr-only 안내(`CONSENT_INCOMPLETE_HINT`)를 렌더한다. 호출부는 같은 id를 제출 버튼의
@@ -30,21 +45,45 @@ interface ConsentChecklistProps {
 }
 
 /**
- * 가입 동의 체크리스트(필수 3항목, `docs/SIGNUP_CONSENT_DESIGN.md` §3). 제어 컴포넌트다.
- * 가입 동의 게이트와 `/register` 이메일 폼이 같은 컴포넌트를 쓴다.
+ * 가입 동의 입력(AUTH-11, `docs/SIGNUP_CONSENT_DESIGN.md` §3, L1_AUTH §2). 제어 컴포넌트다.
+ * 위에서부터 연령 2택(보이는 제목 + 기본 선택 없는 `ChoiceGroup card` — 두 선택지는 같은 모양) → 필수 2항목 체크리스트.
+ * 가입 동의 게이트(최초·재동의)와 `/register` 이메일 폼이 같은 컴포넌트를 쓴다. 만 14세 미만을 골랐을 때의 안내는 호출부가 맡는다.
  *
- * 표시부는 `shared/ui/consent-checklist`(boxed, 결제 Phase 2 F9에서 승격 — DOM 그대로)이고 여기서는 행 정의만 한다.
+ * 체크리스트 표시부는 `shared/ui/consent-checklist`(boxed)이고 여기서는 행 정의만 한다.
  */
-export function ConsentChecklist({ value, onChange, disabled = false, hintId }: ConsentChecklistProps) {
+export function ConsentChecklist({
+  value,
+  onChange,
+  variant = "boxed",
+  disabled = false,
+  hintId,
+}: ConsentChecklistProps) {
+  const ageLabelId = useId();
   return (
-    <SharedConsentChecklist
-      rows={CONSENT_ROWS}
-      value={value}
-      onChange={(next) => onChange({ age14: next.age14, terms: next.terms, privacy: next.privacy })}
-      legend="가입 동의 (모두 필수)"
-      disabled={disabled}
-      hintId={hintId}
-      hintText={CONSENT_INCOMPLETE_HINT}
-    />
+    <>
+      <div className="flex flex-col gap-2.5">
+        <p id={ageLabelId} className={SUBHEADLINE_SEMIBOLD}>
+          {AGE_BAND_LABEL}
+        </p>
+        <ChoiceGroup
+          variant="card"
+          labelledBy={ageLabelId}
+          options={AGE_BAND_OPTIONS}
+          value={value.ageBand}
+          onChange={(ageBand) => onChange({ ...value, ageBand })}
+          disabled={disabled}
+        />
+      </div>
+      <SharedConsentChecklist
+        rows={CONSENT_ROWS}
+        value={{ terms: value.terms, privacy: value.privacy }}
+        onChange={(next) => onChange({ ...value, terms: next.terms, privacy: next.privacy })}
+        legend="가입 동의 (모두 필수)"
+        variant={variant}
+        disabled={disabled}
+        hintId={hintId}
+        hintText={CONSENT_INCOMPLETE_HINT}
+      />
+    </>
   );
 }

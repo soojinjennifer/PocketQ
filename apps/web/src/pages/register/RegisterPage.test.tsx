@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../../features/auth/AuthProvider";
 import { supabase } from "../../shared/lib/supabase/client";
+import { expectBackgroundInert, expectNoInert } from "../../test/expectBackgroundInert";
 import { createFakeSession } from "../../test/supabaseTestUtils";
 import { RegisterPage } from "./RegisterPage";
 
@@ -45,9 +46,9 @@ function renderRegisterPage() {
 }
 
 describe("RegisterPage", () => {
-  it("입력 필드는 닉네임/이메일/비밀번호 3개를 초과하지 않는다(가입 동의 체크박스는 입력 필드가 아니다)", () => {
+  it("입력 필드는 닉네임/이메일/비밀번호 3개를 초과하지 않는다(가입 동의 체크박스·연령 라디오는 입력 필드가 아니다)", () => {
     renderRegisterPage();
-    const inputs = document.querySelectorAll("input:not([type='checkbox'])");
+    const inputs = document.querySelectorAll("input:not([type='checkbox']):not([type='radio'])");
     expect(inputs).toHaveLength(3);
     expect(
       screen.getByPlaceholderText("제가 부를 수 있는 닉네임을 입력해 주세요"),
@@ -64,9 +65,9 @@ describe("RegisterPage", () => {
   });
 
   function tickAllConsents() {
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 만 14세 이상입니다" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다 (v1.2)" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다 (v1.1)" }));
   }
 
   function fillAndSubmit() {
@@ -87,7 +88,7 @@ describe("RegisterPage", () => {
   it("가입 동의 체크리스트가 비밀번호 카드와 제출 버튼 사이에 있다", () => {
     renderRegisterPage();
     const password = screen.getByLabelText("비밀번호");
-    const firstCheckbox = screen.getByRole("checkbox", { name: "(필수) 만 14세 이상입니다" });
+    const firstCheckbox = screen.getByRole("radio", { name: /^만 14세 이상이에요/ });
     const submit = screen.getByRole("button", { name: "이메일로 가입하기" });
 
     expect(password.compareDocumentPosition(firstCheckbox) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -95,23 +96,46 @@ describe("RegisterPage", () => {
     expect(screen.getByRole("group", { name: "가입 동의 (모두 필수)" })).toBeInTheDocument();
   });
 
-  it("세 항목을 모두 고르기 전에는 제출 버튼이 비활성이고, 사유를 sr-only 안내로 연결한다", () => {
+  it("만 14세 미만을 고르면 '준비 중' 안내가 뜨고(배경 inert), 확인하면 연령 선택이 비워지고 포커스가 돌아오며 가입 요청은 없다", async () => {
+    renderRegisterPage();
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다 (v1.2)" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다 (v1.1)" }));
+
+    screen.getByRole("radio", { name: /^만 14세 미만이에요/ }).focus();
+    fireEvent.click(screen.getByRole("radio", { name: /^만 14세 미만이에요/ }));
+
+    // 팝업이 열린 동안 폼은 inert — Tab이 팝업 밖으로 나가지 않는다.
+    expectBackgroundInert();
+    expect(
+      screen.getByRole("alertdialog", { name: "만 14세 미만은 보호자 동의 가입을 준비하고 있어요 (1월 중 오픈)" }),
+    ).toHaveAccessibleDescription("보호자 동의 가입이 열리면 가입할 수 있어요.");
+    fireEvent.click(screen.getByRole("button", { name: "확인" }));
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /^만 14세 미만이에요/ })).not.toBeChecked();
+    await waitFor(() => expect(screen.getByRole("radio", { name: /^만 14세 미만이에요/ })).toHaveFocus());
+    expectNoInert();
+    expect(screen.getByRole("button", { name: "이메일로 가입하기" })).toBeDisabled();
+    expect(supabase.auth.signUp).not.toHaveBeenCalled();
+  });
+
+  it("연령을 고르고 두 항목을 모두 선택하기 전에는 제출 버튼이 비활성이고, 사유를 sr-only 안내로 연결한다", () => {
     renderRegisterPage();
     const submit = screen.getByRole("button", { name: "이메일로 가입하기" });
 
     expect(submit).toBeDisabled();
-    expect(submit).toHaveAccessibleDescription("세 항목에 모두 동의하면 시작할 수 있어요");
+    expect(submit).toHaveAccessibleDescription("나이를 고르고 두 항목에 모두 동의하면 시작할 수 있어요");
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 만 14세 이상입니다" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다 (v1.2)" }));
     expect(submit).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다 (v1.1)" }));
     expect(submit).toBeEnabled();
     expect(submit).not.toHaveAttribute("aria-describedby");
   });
 
-  it("제출하면 signUp options.data에 닉네임과 동의 기록 4개 키를 함께 넘긴다", async () => {
+  it("제출하면 signUp options.data에 닉네임과 동의 기록·연령 구분·이력(source register)을 함께 넘긴다", async () => {
     vi.mocked(supabase.auth.signUp).mockResolvedValue({
       data: { user: createFakeSession().user, session: null },
       error: null,
@@ -125,8 +149,12 @@ describe("RegisterPage", () => {
     const [credentials] = vi.mocked(supabase.auth.signUp).mock.calls[0] ?? [];
     const data = (credentials as { options?: { data?: Record<string, unknown> } }).options?.data ?? {};
     expect(data["nickname"]).toBe("새싹");
-    expect(data["consent_policy_version"]).toBe("2026-10-29");
+    expect(data["consent_policy_version"]).toBe("2026-12-30");
+    expect(data["age_band"]).toBe("14_plus");
     expect(typeof data["age14_confirmed_at"]).toBe("string");
+    expect(data["consent_history"]).toEqual([
+      { version: "2026-12-30", agreed_at: data["age14_confirmed_at"], age_band: "14_plus", source: "register" },
+    ]);
     expect(data["terms_agreed_at"]).toBe(data["age14_confirmed_at"]);
     expect(data["privacy_agreed_at"]).toBe(data["age14_confirmed_at"]);
   });

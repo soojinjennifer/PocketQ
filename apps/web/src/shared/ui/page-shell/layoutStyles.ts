@@ -17,6 +17,12 @@ export const CENTERED_PILL = `${PILL_TOUCH} self-center`;
 /** 카드 안 버튼 묶음 — 카드 폭 전체에서 가운데 정렬. */
 export const BUTTON_ROW = "flex flex-wrap self-stretch justify-center gap-3";
 
+/** Subheadline(15/20) 글자 크기만 — 색은 쓰는 곳이 정한다(가입 동의 게이트 오류 문구 등). */
+export const SUBHEADLINE = "text-[15px] leading-[20px]";
+
+/** Subheadline Semibold(15/20 590) primary — 카드 안 입력 묶음 제목(가입 동의 연령 2택 "나이를 골라 주세요"). */
+export const SUBHEADLINE_SEMIBOLD = `text-label-primary ${SUBHEADLINE} font-[590]`;
+
 /** Footnote Semibold secondary(13/18 590) — 입력칸 라벨·라디오 그룹 이름·설정 섹션 제목. */
 export const FOOTNOTE_LABEL = "text-label-secondary text-[13px] leading-[18px] font-[590]";
 

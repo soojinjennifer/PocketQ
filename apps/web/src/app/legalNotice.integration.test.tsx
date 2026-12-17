@@ -7,7 +7,11 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../shared/api/ApiError";
-import { createFakeSession, type AuthStateListener } from "../test/supabaseTestUtils";
+import {
+  createFakeSession,
+  createPreRevisionSession,
+  type AuthStateListener,
+} from "../test/supabaseTestUtils";
 
 // 테스트 setup이 비운 고지 목록을 실제 상수로 되돌린다.
 vi.unmock("../features/notice/legalNotices");
@@ -125,7 +129,7 @@ function renderApp(initialEntries: string[]) {
 function signInAs(userId: string) {
   vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null });
   vi.mocked(supabase.auth.signInWithPassword).mockImplementation(() => {
-    const session = createFakeSession({ id: userId, user_metadata: { grade: "M2" } });
+    const session = createPreRevisionSession({ id: userId, user_metadata: { grade: "M2" } });
     emitAuthChange("SIGNED_IN", session);
     return Promise.resolve({ data: { user: session.user, session }, error: null });
   });
@@ -189,7 +193,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
 
   it("마이페이지로 바로 들어와도 미확인이면 팝업, 배경은 inert", async () => {
     vi.mocked(supabase.auth.getSession).mockResolvedValue({
-      data: { session: createFakeSession({ id: "user-c", user_metadata: { grade: "M2" } }) },
+      data: { session: createPreRevisionSession({ id: "user-c", user_metadata: { grade: "M2" } }) },
       error: null,
     });
     renderApp(["/mypage"]);
@@ -202,10 +206,29 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
     expect(screen.getByText(BANNER_TEXT)).toBeInTheDocument();
   });
 
+  it.each([
+    ["시행 전(12/23)", "2026-12-23T09:00:00+09:00"],
+    ["시행 뒤(12/30)", "2026-12-30T09:00:00+09:00"],
+  ])("개정 버전(2026-12-30)에 이미 동의한 사용자는 %s Solve·마이페이지 팝업 없음, 배너는 있음(D16)", async (_label, at) => {
+    vi.setSystemTime(new Date(at));
+    // `createFakeSession` 기본 동의 기록은 현재 정책 버전(2026-12-30)이다.
+    vi.mocked(supabase.auth.getSession).mockResolvedValue({
+      data: { session: createFakeSession({ id: "user-latest", user_metadata: { grade: "M2" } }) },
+      error: null,
+    });
+    const { router } = renderApp(["/solve/pencilcanvas"]);
+    await screen.findByRole("button", { name: "문제 인식하기" });
+    expect(screen.queryByRole("dialog", { name: NOTICE_TITLE })).toBeNull();
+    await router.navigate("/mypage");
+    await screen.findByText(BILLING_MESSAGE);
+    expect(screen.queryByRole("dialog", { name: NOTICE_TITLE })).toBeNull();
+    expect(screen.getByText(/이용약관·개인정보처리방침 개정 안내/)).toBeInTheDocument();
+  });
+
   it("노출 시작 1초 전에는 Solve 팝업·마이페이지 배너가 없다", async () => {
     vi.setSystemTime(new Date("2026-12-22T17:59:59+09:00"));
     vi.mocked(supabase.auth.getSession).mockResolvedValue({
-      data: { session: createFakeSession({ id: "user-d", user_metadata: { grade: "M2" } }) },
+      data: { session: createPreRevisionSession({ id: "user-d", user_metadata: { grade: "M2" } }) },
       error: null,
     });
     const { router } = renderApp(["/solve/pencilcanvas"]);
@@ -218,7 +241,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
 
   it("402 결제 유도 팝업이 고지 팝업보다 먼저 — 402가 뜨면 고지는 뒤로 미루고, 402를 닫으면 고지가 다시 뜬다", async () => {
     vi.mocked(supabase.auth.getSession).mockResolvedValue({
-      data: { session: createFakeSession({ id: "user-e", user_metadata: { grade: "M2" } }) },
+      data: { session: createPreRevisionSession({ id: "user-e", user_metadata: { grade: "M2" } }) },
       error: null,
     });
     vi.mocked(recognizeProblem).mockRejectedValue(

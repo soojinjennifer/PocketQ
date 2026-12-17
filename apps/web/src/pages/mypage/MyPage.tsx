@@ -6,6 +6,7 @@ import { WorkLineList } from "../../features/ai-solution/WorkLineList";
 import { getUserGrade } from "../../features/auth/getUserGrade";
 import { BillingNoticeBanner } from "../../features/billing/BillingNoticeBanner";
 import { getUserNickname } from "../../features/auth/getUserNickname";
+import { hasAgreedToLatestConsent } from "../../features/auth/signupConsent";
 import { useAuth } from "../../features/auth/useAuth";
 import { useAuthActions } from "../../features/auth/useAuthActions";
 import { savedFigureSlot } from "../../features/figure-visualization/LazySolutionFigures";
@@ -57,7 +58,8 @@ export function MyPage() {
   const { user } = useAuth();
   const { signOut } = useAuthActions();
   // NOTICE-1: 약관 개정 고지 팝업(미확인 1회)·배너(기간 안 항상). Solve에서 확인했으면 팝업은 뜨지 않는다.
-  const legalNotice = useLegalNotice(user?.id);
+  // D16: 개정 약관·방침에 이미 동의한 사용자는 고지 팝업 없이 배너만 본다.
+  const legalNotice = useLegalNotice(user?.id, { hasCurrentConsent: hasAgreedToLatestConsent(user) });
 
   const { status: listStatus, items, errorMessage: listError, reload } = useProblemHistoryList();
 

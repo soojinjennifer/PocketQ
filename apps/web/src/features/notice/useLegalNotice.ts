@@ -12,13 +12,23 @@ export interface LegalNoticeState {
   acknowledge: () => void;
 }
 
+export interface UseLegalNoticeOptions {
+  /**
+   * 사용자가 이미 최신 동의 버전(개정 약관·방침)에 동의했는지(NOTICE-1 D16, AUTH-12). 참이면 팝업을 띄우지 않고 배너만 둔다.
+   * page가 `features/auth`의 판정을 받아 넘긴다(feature 간 직접 참조 금지). 기본 `false`(기존 동작).
+   */
+  hasCurrentConsent?: boolean;
+  /** 고지 목록. 기본 `LEGAL_NOTICES`(테스트가 바꿔 넣는다). */
+  notices?: readonly LegalNotice[];
+}
+
 /**
  * 로그인 사용자의 약관 개정 고지 상태(NOTICE-1). 판정 시각은 마운트할 때 한 번 정한다 — 화면을 옮기면 다시 정한다.
  * `userId`는 page가 `useAuth`에서 받아 넘긴다(feature 간 직접 참조 금지). 비로그인이면 팝업·배너 모두 없음(DN-7).
  */
 export function useLegalNotice(
   userId: string | null | undefined,
-  notices: readonly LegalNotice[] = LEGAL_NOTICES,
+  { hasCurrentConsent = false, notices = LEGAL_NOTICES }: UseLegalNoticeOptions = {},
 ): LegalNoticeState {
   const [nowMs] = useState(() => Date.now());
   const active = useMemo(() => selectActiveNotice(notices, nowMs), [notices, nowMs]);
@@ -37,7 +47,7 @@ export function useLegalNotice(
   }, [active, userId, key]);
 
   return {
-    dialog: key !== null && !acknowledged ? active : null,
+    dialog: key !== null && !acknowledged && !hasCurrentConsent ? active : null,
     banner: key !== null ? active : null,
     acknowledge,
   };

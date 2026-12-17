@@ -12,6 +12,17 @@ export type AuthStateListener = (
  */
 export const CONSENTED_METADATA = buildSignupConsentMetadata(new Date("2026-10-26T00:00:00.000Z"));
 
+/**
+ * 개정 전 버전(`2026-10-29`)에 동의한 기존 회원(이력 배열 없음). 2026-12-30 00:00 KST 전에는 게이트가 없고 고지 팝업을 보며,
+ * 그 시각부터 재동의 게이트(AUTH-12)를 본다. 세션은 `createPreRevisionSession`으로 만든다(`createFakeSession`은 최신 이력을 합친다).
+ */
+export const PRE_REVISION_CONSENTED_METADATA = {
+  age14_confirmed_at: "2026-11-01T00:00:00.000Z",
+  terms_agreed_at: "2026-11-01T00:00:00.000Z",
+  privacy_agreed_at: "2026-11-01T00:00:00.000Z",
+  consent_policy_version: "2026-10-29",
+};
+
 function buildSession(user: User): Session {
   return {
     access_token: "test-access-token",
@@ -46,4 +57,9 @@ export function createFakeSession(overrides: Partial<User> = {}): Session {
 /** 가입 동의 기록이 없는 사용자(가입 동의 게이트 테스트용). `overrides.user_metadata`는 그대로 쓴다. */
 export function createUnconsentedSession(overrides: Partial<User> = {}): Session {
   return buildSession(buildUser(overrides, { ...overrides.user_metadata }));
+}
+
+/** 개정 전 버전(`2026-10-29`)에 동의한 기존 회원(이력 배열 없음). `overrides.user_metadata`는 그 위에 합쳐진다. */
+export function createPreRevisionSession(overrides: Partial<User> = {}): Session {
+  return buildSession(buildUser(overrides, { ...PRE_REVISION_CONSENTED_METADATA, ...overrides.user_metadata }));
 }
