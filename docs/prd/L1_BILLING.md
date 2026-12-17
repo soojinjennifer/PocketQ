@@ -1,15 +1,15 @@
-# L1 PRD: 수풀잉(PocketQ) Basic 유료 구독 결제 (BILL)
+# L1 PRD: 수풀잉(PocketQ) Basic 유료 구독·선불 충전 결제 (BILL)
 
 | 항목 | 내용 |
 |---|---|
 | PRD 레벨 | **Level 1** (하위 PRD) |
 | 상위 PRD | [`docs/PRD_WHYMATH.md`](../PRD_WHYMATH.md) §4.13 결제·구독 (BILL) |
 | 요구사항 ID | `BILL-*` (L0 §4.13에 정의, 이 문서는 상세 명세) |
-| 상태 | 초안 — plan-agent 검증 완료(2026-10-28). 오너 결정 반영(2026-10-28): Q4·Q9·Q11·Q12·Q13, 무료 체험 7일(약관 v1.1). 오너 결정 반영(2026-11-23): **Q20 재결정(유료 시작 12/30 00:00)**, Basic 월 27,000원, Q15(운영 DB `profiles` 적용 확인), **Apple 인앱결제 범위 포함(BILL-13, §6A)**. 오너 결정 반영(2026-11-28): **Q14(스케줄러 = 유료 인스턴스 + Render Cron Job)**, 결제 Phase 3 분할·일정(§8·§9). 남은 결정: 없음(Q1~Q27 모두 §11에 결정 기록, 2026-11-29 v1.3). 법률 검토(Q21·Q24)와 오너 준비물(약관 v1.2 환불 조항 12/11, `refund_notice`·`refund_policy_version`·`refund_policy_url`)은 계속. 검증 결과: [`L1_BILLING_REVIEW.md`](L1_BILLING_REVIEW.md) (2026-10-28 기준 기록) |
-| 문서 버전 | v1.4 (2026-11-29, Phase 3-3 오너 결정 반영) — 변경: §4.2 환불 기준 표시(`refund_notice` + 약관 환불 조항 링크), §4.4 관리자 해지 예약은 해지 취소 불가, §4.5 미동의 결제 환불, §5.1 환불 행, §8 `entitlementAction` `none`·`cancel_not_undoable`·지난 기간 `revoke_now` 거부, §9 Phase 3-3 범위·완료 기준·일정. 이전: v1.3 (2026-11-29, 오너 결정 반영) — 변경: §11 Q1·Q2·Q3·Q5·Q6·Q7·Q8·Q10·Q16~Q19·Q21~Q27 결정 기록(Q2 관리자 수동 환불, Q16 무료 하루 10회 제한·유료 무제한). 이전: v1.2 (2026-11-29, Phase 3A·3-2 구현 반영, 오너 승인) — 변경: §6A Apple 심사 계정 예외·REFUND 해석·Apple 테이블/컬럼, §6.1 웹훅·취소 멱등키를 토스 문서 사실로 확정, §6.5 미확정 환불 재전송·일일 대조, §8 웹훅 서명 필수·3A/3-2 엔드포인트, §9 3A 범위·3-2 완료 기준. 이전: v1.1 (2026-11-28, Phase 3-1 구현 반영, 구독 조회·tick·관리자 환불 인증·Phase 3 분할), v1.0 (초안, 2026-10-27) |
+| 상태 | 초안 — plan-agent 검증 완료(2026-10-28). 오너 결정 반영(2026-10-28): Q4·Q9·Q11·Q12·Q13, 무료 체험 7일(약관 v1.1). 오너 결정 반영(2026-11-23): **Q20 재결정(유료 시작 12/30 00:00)**, Basic 월 27,000원, Q15(운영 DB `profiles` 적용 확인), **Apple 인앱결제 범위 포함(BILL-13, §6A)**. 오너 결정 반영(2026-11-28): **Q14(스케줄러 = 유료 인스턴스 + Render Cron Job)**, 결제 Phase 3 분할·일정(§8·§9). 구독 관련 남은 결정: 없음(Q1~Q27 모두 §11에 결정 기록, 2026-11-29 v1.3). 법률 검토(Q21·Q24)와 오너 준비물(약관 v1.2 환불 조항 12/11, `refund_notice`·`refund_policy_version`·`refund_policy_url`)은 계속. 오너 결정 반영(2026-12-16): **선불 충전(크레딧) 요금제 추가(BILL-14~BILL-20, §6B)**, DC-0~DC-22 기본안 확정, 12/30 월정액과 동시 출시(웹·토스, Apple 크레딧은 2차). 선불 관련 열린 항목 Q28~Q33(§11). 오너 결정 반영(2026-12-17): 고지 7일 확정, 사용 시작 후 환불 없음, 관리자 크레딧 복구, Runyour 위탁, 공지(L0 §4.14 NOTICE). 오너 결정 반영(2026-12-17, v1.7): 만 14세 미만 법정대리인 동의 가입(L0 AUTH-13, L1 [`L1_AUTH.md`](L1_AUTH.md))에 맞춘 `guardian_consents.scope = 'signup'`·처리방침 항목. 검증 결과: [`L1_BILLING_REVIEW.md`](L1_BILLING_REVIEW.md) (2026-10-28 기준 기록) |
+| 문서 버전 | v1.7 (2026-12-17, 만 14세 미만 가입·재동의 오너 결정 반영, 근거 `.omc/plans/under14_reconsent_plan.md` D1~D19) — 변경: §4.5 가입 보호자 동의(`scope = 'signup'`)는 결제 동의와 따로 받고 결제 열림 게이트를 타지 않음, 만 14세 미만 가입자는 자동 `minor_under_19`·보호자 이메일 미리 채움, §7.1 `guardian_consents.scope` 값에 `signup` 추가(C2 마이그레이션과 통합, `pending` 고유 인덱스 scope별), §7.3 만 14세 미만 가입 수집 항목·이용 목적·NCP 위탁 목적·국외 이전, §11 Q36~Q38. 상세는 L1_AUTH가 기준이다. 이전: v1.6 (2026-12-17, 오너 결정 반영) — 변경: 고지 기간 7일 확정(Q21, L0 NOTICE-1·DN-1), 환불 기준(Basic·크레딧 모두 이용을 시작하면 환불 없음, §5.1·§6B.7·DC-9·Q2), 틀린 결과도 차감·관리자 크레딧 복구/충전 환불(§6B.7, §8), 처리방침 위탁처 Runyour 추가·공지 연결(§7.3), 사업자 정보 표시(출시 기준), §11 Q8·Q21·DC-11·DC-22·Q30 갱신. **C1 코드 대조**(stage-qa): §6B.2·§6B.4·§6B.5·§7.1·§7.2·§8·§9 C1/C2/C6·§10을 `20270126000000_billing_credits.sql`·`docs/API_SPEC.md`에 맞춤(충전권 id, 설정 이름, 429 reason, 예약 때 lot 차감, JSON 확정 시점, `credit_precall_counters`, 일일 대조는 C2로), 결정 필요 Q34(예약 유효 시간)·Q35(`credits_exhausted` 우선순위). 이전: v1.5 (2026-12-16, 선불 충전 추가) — 변경: §0 BILL-14~20, §1.2·§1.4 두 요금제와 Non-goals, §2 크레딧 용어, §3.1 충전권 요금표, §3.4 `credit` 상태·`credits_exhausted`·판정 함수 규칙, §4.1·§4.4·§4.5 선불 화면·보호자 동의 확장, **§6B 선불 충전 신설**(문제 정의·차감·원장·설정·토스 일반결제·환불·유효기간·보호자 동의·화면·Apple 2차), §7 크레딧 테이블·RLS·처리방침, §8 크레딧 API·오류 코드, §9 Phase C, §10 충전 지표, §11 DC 결정과 Q28~Q33. 이전: v1.4 (2026-11-29, Phase 3-3 오너 결정 반영) — 변경: §4.2 환불 기준 표시(`refund_notice` + 약관 환불 조항 링크), §4.4 관리자 해지 예약은 해지 취소 불가, §4.5 미동의 결제 환불, §5.1 환불 행, §8 `entitlementAction` `none`·`cancel_not_undoable`·지난 기간 `revoke_now` 거부, §9 Phase 3-3 범위·완료 기준·일정. 이전: v1.3 (2026-11-29, 오너 결정 반영) — 변경: §11 Q1·Q2·Q3·Q5·Q6·Q7·Q8·Q10·Q16~Q19·Q21~Q27 결정 기록(Q2 관리자 수동 환불, Q16 무료 하루 10회 제한·유료 무제한). 이전: v1.2 (2026-11-29, Phase 3A·3-2 구현 반영, 오너 승인) — 변경: §6A Apple 심사 계정 예외·REFUND 해석·Apple 테이블/컬럼, §6.1 웹훅·취소 멱등키를 토스 문서 사실로 확정, §6.5 미확정 환불 재전송·일일 대조, §8 웹훅 서명 필수·3A/3-2 엔드포인트, §9 3A 범위·3-2 완료 기준. 이전: v1.1 (2026-11-28, Phase 3-1 구현 반영, 구독 조회·tick·관리자 환불 인증·Phase 3 분할), v1.0 (초안, 2026-10-27) |
 | 작성일 | 2026-10-27 |
 | 대상 | plan-agent → design-agent → development-agent → stage-qa-agent |
-| 결제 대행 | 웹: 토스페이먼츠 카드 자동결제(빌링). iPad/iOS 앱: Apple 인앱결제(StoreKit 2 자동 갱신 구독, 2026-11-23 추가, §6A) |
+| 결제 대행 | 웹: 토스페이먼츠 카드 자동결제(빌링), 선불 충전은 토스페이먼츠 일반결제(카드, 2026-12-16 추가, §6B). iPad/iOS 앱: Apple 인앱결제(StoreKit 2 자동 갱신 구독, 2026-11-23 추가, §6A). Apple 소모성 크레딧은 2차(§6B.10) |
 | 전제 | 기존 React · Express · Supabase 구조 유지. **실제 저장소를 확인하기 전에 쓴 설계**이므로, plan-agent가 기존 테이블·체험 로직을 확인한 뒤 확정한다. |
 | 기준 시간대 | 한국 표준시(KST, UTC+9). DB에는 `timestamptz`(UTC)로 저장하고, 화면 표시와 날짜 경계 계산은 KST로 한다. |
 
@@ -29,9 +29,16 @@
 | BILL-8 | 결제 실패·응답 유실·중복 청구 방지·대사 복구 | §5.1, §6.5 |
 | BILL-9 | 결제 데이터 서버 전용 보관(빌링키 암호화, RLS 차단) | §6.4, §7.2 |
 | BILL-10 | 환불 처리(결제 취소와 권한 조정) | §5.1, Q2 |
-| BILL-11 | 만 19세 미만 학생 결제 + 보호자(법정대리인) 동의 | §4.5, §7.1 `guardian_consents`, §8 |
+| BILL-11 | 만 19세 미만 학생 결제 + 보호자(법정대리인) 동의. 만 14세 미만 가입자는 자동 `minor_under_19`(2026-12-17) | §4.5, §7.1 `guardian_consents`, §8, L1_AUTH §4.4 |
 | BILL-12 | 이용약관 v1.1(7일 체험)·v1.2(유료 조항)와 개인정보처리방침 개정 고지 | §3.3, §7.3, §9 일정 |
 | BILL-13 | Apple 인앱결제(iOS 앱): 서명 거래 검증, 서버 알림 V2, 결제사 공통 권한 판정, 결제사 간 중복 구독 방지 | §6A, §4.4, §7.1, §8, §9 Phase 3A |
+| BILL-14 | 요금제 선택(월정액·선불)과 판정 순서 `basic_active` > `open_promo` > `trial` > `credit` > `expired`, `credits_exhausted`, `credits_enabled` 스위치 | §3.4, §6B.1, §6B.2 |
+| BILL-15 | 선불 충전 결제(토스 일반결제, 충전권 3종, 서버 금액, 멱등·대사) | §3.1, §6B.6, §7.1 `credit_orders`, §8 |
+| BILL-16 | 문제 단위 차감(원본 문제당 1회, 인식·줄 인식은 잔액 확인만, 재열람 원본 키, 상한 설정값) | §6B.3, §6B.5 |
+| BILL-17 | 크레딧 원장 무결성(예약·확정·반환, 잔액 음수 금지, 유상 먼저, 5년 분리 보관, 서버 전용) | §6B.4, §7.1, §7.2 |
+| BILL-18 | Apple 소모성 인앱결제 크레딧(2차, iOS 앱 출시 때) | §6B.10 |
+| BILL-19 | 요금제 선택·충전·잔액 부족·잔액 배너·충전·사용 내역 화면 | §4.1, §4.4, §6B.9 |
+| BILL-20 | 선불 환불·유효기간 없음·보호자 동의 확장·약관 v1.2 선불 조항 | §6B.7, §6B.8, §7.3 |
 
 ---
 
@@ -40,24 +47,30 @@
 ### 1.1 배경
 수풀잉은 현재 무료로 운영하고 있다. 오픈 무료 운영 기간이 끝난 뒤 월 정액 구독(Basic)으로 전환한다. 카드는 가입할 때 받지 않고 **체험이 끝난 뒤 사용자가 직접 구독을 시작할 때** 받는다. 그래서 체험이 끝나도 자동으로 결제되지 않는다.
 
+2026-12-16 오너 결정으로 **선불 충전**을 월정액과 나란히 둔다. 가끔 푸는 학생은 충전권을 사서 문제 단위로 쓰고, 자주 푸는 학생은 월정액을 쓴다. 한 달에 27문제를 넘게 풀면 Basic이 더 싸다(§6B.2).
+
 ### 1.2 핵심 구조
 > **7일 무료 체험 → 체험 종료 → 사용자가 카드 등록·정기결제에 동의하고 첫 결제 → 이후 매월 27,000원 자동결제**
 >
 > 결제 경로는 채널마다 하나다. 웹은 토스페이먼츠, iPad/iOS 앱(App Store 배포)은 Apple 인앱결제다(§6A). 이용 권한 판정은 결제사와 관계없이 같다.
+>
+> **선불 충전(2026-12-16):** 체험 종료 후 월정액 대신(또는 함께) 충전권(10,000원 / 30,000원 / 50,000원)을 한 번 결제해 크레딧을 받고, 문제 1개마다 10크레딧(1,000원)을 차감한다. 웹은 토스 일반결제, iOS 앱은 Apple 소모성 인앱결제(2차)다. 상세 §6B.
 
 ### 1.3 목표
 - G1. 무료 운영 → 체험 → 유료 전환까지 사용자가 헷갈리지 않고 이해할 수 있는 흐름을 만든다.
 - G2. 첫 결제, 다음 달 갱신, 해지, 실패 복구가 **중복 청구나 누락 없이** 동작한다.
 - G3. 이용 권한은 언제나 서버가 판정한다. 화면을 우회해도 무료 이용·구독 상태를 벗어날 수 없다.
+- G4. (2026-12-16) 선불 크레딧은 문제 하나에 한 번만, 결과를 받았을 때만 차감한다. 동시 요청·오류에도 잔액이 음수가 되거나 이중 차감되지 않는다.
 
 ### 1.4 이번 범위에서 하지 않는 것 (Non-goals)
 - 연간 요금제, 쿠폰, 프로모션 코드, 가족·기관 요금제
-- 카드 외 결제수단(간편결제, 계좌이체, 휴대폰 결제)
+- 카드 외 결제수단(간편결제, 계좌이체, 휴대폰 결제). 선불 충전도 카드만 쓴다(DC-16)
 - 갱신 실패 시 자동 재시도(초기에는 사용자가 직접 재시도)
-- (2026-11-29 Q16 결정으로 변경) 사용량 한도: 체험 중(7일 체험·오픈 무료 운영)과 유료(Basic)는 AI 사용 횟수 제한이 없다(분당 요청 제한만 유지). 체험이 끝나고 구독이 없으면 기존대로 새 AI 이용을 전면 차단한다(§3.4 `expired`). 하루 횟수 한도·소프트 캡 경고는 두지 않는다. 과다 사용 방어(남용 감지 등)는 별도 정책으로 다룬다.
+- (2026-11-29 Q16 결정으로 변경) 사용량 한도: 체험 중(7일 체험·오픈 무료 운영)과 유료(Basic)는 AI 사용 횟수 제한이 없다(분당 요청 제한만 유지). 체험이 끝나고 구독이 없으면 기존대로 새 AI 이용을 전면 차단한다(§3.4 `expired`). 하루 횟수 한도·소프트 캡 경고는 두지 않는다. 과다 사용 방어(남용 감지 등)는 별도 정책으로 다룬다. (2026-12-16) 선불 이용(`credit`)에만 문제당 후속 질문 상한(DC-3)과 차감 없는 인식·줄 인식 하루 상한(DC-4)을 설정값으로 둔다(§6B.5, 코드 기본값 무제한).
 - Google Play 결제(Android 앱). Apple 인앱결제는 2026-11-23 범위에 넣었다(§6A).
 - iOS 앱 자체(Capacitor 래핑, StoreKit 구매 화면, App Store 심사) 명세. 별도 트랙에서 다루고, 이 문서는 서버 측 Apple 결제 연동과 화면 규칙만 정한다.
 - App Store 소개 혜택(무료 체험·할인)·프로모션 혜택·오퍼 코드, 가족 공유. 무료 체험은 서버의 7일 체험(§3.2)만 쓴다.
+- (2026-12-16 선불 충전) 12/30 범위에서 빼는 것: Apple 소모성 인앱결제 크레딧(BILL-18, iOS 앱 출시 때 2차), 크레딧 선물·양도·현금 인출, 자동 충전, 문제 난이도·후속 질문 수에 따른 차등 차감, 크레딧 유효기간(두지 않음, DC-8), 사용자 환불 요청 화면·환불 금액 자동 계산(관리자 수동, DC-9), Apple 소비 정보(Consumption) 응답(DC-17, 2차), Solve 화면 잔액 표시(DC-19, Figma 후 결정)
 
 ---
 
@@ -76,6 +89,12 @@
 | 결제사(provider) | 구독을 결제한 곳. `toss`(웹) 또는 `apple`(iOS 앱) |
 | originalTransactionId | Apple이 자동 갱신 구독 1건에 붙이는 고정 식별자. 갱신해도 바뀌지 않는다. |
 | 무료 이용 종료일 | `max(체험 종료 시각, 오픈 무료 운영 종료 시각)` |
+| 크레딧 | 선불 충전 단위. 1크레딧 = 100원(2026-12-16, DC-0). 유효기간 없음 |
+| 유상 크레딧 / 보너스 크레딧 | 결제 금액만큼 지급한 크레딧 / 큰 충전권에 덤으로 준 크레딧. 차감은 유상 먼저, 환불은 유상만(DC-10) |
+| 문제당 차감액 | 원본 문제 하나에 차감하는 크레딧. 10크레딧(1,000원), `billing_settings.credits_per_problem` |
+| 원본 문제(root problem) | 차감 단위가 되는 문제. 재열람으로 만든 문제는 `problems.source_problem_id`를 따라 원본으로 묶는다(§6B.3) |
+| 예약(hold) · 확정(commit) · 반환(release) | 차감 처리 단계. 결과를 주기 전에 잔액을 잡아 두고, 결과를 주면 확정, 실패하면 돌려준다(§6B.4) |
+| 사용 가능 크레딧 | `credit_accounts.balance`. 예약 때 lot에서 이미 뺐으므로 예약분이 빠진 값이다(§6B.4) |
 
 ---
 
@@ -88,10 +107,14 @@
 | 오픈 무료 운영 | 무료 | 11월 2일~12월 29일, 카드 등록 없이 이용 |
 | Free 체험 | 무료 | 계정당 최초 7일, 카드 등록 없이 이용 |
 | Basic | 월 27,000원 | 체험 종료 후 직접 구독 시작, 이후 매월 자동결제(웹: 토스, iOS 앱: Apple) |
-| 체험 종료·미결제 | 무료 이용 종료 | 기존 기록 열람 가능. 새 AI 풀이·후속 질문 제한 |
+| 선불 충전 10,000원 (2026-12-16) | 10,000원 | 100크레딧(10문제). 한 번 결제, 유효기간 없음(웹: 토스 일반결제, iOS 앱: Apple 2차) |
+| 선불 충전 30,000원 | 30,000원 | 300크레딧 + 보너스 20크레딧(32문제, 문제당 약 938원) |
+| 선불 충전 50,000원 | 50,000원 | 500크레딧 + 보너스 50크레딧(55문제, 문제당 약 909원) |
+| 체험 종료·미결제 | 무료 이용 종료 | 기존 기록 열람 가능. 새 AI 풀이·후속 질문 제한(크레딧 잔액이 있으면 크레딧으로 이용, §3.4 `credit`) |
 
 - 27,000원은 사용자가 실제로 내는 **최종 금액**이다. 과세 구분(과세/면세)과 부가세 표기는 사업자 설정을 따른다 → [미결정 사항 Q3](#11-미결정-사항-오픈-이슈).
 - 가격은 `plans` 테이블에서 서버가 결정한다. 브라우저가 보낸 금액은 절대 그대로 청구하지 않는다.
+- 선불 충전권의 금액·지급 크레딧은 `credit_packs` 테이블, 문제당 차감액은 `billing_settings.credits_per_problem`에서 서버가 정한다(§6B.2). 1크레딧 = 100원, 문제당 10크레딧(DC-0). 차감액은 원가 실측 뒤 8~12크레딧 사이에서 바꿀 수 있고, 올릴 때는 기존 잔액 보유자에게 사전 고지한다(DC-22).
 - Apple 인앱결제 가격은 App Store Connect에서 Apple이 정한 원화 가격 등급 중 하나를 골라야 한다. 목표는 같은 27,000원이며, 정확한 등급은 App Store Connect에서 확인한다(Q23). 실제 청구액은 Apple이 정하고, 화면에는 StoreKit이 주는 가격을 그대로 보여준다.
 - (오너·회계 참고, 설계 변경 아님) Apple은 판매 대금에서 수수료를 뗀다. App Store Small Business Program에 가입하면 15%, 아니면 30%다. 같은 27,000원이라도 Apple 결제의 정산액은 토스보다 적다. 부가세 처리와 정산 방식은 Q3과 함께 회계가 확인한다.
 
@@ -145,7 +168,8 @@ free_access_end   = max(trial_end, open_promo_end)
 | 1 | `basic_active` | `subscriptions.status IN ('active','cancel_scheduled','past_due') AND now < current_period_end`. `incomplete`·`expired`·`refunded`는 기간이 남아 있어도 해당하지 않는다 | 허용 (횟수 무제한, Q16) | 허용 |
 | 2 | `open_promo` | `open_promo_start_at <= now < open_promo_end_at`, 또는 `paid_mode_enabled = false` | 허용 (횟수 무제한, Q16) | 허용 |
 | 3 | `trial` | `now < trial_end` | 허용 (횟수 무제한, Q16) | 허용 |
-| 4 | `expired` | 위 조건 모두 아님 | **차단** (402, `{ error: { code: "subscription_required", message } }`) | 허용 |
+| 4 | `credit` (2026-12-16) | `credits_enabled = true` 이고 사용 가능 크레딧 ≥ `credits_per_problem` | 허용. 원본 문제당 1회 차감(§6B.3), 후속 질문·사전 호출 상한 설정값(§6B.5) | 허용 |
+| 5 | `expired` | 위 조건 모두 아님 | **차단** (402, `{ error: { code: "subscription_required", message } }`). 크레딧 계정이 있고 잔액이 문제당 차감량보다 적으면 `details.reason = "credits_exhausted"`(DC-5, `GET /api/billing/status`의 `expiredReason`도 같음). 우선순위(Q35 결정 2026-12-17): `payment_failed` > `credits_exhausted` > 그 밖의 구독 종료 사유. 예외: 이미 차감이 확정된 원본 문제의 후속 호출은 허용(§6B.3) | 허용 |
 
 - `paid_mode_enabled` 초기값은 `false`다. 12/29 최종 점검 때 오너가 `true`로 바꾼다(서버 60초 캐시, 늦어도 60초 뒤 반영 — 2026-11-23 Phase 1 오너 결정 O1).
 - 판정용 DB 조회가 일시적으로 실패하면 요청을 **허용**하고 서버 로그를 남긴다. 결제 테이블이 아직 없으면(마이그레이션 전) 코드 기본값(`paid_mode_enabled = false`)으로 판정한다(O2).
@@ -153,6 +177,10 @@ free_access_end   = max(trial_end, open_promo_end)
 - `open_promo_start_at` 이전 시각은 운영상 발생하지 않지만, 이 경우에도 `open_promo`가 아니라 `trial`/`expired` 규칙을 따른다.
 - 오류 코드는 기존 규약(`packages/shared-types/src/index.ts` `ErrorCode`, `docs/API_SPEC.md`의 소문자 snake_case)에 `"subscription_required"`를 추가해 쓴다.
 - 판정 함수는 하나(`getEntitlement(userId, now)`)로 두고, 아래 AI 호출 라우트가 모두 `requireEntitlement` 미들웨어로 이 함수를 거친다.
+- (2026-12-16) 판정 함수는 여전히 하나(`getEntitlement`)다. 크레딧 차감은 판정 결과가 `credit`일 때만 판정 뒤 별도 단계(예약 → 확정/반환, §6B.4)로 한다. `basic_active`·`open_promo`·`trial`이면 잔액이 있어도 차감하지 않고 보존한다(DC-7). 구독이 끝나면 다음 요청부터 자동으로 `credit` 판정이 된다(DC-20).
+- `credits_enabled`(기본 `false`)가 꺼져 있으면 `credit` 단계를 건너뛰고, 402 응답에 `details.reason`도 붙이지 않는다. 선불 도입 전과 판정·응답이 같아야 한다.
+- 잔액 판정용 DB 조회가 일시적으로 실패하면 기존 O2와 같이 요청을 허용하고 `[billing-alert]` 로그를 남긴다(DC-6). 이때 차감은 하지 않는다.
+- 이미 차감이 확정된 원본 문제의 진단·풀이·이어풀기·채팅·추천 질문은 잔액이 0이어도 판정을 `credit`으로 보고 허용한다(BILL-16). 단, 문제당 후속 질문 상한(§6B.5)은 따른다.
 - `getEntitlement`는 결제사를 보지 않는다. 토스 구독과 Apple 구독 모두 `subscriptions.status`와 `current_period_end`만으로 판정한다. Apple 구독의 두 값은 Apple 거래·알림을 검증해 서버가 채운다(§6A.4). 웹에서 결제한 사용자는 iOS 앱에서도, Apple로 결제한 사용자는 웹에서도 같은 Basic 권한을 쓴다.
 
 | 라우트 (현재 코드) | 근거 | 판정 |
@@ -169,7 +197,8 @@ free_access_end   = max(trial_end, open_promo_end)
 
 - 미들웨어 순서는 `authenticate` → `requireEntitlement` → `rateLimiter` → 검증·핸들러다. SSE 라우트(solve, resume)는 응답 헤더를 보내기 전에 402를 반환해야 한다.
 - 새 AI 호출 라우트를 추가하면 이 표에 넣고 같은 미들웨어를 붙인다.
-- 화면용 상태 API(`GET /api/billing/status`)도 같은 함수 결과를 쓴다. 화면과 API의 판정이 달라지면 안 된다.
+- 화면용 상태 API(`GET /api/billing/status`)도 같은 함수 결과를 쓴다. 화면과 API의 판정이 달라지면 안 된다. `credit` 판정과 `expiredReason`도 이 응답에 넣는다. 잔액·충전권은 `GET /api/billing/credits`가 준다(§8, C1 구현).
+- 라우트별 차감 여부(잔액 확인만 / 차감 대상)는 §6B.3 표를 따른다. 위 표의 판정 대상은 바뀌지 않는다.
 - 이용 기간 경계는 반열린 구간 `[start, end)`로 통일한다. `end` 시각 정각에는 이미 만료다.
 
 ---
@@ -193,8 +222,12 @@ free_access_end   = max(trial_end, open_promo_end)
 | 해지 후 기간 종료 (V-5, 2026-11-29 오너 결정) | "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요." (해지 출처 user·app_store·admin·card_deleted·guardian_revoked 공통) | 구독 다시 시작하기 |
 | 환불로 종료 (V-5, 2026-11-29 오너 결정) | "환불이 처리되어 Basic 이용이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요." (구독 관리 화면 환불 안내와 같은 문구) | 구독 다시 시작하기 |
 | 그 밖의 종료 (V-5, 2026-11-29 오너 결정) | "Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요." (사유를 알 수 없을 때의 중립 문구) | 구독 다시 시작하기 |
+| 풀이 화면 AI 요청 402 — `credits_enabled = true` (2026-12-16) | 요금제 선택 팝업(BILL-12A, Figma 미정 — Q31): 위 결제 유도 팝업을 대체한다. Basic 카드(월 27,000원, 무제한)와 충전 카드(10,000원부터, 문제당 1,000원) 두 개 | Basic으로 시작하기(→ 위 구독 흐름) · 충전하기(→ BILL-12B) · 닫기 |
+| 잔액 부족 (`credits_exhausted`, 2026-12-16) | 잔액 부족 팝업(BILL-12D, 문구는 Figma 확정 때): 남은 크레딧과 문제당 차감액, 기존 기록은 계속 볼 수 있다는 안내 | 충전하기 · Basic으로 시작하기 · 닫기 |
+| 선불 이용 중 (`credit`, 2026-12-16) | 마이페이지 잔액 배너(BILL-1B): 사용 가능 크레딧과 약 N문제 | 문제 풀기 · 충전하기 |
 
 - 만료(`expired`) 문구는 사유별이다(V-5). 판정(§3.4)은 바뀌지 않고, 서버가 마지막 유료 구독으로 사유(`trial_ended`·`payment_failed`·`canceled`·`refunded`·`ended`)를 정해 402 응답 `message`와 `GET /api/billing/status`의 `notice.message`에 같은 문구를 쓴다. 무료 이용 종료가 마지막 구독 종료보다 늦으면 체험 종료 문구다. 규칙 표는 `docs/API_SPEC.md` "이용 권한 게이트"에 있다. 풀이 화면 결제 유도 팝업 부제는 Figma 고정 문구 그대로 둔다(D-7).
+- (2026-12-16) 선불 화면 목록과 문구 원칙은 §6B.9를 따른다. `credits_enabled = false`이면 위 선불 행은 보이지 않고 기존 결제 유도 팝업을 쓴다.
 - 화면의 모든 날짜는 서버(`GET /api/billing/status`)가 `billing_settings`와 `profiles` 값으로 만들어 내려준다. 화면 코드에 "11월 15일" 같은 날짜를 고정으로 쓰지 않는다(무료 운영 연장 시 설정값만 바꾼다).
 - 오픈 무료 운영 문구의 `{M월 D일}`은 `open_promo_end_at - 1초`의 KST 날짜다(기본값 12월 29일).
 - 남은 기간 문구는 **KST 달력 날짜** 기준이다. `D = (free_access_end - 1초 의 KST 날짜) - (now의 KST 날짜)`
@@ -244,7 +277,8 @@ free_access_end   = max(trial_end, open_promo_end)
 
 | 항목 | 내용 |
 |---|---|
-| 현재 플랜 | 오픈 무료 / 무료 체험 / Basic / Basic(해지 예약) / 이용 종료 |
+| 현재 플랜 | 오픈 무료 / 무료 체험 / Basic / Basic(해지 예약) / 선불 이용 중(2026-12-16) / 이용 종료 |
+| 크레딧 (2026-12-16) | 충전 이력이 있으면 사용 가능 크레딧(유상·보너스 구분)과 약 N문제, "충전하기", 충전·사용 내역(BILL-11B) 링크. Basic·체험·무료 운영 중이면 "Basic·체험 중에는 차감되지 않아요"(DC-7) |
 | 날짜 | 무료 이용 종료일 **또는** 다음 결제일. 해지 예약 상태면 "M월 D일까지 이용 가능" |
 | 등록 카드 | 카드사 + 마스킹 번호 (예: 신한 ****1234) |
 | 결제내역 | 결제일, 이용 기간, 금액, 상태(완료/실패/취소/환불), 영수증 링크 |
@@ -287,6 +321,8 @@ free_access_end   = max(trial_end, open_promo_end)
 
 **규칙**
 - 보호자 동의는 **플랜·가격·주기 단위**로 유효하다. 가격이나 주기가 바뀌면 다시 동의를 받는다. 같은 조건이면 해지 후 재구독할 때 다시 받지 않는다. App Store 가격이 27,000원과 다르면(Q23) Apple 구매용 동의는 App Store 가격을 보여주고 따로 받는다.
+- **선불 충전에도 같은 절차를 적용한다(2026-12-16, DC-11).** 한 번 동의로 목록의 충전권(1회 최대 50,000원)을 반복 구매할 수 있다. 철회하면 이후 충전을 막고 잔액은 유지한다. 구독 동의와 충전 동의는 따로 받는다(보여 주는 조건이 다르다). 상세 §6B.8.
+- **만 14세 미만 가입 동의(2026-12-17, L0 AUTH-13, 목표 1/15).** 만 14세 미만 가입에 필요한 보호자 동의도 같은 인프라(1회용 토큰·NCP 메일·보호자 공개 화면·철회 링크)로 받되 `guardian_consents.scope = 'signup'`으로 따로 기록한다. 근거가 다르므로(가입: 개인정보 보호법 제22조의2, 결제: 민법 제5조) 가입 동의는 결제·충전 동의를 대신하지 않고, 결제 동의도 가입 동의를 대신하지 않는다. `scope = 'signup'` 동의의 조회·결정·요청·재발송·철회는 **결제 열림 게이트(`checkout_opens_at`·긴급 닫기)를 타지 않는다** — 결제가 닫혀 있어도 가입은 돼야 하기 때문이다. 대신 AUTH-13 오픈 설정과 처리방침 v1.1 시행 시각을 확인한다. 가입 동의 토큰은 7일이 아니라 최초 요청 + 5일에 만료된다. 만 14세 미만 가입자는 1단계 연령 확인을 건너뛰고 `minor_under_19`로 저장하며, 2단계 보호자 정보 칸에 가입 보호자의 이름·관계·이메일을 미리 채운다(수정 가능). 가입 동의만 있고 결제(`subscription`)·충전(`credit_packs`) 동의가 없으면 결제·충전 API는 `403 guardian_consent_required`다. 상세 L1_AUTH §4.3~§4.5.
 - **Apple 구매에도 같은 절차를 적용한다(2026-11-23).** iOS 앱은 StoreKit 구매 버튼을 보여주기 전에 서버의 구매 자격 확인(§6A.3)을 거치고, 서버는 웹과 같은 기준으로 보호자 동의를 확인한다. Apple의 가족 공유·구매 요청·스크린 타임 같은 보호자 기능이 이 절차를 대신하거나 바꾸는지는 법률 검토로 정한다(Q24).
 - 카드는 학생 본인 카드와 보호자 카드 모두 쓸 수 있다. 카드 명의자 확인은 하지 않는다(토스 카드 등록창의 카드사 인증에 맡긴다).
 - 보호자가 "동의하지 않습니다"를 고르거나 링크가 만료되면 학생은 결제할 수 없고 무료 이용 종료 후 `expired` 상태가 된다. 학생은 동의를 다시 요청할 수 있다.
@@ -314,7 +350,7 @@ free_access_end   = max(trial_end, open_promo_end)
 | 월말 결제 | 해당 날짜가 없는 달은 말일에 결제하고, 그다음 달은 원래 기준일로 복원 |
 | 늦게 구독 시작 | 체험 종료 후 지난 기간은 청구하지 않는다. 구독 시작일이 새 기준일이 된다 |
 | 구독 해지 | 즉시 다음 자동결제를 중단(해지 예약). 이미 결제한 이용 기간 끝까지 사용. 화면 안내는 "결제일 전날까지 해지하면 다음 결제가 진행되지 않아요". 서버는 결제 시도 직전까지 해지를 반영한다(§6.3) |
-| 환불 | 해지와 별도로 처리. **관리자 수동 환불(Q2 결정, 2026-11-29)**: 사용자가 고객 문의로 요청하면 관리자가 약관 v1.2 환불 조항에 따라 금액을 정해 `POST /admin/billing/refund`로 결제 취소와 권한 조정(`revoke_now` 즉시 종료 / `keep_until_period_end` 기간 끝까지 이용 후 종료 / `none` 그대로)을 한다. 자동 금액 계산·사용자 환불 요청 화면은 없다. 토스 결제에만 적용(Apple은 Apple이 처리, §6A) |
+| 환불 | 해지와 별도로 처리. **관리자 수동 환불(Q2 결정, 2026-11-29)**: 사용자가 고객 문의로 요청하면 관리자가 약관 v1.2 환불 조항에 따라 금액을 정해 `POST /admin/billing/refund`로 결제 취소와 권한 조정(`revoke_now` 즉시 종료 / `keep_until_period_end` 기간 끝까지 이용 후 종료 / `none` 그대로)을 한다. 자동 금액 계산·사용자 환불 요청 화면은 없다. 토스 결제에만 적용(Apple은 Apple이 처리, §6A). **환불 기준(2026-12-17 오너 결정):** 결제 후 7일 안이고 그 이용 기간에 AI 기능(§3.4 차단 대상 라우트)을 한 번도 쓰지 않았으면 청약철회로 전액 환불한다. 이용을 시작하면 환불하지 않는다(고객 클레임은 관리자 판단 예외). "이용 시작"은 결제 시각 뒤 AI 라우트 호출 기록으로 관리자가 확인한다 |
 | 첫 결제 실패 | Basic을 활성화하지 않고 재시도 안내 |
 | 갱신 결제 실패 | `past_due`로 바꾸고 결제일 당일(이용 기간 끝, 결제일 다음 날 00:00)까지는 Basic을 유지한다. 실패 즉시 화면에 카드 확인·변경 안내. 기간이 끝나면 새 AI 요청 제한, 기존 기록 유지 |
 | 결제 재시도 | 초기에는 사용자가 직접 재시도. **기간이 끝나기 전(`past_due`)에 성공**하면 원래 기간에 이어서 다음 기간을 시작하고 기준일은 그대로 둔다. **기간이 끝난 뒤(`expired`)에 성공**하면 성공 시점부터 새 이용 기간을 시작하고 기준일을 성공일로 바꾼다 |
@@ -549,6 +585,178 @@ iOS 앱                        수풀잉 서버                            Apple
 
 ---
 
+## 6B. 선불 충전 (크레딧) (BILL-14~BILL-20, 2026-12-16 추가)
+
+> 근거: 오너 결정(2026-12-16)과 `.omc/plans/billing_credits_plan.md`. 결정 번호 DC-0~DC-22는 §11에 기록한다.
+
+### 6B.1 원칙
+
+- 체험이 끝난 사용자는 **월정액 Basic**(월 27,000원, 무제한)과 **선불 충전**(충전권을 사서 문제 단위로 차감) 중 고른다. 둘 다 가질 수 있다.
+- 판정 순서는 `basic_active` > `open_promo` > `trial` > `credit` > `expired`다(§3.4). Basic·체험·무료 운영 중에는 차감하지 않고 잔액을 보존한다(DC-7). 구독이 끝나면 남은 잔액을 자동으로 이어 쓴다(DC-20).
+- 잔액이 모자라면 기존 `402 subscription_required`에 `details.reason = "credits_exhausted"`를 붙인다(DC-5). 새 HTTP 상태나 새 오류 코드를 만들지 않는다.
+- 출시: **12/30 월정액과 함께**, 웹 + 토스 일반결제(카드)만(DC-13, DC-16). Apple 소모성 인앱결제는 iOS 앱 출시 때 2차로 연다(§6B.10).
+- 서버 스위치 `billing_settings.credits_enabled`(기본 `false`, 60초 캐시)로 연다. 꺼져 있으면 판정·응답·화면이 선불 도입 전과 같아야 한다. 막판에 문제가 생기면 스위치만 끄고 월정액만으로 12/30을 연다.
+- 크레딧 테이블은 결제 테이블과 같이 **서버 전용**이다(§7.2).
+
+### 6B.2 단가와 충전권 (DC-0, DC-10)
+
+| 항목 | 값 | 설정 위치 |
+|---|---|---|
+| 크레딧 단위 | 1크레딧 = 100원 | `billing_settings.won_per_credit` (기본 100) |
+| 문제당 차감액 | 10크레딧(1,000원) | `billing_settings.credits_per_problem` |
+
+| 충전권 (`credit_packs.id`) | 결제 금액 | 유상 크레딧 | 보너스 크레딧 | 풀 수 있는 문제 | 실효 문제당 |
+|---|---|---|---|---|---|
+| `credit_10000` | 10,000원 | 100 | 0 | 10 | 1,000원 |
+| `credit_30000` | 30,000원 | 300 | 20 | 32 | 약 938원 |
+| `credit_50000` | 50,000원 | 500 | 50 | 55 | 약 909원 |
+
+- 선불 실효 단가(909~1,000원)는 Basic을 월 30문제로 환산한 값(900원)보다 높다. 한 달에 27문제를 넘게 풀면 Basic이 더 싸다. 요금제 선택 화면은 이 관계를 보여준다.
+- 문제당 차감액은 원가 추정(문제당 약 300~900원)에 근거한 값이다. 운영 로그로 실제 토큰 사용량을 잰 뒤 8~12크레딧 사이에서 조정할 수 있다(Q28). 올릴 때는 기존 잔액 보유자에게 사전 고지한다(DC-22, Q8 공지 기능과 연결).
+- 보너스 크레딧은 환불 대상이 아니다. 차감은 유상 크레딧부터 한다(DC-10).
+- 크레딧은 유효기간이 없다(DC-8). Apple 소모성 상품은 유효기간을 둘 수 없으므로(App Store 심사 지침 3.1.1) 토스 크레딧도 같게 둔다.
+
+### 6B.3 문제 1개의 정의와 차감 시점 (DC-1 B안, DC-2)
+
+- 차감 단위는 **원본 문제(root problem)** 하나다. 원본 키 = `coalesce(problems.source_problem_id, problems.id)`.
+- 원본 문제에서 **처음으로 결과를 받는 호출**(진단·풀이·이어풀기·후속 질문·추천 질문 중 하나)에서 1회만 차감한다.
+- 같은 원본 문제의 재시도·이어풀기·채팅·추천 질문은 추가 차감이 없다.
+- 재열람(`POST /api/problems/:problemId/reopen`)은 지금 새 `problemId`를 만들고 원본 연결을 남기지 않는다(`problems.router.ts`). 재열람할 때 `problems.source_problem_id`에 원본 키를 저장해, 재열람한 문제를 다시 풀어도 차감하지 않는다(DC-2). 재열람을 여러 번 해도 원본 키는 처음 문제 하나다.
+- 이미 차감이 확정된 원본 문제는 잔액이 0이어도 계속 이용한다(§3.4). 단 문제당 후속 질문 상한(§6B.5)은 따른다.
+- 차감 판단은 `credit` 판정일 때만 한다. Basic·체험·무료 운영 중에 푼 문제는 나중에 `credit` 상태가 되어 다시 열어도 그 시점에 처음 결과를 받는 호출에서 차감한다(그 전에는 차감 기록이 없으므로).
+
+| 라우트 | `credit` 상태에서의 처리 |
+|---|---|
+| `POST /api/problems/recognize` | 잔액 확인만(사용 가능 크레딧 ≥ 문제당 차감액). 차감 없음. 사전 호출 하루 상한 대상 |
+| `POST /api/problems/:problemId/work-lines` | 잔액 확인만(원본이 이미 확정 차감이면 확인 생략). 차감 없음. 사전 호출 하루 상한 대상 |
+| `POST /api/problems/:problemId/diagnose` | 차감 대상. 원본에 확정 차감이 없으면 예약 → 결과 응답 전 확정 / 오류 시 반환 |
+| `POST /api/problems/:problemId/solve` (SSE) | 차감 대상. 스트림 헤더 전에 예약, `done` 이벤트에서 확정, 오류·끊김이면 반환 |
+| `POST /api/problems/:problemId/resume` (SSE) | solve와 같음 |
+| `POST /api/problems/:problemId/chat` | 차감 대상(원본 첫 결과일 때). 후속 질문 상한 대상 |
+| `POST /api/problems/:problemId/suggestions` | 차감 대상(원본 첫 결과일 때) |
+
+- 수용 기준 예: 같은 문제에서 solve 3회와 resume·채팅 10회 → `credit_charges` 확정 1건(10크레딧). 인식·줄 인식만 하고 끝낸 문제 → 차감 0. 재열람 후 다시 풀기 → 추가 차감 0.
+
+### 6B.4 예약·확정·반환과 원장 (BILL-17, DC-6)
+
+> 2026-12-17: C1 코드(`supabase/migrations/20270126000000_billing_credits.sql`, `docs/API_SPEC.md` "선불 크레딧 C1")에 맞췄다. 이름·스키마는 코드가 기준이다.
+
+- 잔액 변동은 모두 추가만 되는 원장(`credit_ledger`)에 남긴다. 원장 행은 고치거나 지우지 않는다(DB 트리거로 막음 — 지금 추가 중).
+- `credit_accounts.balance`는 **지금 쓸 수 있는 크레딧**이다. 예약 중인 크레딧은 이미 빠져 있다. 항상 `balance = 그 계정 credit_lots.remaining_credits 합`이다.
+- 차감 키 `charge_key` = 원본 문제 id 문자열(`coalesce(problems.source_problem_id, problems.id)`, §6B.3).
+- 처리 단계 (모두 RPC, `security definer`, 실행은 service role만)
+
+| 단계 | RPC | 시점 | 처리 |
+|---|---|---|---|
+| 예약(hold) | `credit_hold` | AI 호출 전(SSE는 응답 헤더 전) | 같은 사용자·같은 `charge_key`에 `held`가 있으면 `joined`(새로 깎지 않음), `committed`가 있으면 `already_charged`(잔액 0이어도 진행). 없으면 `balance ≥ 차감액`인지 보고 **이때 lot에서 크레딧을 뺀다**: 유상(`paid`) 먼저, 그다음 보너스. 같은 종류 안에서는 만료가 빠른 것(만료 없음은 뒤), 그다음 먼저 받은 것부터. 뺀 lot 목록은 `lot_allocations`에 남긴다. 원장 `hold`(delta −). 모자라면 `insufficient` → 402 `credits_exhausted` |
+| 확정(commit) | `credit_commit` | SSE: `done`을 보낸 뒤. JSON 라우트(진단·질문·추천 질문): **응답을 보낸 직후** | **상태만** `committed`로 바꾼다. 잔액·lot은 바꾸지 않는다. 원장 `commit`(delta 0). 결과: `committed` / `already_committed` / `released` / `not_found` |
+| 반환(release) | `credit_release` | `done`·응답 전 AI 오류·검증 실패·연결 끊김 | `held`만 되돌린다. `lot_allocations`의 같은 lot에 크레딧을 돌려주고 잔액을 올린다. 원장 `release`(delta +). 확정·반환된 차감은 바꾸지 않는다(`not_held`) |
+| 만료 반환 | `credit_sweep_holds` | 예약 후 30분 | 기존 10분 `tick`이 `hold_expires_at`이 지난 `held` 예약을 반환한다. 예약 유효 시간은 30분(`billing_settings.hold_ttl_seconds` 기본 1800초, Q34 결정 2026-12-17) |
+
+- 잠금 순서는 항상 `credit_accounts` → `credit_charges`(→ `credit_lots`)다. 확정은 `credit_charges` 행 하나만 잠근다. 잔액·lot 남은 양은 check 제약으로 음수를 막는다.
+- 같은 사용자·같은 `charge_key`의 `held`·`committed` 차감은 1건만 허용한다(부분 고유 인덱스 `(user_id, charge_key)`). 동시 요청이 와도 같은 문제에 두 번 차감하지 않는다.
+- 확정이 `released`(이미 반환됨)를 돌려주면 호출 측이 다시 예약을 시도한다. 잔액이 모자라면 결과는 그대로 두고 차감하지 않으며 `[billing-alert]` 로그를 남긴다(잔액 음수 금지가 우선).
+- 차감 RPC가 실패하면(DB 일시 장애) 요청을 허용하고 `[billing-alert]` `credit_charge_failed`를 남긴다. JSON 라우트의 확정 실패도 허용하고 알림을 남긴다(이미 응답을 보냈다). 확정되지 않은 예약은 만료 반환으로 풀린다(DC-6, 기존 O2와 같음).
+- 원장과 차감 기록은 `problems`와 FK로 묶지 않는다. 문제를 지우면 학습 기록은 cascade로 지워지지만 결제 기록은 5년 분리 보관해야 하기 때문이다. 원본 키는 문자열로만 남긴다.
+- 일일 대조(C1 범위 아님 — C2에서 토스 충전 대조와 함께 만들고 C6 운영 켜기 전에 확인): 계정별 `balance = lot 남은 양 합 = 마지막 원장 balance_after`, `held` 차감의 `lot_allocations` 합이 예약분과 같은지 확인하고 불일치는 운영 알림(목표 0, §10).
+
+### 6B.5 원가 방어 설정값 (DC-3, DC-4)
+
+| 설정 (`billing_settings`) | 의미 | 초기값 |
+|---|---|---|
+| `chat_limit_per_problem` | `credit` 상태에서 원본 문제 하나에 허용하는 후속 질문 수(`credit_charges.chat_count`, 실패한 질문은 되돌림, RPC `credit_chat_count`) | 오너가 원가 실측 뒤 정함(Q32). 코드 기본값 `null` = 무제한 |
+| `uncharged_precall_daily_limit` | `credit` 상태에서 차감 없는 인식·줄 인식의 KST 하루 호출 수(`credit_precall_counters`, RPC `credit_precall_take`) | 오너가 정함(Q32). 코드 기본값 `null` = 무제한 |
+
+- 두 상한은 `credit` 상태에만 적용한다. Basic·체험·무료 운영은 무제한(Q16)이다.
+- 상한을 넘으면 `429 rate_limited` + `details.reason`(후속 질문: `"chat_limit"`, 사전 호출: `"precall_daily_limit"`)을 반환한다. 차감은 일어나지 않는다. 화면 문구는 Figma 확정 때 정한다.
+
+### 6B.6 토스 일반결제 충전 흐름 (BILL-15, DC-15, DC-16)
+
+빌링키 자동결제가 아니라 **일반결제**(결제창 승인 → `POST /v1/payments/confirm`)다. 지금 코드에는 이 호출이 없으므로 새로 만든다. 일반결제 계약이 따로 필요한지는 토스에 확인한다(Q29).
+
+| 단계 | 화면 | 서버 |
+|---|---|---|
+| 1. 충전권 선택 | BILL-12B: 충전권 3개, 지급 크레딧(유상·보너스), 문제 수 | `GET /api/billing/credit-packs` (서버 금액) |
+| 2. 결제 전 고지·동의 | 충전 금액, 지급 크레딧, 문제당 차감액, 유효기간 없음, 환불 기준(`billing_settings.credit_refund_notice` + 약관 v1.2 선불 조항 링크). Basic·체험 중이면 "Basic·체험 중에는 차감되지 않아요". 동의 체크박스 ① 충전 조건 확인 ② 이용약관·환불 기준 동의(미리 체크하지 않음, 둘 다 체크해야 결제 버튼 활성) | — |
+| 3. 주문 생성 | "결제하기" | `POST /api/billing/credits/checkout/start`: 스위치·약관 시행·연령·보호자 동의(§6B.8)·충전권 활성 확인 → `credit_orders`(`pending`, 서버 금액) 생성, 동의 기록 저장 → `orderId`·`amount`·`orderName`·`customerKey`·success/fail URL 반환. 같은 사용자·같은 충전권의 진행 중 주문은 재사용 |
+| 4. 결제창 | 토스 결제창(카드) | — |
+| 5. 승인 | successUrl → "결제를 확인하고 있어요" | `POST /api/billing/credits/checkout/confirm`: `orderId` 소유자·`amount`가 주문 금액과 같은지 확인(다르면 400, 토스 호출 없음) → 토스 승인(`Idempotency-Key` = 주문 기준) → `DONE`이면 한 트랜잭션에서 주문 `paid`, 충전분(`credit_lots`) 생성, 원장 `purchase`·`bonus`, 잔액 증가 |
+| 6. 결과 | BILL-12C 충전 성공(지급 크레딧·현재 잔액) / 실패(사유, 다시 시도) → 원래 화면으로 복귀 | 이미 `paid`인 주문의 재요청은 저장된 결과를 돌려준다(지급 1회) |
+
+- 금액·지급 크레딧은 서버가 `credit_packs`에서 정한다. 요청 본문의 금액·크레딧은 무시한다.
+- 승인 응답 유실·타임아웃: 주문을 `unknown`으로 두고 주문번호 조회(`GET /v1/payments/orders/{orderId}`)로 확정한다. 조회 전에는 다시 승인하지 않는다. 기존 `tick`의 대사 단계와 일 1회 전체 대조에 `credit_orders`를 넣는다.
+- failUrl·사용자 취소: 주문 `failed`, 지급 0.
+- 결제를 만드는 엔드포인트는 기존과 같이 사용자별 DB 잠금 + 진행 중 주문 재사용으로 중복 클릭을 막는다.
+- 결제 열림 조건: `credits_enabled = true`, 약관 v1.2 시행, `credit_refund_notice` 입력, 토스 키 설정. 하나라도 없으면 `403 credits_disabled`.
+- 구독(`subscriptions`)과 별개다. Basic 구독 중에도 충전할 수 있다(DC-7). 충전은 구독의 결제사 충돌 규칙(`subscription_exists_other_provider`)을 따르지 않는다.
+
+### 6B.7 환불·유효기간·탈퇴 (BILL-20, DC-8, DC-9, DC-14, DC-22)
+
+| 경우 | 처리 |
+|---|---|
+| 결제 후 7일 안, 그 주문의 크레딧을 하나도 쓰지 않음 | 전액 취소(청약철회). 그 주문의 유상·보너스 크레딧 전부 회수 |
+| 그 충전분을 1크레딧이라도 씀, 또는 7일 지남 | **환불하지 않는다(2026-12-17 오너 결정).** 남은 잔액도 환불하지 않고 계속 쓸 수 있다. 보너스 크레딧은 어떤 경우에도 환불하지 않는다 |
+| 틀린 AI 결과 | 결과가 틀려도 차감한다(차감 기준은 §6B.3 그대로). 고객 문의가 있으면 관리자가 판단해 크레딧을 복구하거나(관리자 크레딧 조정) 그 충전분을 환불한다(관리자 충전 환불, 클레임 예외) |
+| 크레딧 유효기간 | 없음. 시간이 지나도 소멸하지 않는다 |
+| 탈퇴 | 탈퇴 전 화면에 남은 잔액 경고와 환불 요청 방법을 안내한다. 탈퇴하면 잔액은 더 쓸 수 없다. 원장·주문·환불 기록은 사용자 연결을 끊고 5년 분리 보관(§7.1) |
+| 차감액 인상 | 기존 잔액 보유자에게 사전 고지(L0 NOTICE-3, DC-22). NOTICE-2·3이 준비된 뒤에만 올린다 |
+
+- 환불은 **관리자가 수동으로** 처리한다(`POST /admin/billing/credits/refund`, 기존 관리자 3중 인증). 사용자 환불 요청 화면은 만들지 않는다. 사용자는 고객 문의로 요청한다.
+- 결제 전 환불 요약(`billing_settings.credit_refund_notice`, §6B.6 단계 2)과 약관 v1.2 선불 환불 조항은 이 표와 같아야 한다(2026-12-17 약관 초안 기준): 결제 후 7일 안이고 그 충전분을 하나도 쓰지 않았을 때만 전액 환불, 한 번이라도 쓰면 남은 크레딧은 환불하지 않음, 보너스 크레딧은 환불하지 않음. 수수료 공제나 "남은 유상 크레딧 환불" 문구는 쓰지 않는다. 문구는 오너가 약관 문안과 같게 넣는다.
+- 알려진 위험(2026-12-17): "사용 시작 후 잔액 환불 없음"은 공정위 표준약관의 잔여 금액 환불 조항, 전자금융거래법 제19조(선불전자지급수단 잔액 환급)와 충돌할 수 있다. 오너가 위험을 알고 결정했고, 법률 검토는 계속한다(Q30, Q33). 검토 결과 잔액 환불이 필요하면 이 표와 약관을 함께 고친다.
+- **관리자 기능 (C2 범위, 2026-12-17):**
+
+| 기능 | 경로 | 처리 |
+|---|---|---|
+| 크레딧 복구·조정 | `POST /admin/billing/credits/adjust` | 기존 RPC `credit_admin_adjust(user, delta, kind, idempotency_key, reason, actor)`를 부른다. `delta > 0` 지급(복구), `delta < 0` 회수(그 종류 충전분에서 먼저 받은 것부터, 모자라면 아무것도 바꾸지 않음). 사유·멱등키 필수. 원장에 관리자·사유와 함께 1회 기록(같은 키 재요청은 `duplicate`) |
+| 충전 환불 | `POST /admin/billing/credits/refund` | 토스 충전 주문 1건의 결제를 취소하고(전액 또는 관리자가 정한 금액) 그 주문 충전분의 남은 유상·보너스 크레딧을 회수한다. `kind`: `withdrawal_7d`(7일 안 전부 미사용 — 서버가 조건 검사) / `claim`(고객 클레임 예외 — 관리자 판단, 환불액 ≤ 주문 금액만 검사) |
+
+- 두 경로는 `adminBilling.router.ts`와 같은 3중 인증(`X-Admin-Token` + 관리자 Supabase JWT + 사용자 id 허용 목록)과 `[billing-admin]` 로그를 따른다. UI는 없고 curl/스크립트로 쓴다(런북은 `docs/DEPLOYMENT.md`).
+- 서버는 환불 금액을 계산하지 않는다(Q2와 같은 방식). `withdrawal_7d`에서 7일이 지났거나 1크레딧이라도 썼으면 `409 credit_refund_not_allowed`.
+- 환불 대상 크레딧이 예약 중이면 `409 credit_hold_active`로 거부하고 예약이 풀린 뒤 다시 한다.
+- 토스 취소는 `POST /v1/payments/{paymentKey}/cancel`(`Idempotency-Key`)로 1회, 응답 유실 시 조회로 확정한다. 회수와 원장 `refund` 기록은 취소 확정과 같은 트랜잭션에서 한다.
+- "썼는지"는 주문별 충전분(`credit_lots.remaining`)으로 판단한다. 차감은 유상 먼저·오래된 충전분 먼저이므로 주문 단위로 남은 양이 정해진다.
+
+### 6B.8 만 19세 미만 보호자 동의 확장 (BILL-11 연장, DC-11)
+
+- 만 19세 미만으로 신고한 학생은 충전 전에 보호자 동의가 있어야 한다. 흐름은 §4.5와 같다(연령 신고 → 보호자 정보 → 이메일 링크 → 동의).
+- 충전 동의는 구독 동의와 **따로** 받는다(`guardian_consents.scope = 'credit_packs'`). 보호자 화면에는 충전권 목록(금액·지급 크레딧), 1회 최대 50,000원, 문제당 차감액, 유효기간 없음, 환불 기준, 미성년자 계약 안내를 보여준다.
+- 한 번 동의하면 목록의 충전권을 몇 번이든 다시 살 수 있다. 충전권 금액이 바뀌거나, 1회 최대 금액을 넘는 충전권이 생기거나, 문제당 차감액이 오르면 다시 동의를 받는다.
+- 보호자가 철회하면 이후 충전(`credits/checkout/start`·`confirm`)이 `403 guardian_consent_required`다. 이미 받은 잔액은 유지하고 계속 쓸 수 있다.
+- 동의 없이 충전된 사실을 보호자가 알려오면 §6B.7 관리자 수동 환불로 처리한다.
+
+### 6B.9 화면 (BILL-19, DC-19)
+
+Figma 프레임은 아직 없다(번호 임시, Q31). 프레임이 확정되면 `docs/FIGMA_SCREEN_MAP.md`·`docs/COMPONENT_MAP.md`에 반영하고 design-agent 사전 검토를 거친다.
+
+| 임시 번호 | 화면 | 내용 |
+|---|---|---|
+| BILL-12A | 요금제 선택 팝업 | 지금의 "Basic 구독이 필요해요" 팝업(`501:7693`)을 대체. Basic 카드와 충전 카드 두 개 |
+| BILL-12B | 충전권 선택 + 결제 전 고지·동의 | §6B.6 단계 1~2 |
+| BILL-12C | 충전 성공·실패 | 기존 7B/7C 틀 재사용 여부는 design 사전 검토에서 정함 |
+| BILL-12D | 잔액 부족 팝업 | 402 `credits_exhausted` |
+| BILL-10F | 설정 "선불 이용 중" 상태 | `PlanSummary` credit 변형. 색 토큰은 "결정 필요" |
+| BILL-1B | 마이페이지 잔액 배너 | 사용 가능 크레딧, 약 N문제 |
+| BILL-11B | 충전·사용 내역 | 충전(금액·지급 크레딧)·차감(문제 날짜)·반환·환불, 원장 기준 |
+| BILL-6A 변형 | 보호자 동의 화면의 충전 조건 | §6B.8 |
+
+- 잔액은 설정 요약, 마이페이지 배너, 잔액 부족 팝업에 보여준다. Solve 화면 잔액 표시는 Figma가 나온 뒤 정한다(DC-19).
+- 잔액·차감액·문제 수는 모두 서버 값이다. 화면이 계산하지 않는다.
+- 402 → 요금제 선택 → 충전 → 원래 화면 복귀를 실제 라우터를 거치는 E2E로 검증한다.
+
+### 6B.10 Apple 소모성 인앱결제 크레딧 (BILL-18, 2차)
+
+12/30 범위가 아니다. iOS 앱을 출시할 때 함께 연다.
+
+- 충전권마다 App Store 소모성(consumable) 상품을 만든다(`credit_packs.apple_product_id`). 가격은 가장 가까운 원화 가격 등급을 고른다(DC-17).
+- 서버는 앱이 보낸 서명 거래를 검증한다(§6A.3과 같은 방식: 인증서 체인, `bundleId`, 상품 ID, `appAccountToken` = `customer_key`). 지금 서버는 구독 상품이 아니면 거부하므로(`appleSync.ts`) 소모성 분기를 새로 만든다.
+- `transactionId`로 멱등 처리해 같은 거래는 한 번만 지급한다.
+- Apple 환불(`REFUND` 알림)은 그 거래로 받은 크레딧을 **남은 잔액 안에서만** 회수한다. 이미 써서 모자란 부분은 `credit_refunds.shortfall_credits`에 기록하고 운영 알림을 보낸다(DC-18).
+- Apple 소비 정보 응답(`CONSUMPTION_REQUEST`)은 2차 안에서도 나중에 한다(DC-17).
+- 웹에서 산 크레딧을 iOS 앱에서 쓰려면 앱 안에서도 같은 크레딧을 IAP로 팔고 있어야 한다(지침 3.1.3(b)). 그래서 iOS 앱 공개와 Apple 크레딧 개시를 함께 하는 것을 기본으로 한다.
+
+---
+
 ## 7. 데이터 모델 (Supabase / Postgres)
 
 > 모든 결제 관련 테이블은 **서버 전용**이다. 사용자 JWT로는 조회·수정 불가(RLS로 차단, service role만 접근). 사용자 화면은 서버 API가 필요한 필드만 골라 내려준다.
@@ -689,7 +897,8 @@ iOS 앱                        수풀잉 서버                            Apple
 | decided_at / revoked_at | timestamptz | |
 | decided_ip / decided_user_agent | text | 동의 증빙 |
 | created_at | timestamptz | |
-| 제약 | | 학생당 `pending` 1건(부분 고유 인덱스). 같은 조건의 `approved`가 있으면 재사용 |
+| scope | text | `subscription` / `credit_packs`(2026-12-16) / `signup`(2026-12-17, 만 14세 미만 가입 동의 — L1_AUTH §5.2). 기본 `subscription`. C2 마이그레이션에서 세 값을 함께 만든다 |
+| 제약 | | 학생당 **scope별** `pending` 1건(부분 고유 인덱스 `(user_id, scope)`, 2026-12-17 변경 — 가입 대기와 결제 대기가 겹칠 수 있다). 같은 조건의 `approved`가 있으면 재사용. `signup` 행은 결제 조건 열이 null이고 `token_expires_at`은 최초 요청 + 5일 |
 
 **apple_subscription_bindings** (신규, 3A, §6A.3)
 | 컬럼 | 타입 | 설명 |
@@ -741,10 +950,137 @@ iOS 앱                        수풀잉 서버                            Apple
 | outcome | text | 처리 결과 요약 |
 | raw_payload | jsonb | 서명 검증 후 디코딩한 본문 |
 
-- **계정 삭제와 결제 기록 (Q12 결정)**: 결제 테이블(`subscriptions`, `billing_methods`, `payment_orders`, `payment_attempts`, `subscription_consents`, `guardian_consents`, `apple_transactions`)의 `user_id` FK는 `on delete set null`이다. 계정을 삭제하면 학습 기록은 지금처럼 지우고, 결제·동의 기록은 사용자와 연결을 끊은 채 법정 보관 기간(전자상거래법상 대금결제·계약 기록 5년)까지 분리 보관한 뒤 파기한다. 빌링키는 계정 삭제 즉시 토스에서 삭제 요청하고 DB에서도 지운다. Apple 구독은 수풀잉이 해지할 수 없으므로, 진행 중인 Apple 구독이 있으면 계정 삭제 전에 App Store에서 해지하라고 안내한다.
+**선불 충전 테이블 (2026-12-16, §6B — 2026-12-17 C1 SQL `20270126000000_billing_credits.sql`에 맞춤)** — 모두 서버 전용(RLS 전부 거부, service role만). 금액은 원, 크레딧은 정수.
+
+**credit_packs**
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| id | text PK | `credit_10000` / `credit_30000` / `credit_50000` |
+| name | text | `충전권 10,000원` 등 |
+| currency | text | 기본 `KRW` |
+| amount | int | 토스 청구액(10000 / 30000 / 50000), check `> 0` |
+| credits / bonus_credits | int / int | 유상 100·0 / 300·20 / 500·50 |
+| apple_product_id | text UNIQUE null | Apple 소모성 상품 ID(C5) |
+| sort_order / is_active / created_at | int / boolean / timestamptz | |
+
+- 기본 행은 `on conflict do nothing`으로 넣는다(운영에서 바꾼 값을 덮어쓰지 않음).
+
+**credit_accounts** (사용자당 1행)
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| id | uuid PK | |
+| user_id | uuid UNIQUE FK `auth.users` (on delete set null) | 탈퇴 시 연결만 끊고 행은 남긴다(DC-14) |
+| balance | int | 지금 쓸 수 있는 크레딧(예약분 제외) = lot 남은 양 합. check `>= 0` |
+| created_at / updated_at | timestamptz | |
+
+- 유상·보너스 잔액은 따로 열을 두지 않고 `credit_lots`의 `kind`별 합으로 계산한다(`GET /api/billing/credits`의 `paidBalance`·`bonusBalance`).
+- 402 `credits_exhausted`는 **크레딧 계정이 있는데** 잔액이 모자랄 때 붙는다(`docs/API_SPEC.md`).
+
+**credit_lots** (지급 단위)
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| id | uuid PK | |
+| account_id | uuid FK (on delete restrict) | |
+| user_id | uuid FK (on delete set null) | |
+| kind | text | `paid` / `bonus` |
+| source | text | `toss` / `apple` / `admin` |
+| original_credits / remaining_credits | int | 지급량 / 남은 양. `0 <= remaining <= original` |
+| expires_at | timestamptz null | 항상 null(유효기간 없음, DC-8) |
+| grant_key | text | 지급 RPC 멱등 키(원장 `idempotency_key`와 같은 값) |
+| ref | text null | 주문 id 등 외부 참조 |
+| created_at | timestamptz | 차감 순서에 쓴다 |
+
+**credit_charges** (문제 단위 차감)
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| id | uuid PK | |
+| account_id | uuid FK (on delete restrict) | |
+| user_id | uuid FK (on delete set null) | |
+| charge_key | text | 원본 문제 id 문자열. **`problems` FK 없음** |
+| problem_id | text null | 이 차감을 만든 요청의 문제 id |
+| route | text | 차감을 만든 라우트 |
+| credits | int | 당시 `credits_per_problem`, check `> 0` |
+| status | text | `held` / `committed` / `released` |
+| lot_allocations | jsonb | 예약 때 깎은 lot 목록 `[{lot_id, kind, credits}]` — 반환 때 같은 lot에 되돌린다 |
+| chat_count | int | 문제당 후속 질문 수(DC-3) |
+| hold_expires_at | timestamptz | 예약 시각 + `hold_ttl_seconds`(Q34) |
+| committed_at / released_at / release_reason | timestamptz / timestamptz / text | |
+| created_at / updated_at | timestamptz | |
+| 제약 | | `UNIQUE (user_id, charge_key) WHERE status IN ('held','committed')` — 같은 문제 차감 1건 |
+
+**credit_ledger** (원장, 추가만 가능)
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| id | uuid PK | |
+| account_id | uuid FK (on delete restrict) | |
+| user_id | uuid FK (on delete set null) | |
+| entry_type | text | `grant` / `hold` / `commit` / `release` / `admin_grant` / `admin_revoke`. 충전 환불·Apple 회수용 유형은 C2·C5에서 추가 |
+| delta | int | 잔액 변화(hold −, release +, commit 0) |
+| paid_delta / bonus_delta | int | 유상·보너스 내역 |
+| balance_after | int | 변동 뒤 잔액, check `>= 0` |
+| charge_id | uuid FK null | `credit_charges` |
+| charge_key | text null | |
+| idempotency_key | text UNIQUE | 같은 지급·조정이 두 번 반영되지 않게 한다 |
+| source / ref / reason / actor | text | 관리자 조정은 사유·관리자 필수 |
+| created_at | timestamptz | |
+| 제약 | | UPDATE·DELETE 금지(DB 트리거, 지금 추가 중) |
+
+**credit_precall_counters** (차감 없는 인식·줄 인식 하루 횟수, DC-4)
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| user_id | uuid FK `auth.users` (on delete cascade) | 결제 기록이 아니므로 탈퇴 시 함께 지운다 |
+| day | date | KST 날짜 |
+| count | int | check `>= 0` |
+| 제약 | | PK `(user_id, day)` |
+
+**RPC (C1):** `credit_grant`(지급, 멱등), `credit_hold`, `credit_commit`, `credit_release`, `credit_sweep_holds`(만료 반환), `credit_admin_adjust`(관리자 지급·회수, 사유·멱등 키 필수), `credit_chat_count`, `credit_precall_take`. 모두 `security definer`, 실행은 service role만.
+
+> 아래 `credit_orders`·`credit_refunds`는 **C2 예정**이다. C1 SQL에는 아직 없다. 열 이름은 C2 구현 때 SQL을 기준으로 다시 맞춘다.
+
+**credit_orders** (충전 주문, 기존 `payment_orders`는 구독 전용 제약이 있어 따로 둔다 — DC-15)
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| id | uuid PK | |
+| order_id | text UNIQUE | 토스 주문번호 |
+| user_id | uuid FK (on delete set null) | |
+| provider | text | `toss` / `apple`(2차) |
+| pack_id | text FK | |
+| amount / paid_credits / bonus_credits | int | 서버가 `credit_packs`에서 복사 |
+| status | text | `pending` / `paid` / `failed` / `unknown` / `canceled` / `partial_canceled` |
+| payment_key | text null | 토스 paymentKey |
+| idempotency_key | text | 승인 멱등키 |
+| apple_transaction_id | text UNIQUE null | 2차 |
+| consented_at / terms_version / refund_policy_version | timestamptz / text / text | 결제 전 동의(§6B.6) |
+| shown_amount / shown_credits / shown_credits_per_problem | int | 화면에 보여준 값 |
+| ip / user_agent | text | 동의 증빙 |
+| age_declaration / guardian_consent_id | text / uuid FK null | 만 19세 미만이면 `guardian_consent_id` 필수 |
+| raw_response | jsonb | 민감정보 제거 후 |
+| paid_at / granted_at / created_at / updated_at | timestamptz | |
+
+**credit_refunds**
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| id | uuid PK | |
+| credit_order_id | uuid FK | |
+| user_id | uuid FK (on delete set null) | |
+| kind | text | `withdrawal_7d`(7일 안 전부 미사용 전액) / `claim`(고객 클레임 예외, 관리자 판단, 2026-12-17) / `apple_refund`(2차) |
+| refund_amount / fee_amount | int / int | 관리자가 정한 값 |
+| reclaimed_paid / reclaimed_bonus | int | 회수한 크레딧 |
+| shortfall_credits | int | Apple 환불 때 회수하지 못한 양(DC-18) |
+| status | text | `requested` / `done` / `failed` / `unknown` |
+| idempotency_key | text UNIQUE | |
+| admin_user_id / reason | uuid / text | |
+| created_at / done_at | timestamptz | |
+
+**기존 테이블 변경 (2026-12-16)**
+- `billing_settings`에 열 추가(C1 SQL): `credits_enabled boolean default false`, `credits_per_problem int default 10`, `won_per_credit int default 100`, `hold_ttl_seconds int default 1800`(60~86400, Q34), `chat_limit_per_problem int null`, `uncharged_precall_daily_limit int null`. C2 예정: `credit_refund_notice text`.
+- `guardian_consents`에 `scope text default 'subscription'`(`subscription` / `credit_packs` / `signup` — `signup`은 2026-12-17 추가, 만 14세 미만 가입 동의, L1_AUTH §5.2)와 `shown_max_amount int`(충전 동의면 50000)를 더한다. 같은 조건 재사용 판단과 `pending` 1건 제약은 `scope`별로 한다. 세 값과 인덱스 변경은 C2 마이그레이션 하나로 만든다(가입 쪽 `profiles` 열·`signup_consents`는 L1_AUTH §5가 기준).
+- `problems`에 `source_problem_id uuid null`(원본 문제 id, §6B.3)를 더한다(C1 SQL, FK 없음 — 원본을 지워도 계보가 남는다). 값은 서버만 쓴다(지금 추가 중). 학습 테이블이므로 그 밖의 RLS는 그대로 따른다.
+
+- **계정 삭제와 결제 기록 (Q12 결정)**: 결제 테이블(`subscriptions`, `billing_methods`, `payment_orders`, `payment_attempts`, `subscription_consents`, `guardian_consents`, `apple_transactions`, 그리고 2026-12-16 추가한 `credit_accounts`, `credit_lots`, `credit_ledger`, `credit_charges`, C2 예정 `credit_orders`, `credit_refunds`)의 `user_id` FK는 `on delete set null`이다. `credit_precall_counters`는 결제 기록이 아니므로 `on delete cascade`다. 계정을 삭제하면 학습 기록은 지금처럼 지우고, 결제·동의 기록은 사용자와 연결을 끊은 채 법정 보관 기간(전자상거래법상 대금결제·계약 기록 5년)까지 분리 보관한 뒤 파기한다. 빌링키는 계정 삭제 즉시 토스에서 삭제 요청하고 DB에서도 지운다. Apple 구독은 수풀잉이 해지할 수 없으므로, 진행 중인 Apple 구독이 있으면 계정 삭제 전에 App Store에서 해지하라고 안내한다.
 
 ### 7.2 RLS·권한
-- `profiles`를 뺀 결제 테이블(`billing_settings`, `plans`, `subscriptions`, `billing_methods`, `payment_orders`, `payment_attempts`, `subscription_consents`, `guardian_consents`, `apple_transactions`, `apple_notifications`, `apple_subscription_bindings`, 그리고 3단계에서 추가한 `billing_checkout_sessions`, `billing_job_leases`, `payment_refunds`, `toss_webhook_events`, `billing_reconcile_reports`)은 `anon`/`authenticated` 역할에 SELECT/INSERT/UPDATE/DELETE 정책을 두지 않는다(=전부 거부).
+- `profiles`를 뺀 결제 테이블(`billing_settings`, `plans`, `subscriptions`, `billing_methods`, `payment_orders`, `payment_attempts`, `subscription_consents`, `guardian_consents`, `apple_transactions`, `apple_notifications`, `apple_subscription_bindings`, 그리고 3단계에서 추가한 `billing_checkout_sessions`, `billing_job_leases`, `payment_refunds`, `toss_webhook_events`, `billing_reconcile_reports`, 선불 충전의 `credit_packs`, `credit_accounts`, `credit_lots`, `credit_ledger`, `credit_charges`, `credit_precall_counters`, C2 예정 `credit_orders`, `credit_refunds`)은 `anon`/`authenticated` 역할에 SELECT/INSERT/UPDATE/DELETE 정책을 두지 않는다(=전부 거부).
 - 프론트엔드에서 Supabase 클라이언트로 위 테이블을 직접 읽는 코드가 있으면 서버 API로 바꾼다.
 - `profiles.plan`은 권한 판정에 쓰지 않는다. 판정은 `getEntitlement`만 한다. `profiles`의 본인 SELECT 정책으로 `customer_key`가 본인에게 보이는 것은 허용한다(빌링키가 아니며 카드 등록창 호출에 쓰는 값).
 
@@ -755,16 +1091,21 @@ iOS 앱                        수풀잉 서버                            Apple
 | 개정 항목 | 내용 |
 |---|---|
 | 수집 항목 추가 | 결제 기록(주문번호, 결제 금액·일시, 결제 상태, 카드사, 마스킹된 카드번호, 결제대행사 거래번호), 자동결제 고객 식별값(customerKey, Apple 구매의 appAccountToken과 같은 값), Apple 인앱결제 기록(Apple 거래 식별값 originalTransactionId·transactionId, 상품 ID, 구매·만료·환불 일시, 결제 환경, 결제 금액), 정기결제 동의 기록(동의 일시, 약관 버전, 고지 금액·주기, IP, 브라우저 정보), 연령 자기 신고(만 19세 이상/미만), 보호자 동의 기록(보호자 이름·관계·연락처, 동의 일시·결과, IP, 브라우저 정보) |
+| 수집 항목 추가 (선불, 2026-12-16) | 충전 기록(주문번호, 충전권, 결제 금액·일시, 결제 상태, 결제대행사 거래번호), 크레딧 지급·차감·반환·환불 기록(일시, 크레딧 수, 차감한 문제의 식별값), 충전 동의 기록(동의 일시, 약관 버전, 보여준 금액·크레딧, IP, 브라우저 정보), 충전용 보호자 동의 기록. Apple 크레딧(2차)은 Apple 거래 식별값 |
+| 수집 항목 추가 (만 14세 미만 가입, 2026-12-17) | 가입 연령 구분(만 14세 이상/미만), 법정대리인(보호자) 이름·관계·이메일, 가입 동의 요청·결정·철회 일시와 결과, 보호자에게 보여준 안내(약관·방침) 버전, 동의·거절할 때의 IP·브라우저 정보. 만 14세 미만을 고르고 보호자 동의를 요청한 사용자에게서만, 처리방침 v1.1 시행(12/30) 뒤에만 받는다. 상세 L1_AUTH §5 |
 | 수집하지 않는 항목 | 카드번호 전체, 유효기간, CVC, 카드 비밀번호(결제대행사 결제창에서만 입력), Apple 계정 정보와 App Store 결제 수단 |
-| 이용 목적 | 요금 결제·정기결제, 결제 분쟁 대응, 만 19세 미만 이용자의 법정대리인 동의 확인 |
-| 처리 위탁·제공 | 토스페이먼츠(웹 결제 처리, 자동결제 빌링키 관리), Apple(iOS 앱 인앱결제 처리 — 이용자가 Apple 계정으로 직접 결제하고 수풀잉은 Apple에서 거래 식별값·구독 상태를 받는다. 위탁인지 제3자 제공인지 표기 방식은 법률 검토), NAVER Cloud(보호자 동의 안내 메일 발송 — NAVER Cloud Platform Cloud Outbound Mailer, 2026-11-29 결정. 2026-09-17 SENS로 통합돼 SENS 메일로 발송) |
+| 이용 목적 | 요금 결제·정기결제, 선불 충전·크레딧 차감·환불(2026-12-16), 결제 분쟁 대응, 만 19세 미만 이용자의 법정대리인 동의 확인, 만 14세 미만 아동의 가입에 대한 법정대리인 동의 확인과 기록·안내(2026-12-17, 미승인 5일 안 파기), 약관·요금·차감액 변경 등 중요 고지(회원 이메일, 2026-12-17 DN-2 — 발송은 L0 NOTICE-3) |
+| 처리 위탁·제공 | 토스페이먼츠(웹 결제 처리, 자동결제 빌링키 관리), Apple(iOS 앱 인앱결제 처리 — 이용자가 Apple 계정으로 직접 결제하고 수풀잉은 Apple에서 거래 식별값·구독 상태를 받는다. 위탁인지 제3자 제공인지 표기 방식은 법률 검토), NAVER Cloud(보호자 동의 안내 메일 발송 — NAVER Cloud Platform Cloud Outbound Mailer, 2026-11-29 결정. 2026-09-17 SENS로 통합돼 SENS 메일로 발송. 2026-12-17 DN-2: 중요 고지 메일 발송 목적도 미리 넣는다. 2026-12-17: 만 14세 미만 가입 동의 요청·완료·거절 메일 발송 목적도 넣는다), **Runyour(AI 게이트웨이 — 문제 사진·풀이 필기·질문을 AI 모델에 전달해 인식·진단·풀이 결과를 받는다, 2026-12-17 추가)**. AI 게이트웨이를 Runyour에서 다른 곳으로 바꾸면 이 항목과 처리방침 위탁 문구를 같은 변경에서 고친다 |
 | 보관 기간 | 대금결제·계약 기록 5년(전자상거래법), 그 밖의 결제 관련 정보는 목적 달성 후 파기. 탈퇴 시 학습 기록은 즉시 삭제하고 결제 기록은 분리 보관 |
 | 기존 문구 교체 | `privacy.html:61`("결제 승인 결과와 거래 번호만 보관")을 위 내용으로 바꾼다 |
 
-- L0 AUTH-4(수집 최소화)에 결제·보호자 동의 기록을 예외로 추가한다(L0와 같은 커밋).
+- L0 AUTH-4(수집 최소화)에 결제·보호자 동의 기록을 예외로 추가한다(L0와 같은 커밋). 2026-12-17에 만 14세 미만 가입 보호자 정보도 예외로 더했다(L0 AUTH-4, L1_AUTH §5).
+- **국외 이전(2026-12-17):** 만 14세 미만 아동의 문제·풀이 내용도 Runyour·OpenAI, Supabase, Render로 이전된다. 처리방침 국외 이전 항목에 아동 정보가 포함된다는 점을 적고, 보호자 가입 동의 화면에 이전 내용을 보여주고 동의 항목에 넣는다(L1_AUTH D19). 별도 동의가 필요한지는 법률 확인(L1_AUTH §9-3).
+- **재동의(2026-12-17, DN-10 변경):** 약관 v1.2·처리방침 v1.1 시행 시각(12/30 00:00 KST)부터 기존 회원에게 다시 동의를 받는다(L0 AUTH-12, L1_AUTH §4.1). 약관 v1.2에는 만 14세 미만 법정대리인 동의 가입 조항을 함께 넣는다(제4조 제2항).
+- 사업자 정보(상호·대표자·사업자등록번호·통신판매업 신고번호·주소·전화·이메일)는 약관·처리방침과 사이트 하단에 표시한다(전자상거래법 제10조, 2026-12-17). 값은 법률 문안 초안에 두고 이 문서에는 적지 않는다.
 - **이용약관은 두 번 개정한다.**
   1. **v1.1 (완료, 2026-10-29 시행):** 무료 체험 7일, 무료 운영 기간, 무료 이용 종료 후 안내. v1.0 가입자 경과 조치(30일 유지)를 부칙에 둬서 기존 이용자에게 불리한 변경이 없게 했다.
-  2. **v1.2 (유료 조항):** 요금(월 27,000원), 정기결제, 해지, 청약철회·환불 기준(Q2), 만 19세 미만 법정대리인 동의 절차, **App Store 결제 조항**(iOS 앱 결제는 Apple이 처리하고 갱신·해지·환불은 Apple 정책과 App Store 구독 관리를 따른다는 점). Apple 결제는 12/30 뒤에 열리지만, 나중에 약관을 다시 고치지 않도록 v1.2와 이번 처리방침 개정에 미리 넣는다. 구독은 이용자가 직접 신청할 때만 성립하고 자동으로 청구되지 않으므로, 기본안은 **시행 7일 전 고지**다. 불리한 변경(30일 전)에 해당하는지 법률 검토를 받는다(Q21).
+  2. **v1.2 (유료 조항):** 요금(월 27,000원), 정기결제, 해지, 청약철회·환불 기준(Q2), 만 19세 미만 법정대리인 동의 절차, **선불 충전 조항**(2026-12-16, DC-12: 충전권과 크레딧 단가, 문제 단위 차감 기준, 유효기간 없음, 7일 안 전부 미사용일 때만 전액 취소·사용 시작 후 잔액 환불 없음(2026-12-17), 보너스 환불 제외, 틀린 결과 차감과 클레임 시 관리자 복구·환불, 차감액 변경 사전 고지, 미성년자 충전의 법정대리인 동의 — 별도 v1.3을 두지 않고 12/23 고지하는 v1.2에 함께 넣는다), **App Store 결제 조항**(iOS 앱 결제는 Apple이 처리하고 갱신·해지·환불은 Apple 정책과 App Store 구독 관리를 따른다는 점). Apple 결제는 12/30 뒤에 열리지만, 나중에 약관을 다시 고치지 않도록 v1.2와 이번 처리방침 개정에 미리 넣는다. 구독은 이용자가 직접 신청할 때만 성립하고 자동으로 청구되지 않으므로 **시행 7일 전 고지**로 한다(2026-12-17 확정, Q21: 기존 회원이 1~2명이라 30일 고지 위험을 수용). 고지는 L0 NOTICE-1(고지 팝업·마이페이지 배너·이전본 보관 페이지·신구 비교 페이지·설정 메뉴)로 하고, 고지 시작·시행일·배포 기록을 §9에 남긴다.
 - 처리방침 개정과 약관 v1.2는 같은 날 고지하고 같은 날 시행한다.
 - 처리방침 제13조는 "이용자 권리에 중요한 변경은 30일 전"이라고도 정한다. 보호자 연락처 같은 새 항목 추가가 여기에 해당하는지도 함께 검토한다(Q21). 30일이 필요하다고 판단되면 고지일을 앞당기거나 시작일을 늦춘다.
 
@@ -774,7 +1115,7 @@ iOS 앱                        수풀잉 서버                            Apple
 
 | 메서드·경로 | 설명 | 인증 |
 |---|---|---|
-| `GET /api/billing/status` | 현재 상태, 무료 이용 종료일, 남은 일수, `checkoutAvailable`. 카드·다음 결제일 등 구독 관리 정보는 아래 `GET /api/billing/subscription`이 준다 | 사용자 |
+| `GET /api/billing/status` | 현재 상태(2026-12-16부터 `credit` 포함), 무료 이용 종료일, 남은 일수, `checkoutAvailable`, `expiredReason`(크레딧 부족이면 `credits_exhausted`). 잔액은 `GET /api/billing/credits`. 카드·다음 결제일 등 구독 관리 정보는 아래 `GET /api/billing/subscription`이 준다 | 사용자 |
 | `GET /api/billing/subscription` | 구독 관리 화면(8A/8B/8D) 데이터: 플랜·금액, 이용 기간 끝, 다음 결제일, 해지 예약·past_due 이용 가능 마지막 날, 카드 표시 정보(마스킹)·상태, 보호자 동의 요약, 화면이 쓸 `actions`(해지·해지 취소·카드 변경·재결제·App Store 관리), 서버 안내 문구, 최근 결제 1건. 모든 날짜는 서버가 KST로 계산한다 | 사용자 |
 | `GET /api/billing/checkout-preview` | 오늘 결제금액, 매월 금액, 다음 결제일, 약관 버전 | 사용자 |
 | `POST /api/billing/checkout/start` | 동의 저장, customerKey 반환, success/fail URL 반환 | 사용자 |
@@ -785,7 +1126,7 @@ iOS 앱                        수풀잉 서버                            Apple
 | `POST /api/billing/cancel/undo` | 해지 예약 취소 (기존 이어풀기 `/problems/:problemId/resume`와 이름이 겹치지 않게 함). 기간 안에서만, 미성년이면 같은 조건의 승인 동의가 있어야 한다(`403 guardian_consent_required`). 결제 시각이 이미 지났으면 즉시 갱신을 1건 시도한다 | 사용자 |
 | `GET /api/billing/payments` | 결제내역(커서 페이지네이션 `cursor`·`limit` 1~50, 기본 20). 날짜·이용 기간·금액·상태(완료/실패/취소/환불)·영수증 링크. 진행 중 주문은 제외 | 사용자 |
 | `POST /api/billing/webhook` | 토스 웹훅 수신(`BILLING_DELETED`만 처리). 서명 검증 필수 | 공개(토스 서명) |
-| `POST /internal/billing/tick` | 정기 작업 일괄 실행(대사 → 만료 스윕 → 갱신). 스케줄러가 10분마다 호출. 작업 잠금(lease)으로 중복 호출이 무해하다 | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
+| `POST /internal/billing/tick` | 정기 작업 일괄 실행(대사 → 만료 스윕 → 기한 지난 크레딧 예약 반환(응답 `creditHoldsReleased`, 2026-12-17) → 갱신). 스케줄러가 10분마다 호출. 작업 잠금(lease)으로 중복 호출이 무해하다 | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
 | `POST /internal/billing/run-renewals` | 정기 결제 작업(`tick`의 갱신 단계만) | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
 | `POST /internal/billing/reconcile` | 대사 작업(`tick`의 대사 단계만) | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
 | `GET /internal/billing/renewal-preview` | 갱신 미리보기(읽기 전용, 기본 72시간·최대 14일). claim과 같은 조건의 예상 결과, 사용자 id는 앞 4자만 | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
@@ -803,6 +1144,14 @@ iOS 앱                        수풀잉 서버                            Apple
 | `POST /api/billing/apple/notifications` | App Store Server Notifications V2 수신 → 서명 검증, `notificationUUID` 중복 제거, 재조회 결과만 반영 (§6A.4) | 공개(Apple 서명 JWS 검증) |
 | `POST /internal/billing/apple/reconcile` | Apple 알림 재처리·일 1회 Apple 대사(`tick`의 Apple 단계만) | 내부(`Authorization: Bearer ${CRON_SECRET}`) |
 | `POST /admin/billing/apple/test-notification`, `GET …/:token` | 샌드박스 알림 수신 확인용 테스트 알림 | 관리자(3중 인증) |
+| `GET /api/billing/credits` (C1 구현) | `enabled`, `balance`(예약분 제외), `paidBalance`, `bonusBalance`, `creditsPerProblem`, `wonPerCredit`, `packs`(id·name·amount·credits·bonusCredits·totalCredits). 게이트 없음, 스위치 off여도 조회 | 사용자 |
+| `GET /api/billing/credit-packs` (C2, 필요할 때만) | 충전 가능 여부와 막힌 이유가 따로 필요하면 둔다. C1은 `/credits`의 `packs`로 충분하다 | 사용자 |
+| `GET /api/billing/credits/history` | 충전·차감·반환·환불 내역(원장 기준, 커서 페이지네이션 `cursor`·`limit` 1~50, 기본 20). 차감 행에는 문제 날짜와 원본 문제 링크(문제가 지워졌으면 링크 없음) | 사용자 |
+| `POST /api/billing/credits/checkout/start` | 충전 동의 저장, 주문 생성(서버 금액), `orderId`·`amount`·`orderName`·`customerKey`·success/fail URL 반환. 진행 중 주문 재사용 (§6B.6) | 사용자 |
+| `POST /api/billing/credits/checkout/confirm` | `paymentKey`·`orderId`·`amount` 검증 → 토스 `/v1/payments/confirm` → 크레딧 지급. `orderId` 기준 멱등 | 사용자 |
+| `POST /admin/billing/credits/refund` | 선불 충전 환불(토스 결제 취소 + 그 충전분의 남은 유상·보너스 크레딧 회수). 주문·`kind`(`withdrawal_7d` \| `claim`)·환불액·`idempotencyKey`를 관리자가 정한다. `withdrawal_7d`는 7일 안·전부 미사용만, `claim`은 환불액 ≤ 주문 금액만 검사 (§6B.7, 2026-12-17) | 관리자(3중 인증) |
+| `POST /admin/billing/credits/adjust` (2026-12-17) | 관리자 크레딧 복구·조정. `userId`·`delta`(± 정수)·`kind`(`paid` \| `bonus`)·`reason`·`idempotencyKey` → RPC `credit_admin_adjust`. 틀린 결과 클레임 복구용 (§6B.7) | 관리자(3중 인증, `adminBilling.router.ts`와 같음) |
+| `POST /api/billing/apple/credits/transactions` (2차) | Apple 소모성 서명 거래 검증 → 지급. `transactionId` 기준 멱등 (§6B.10) | 사용자 |
 
 공통 규칙
 - 요청 본문의 `amount`, `planId` 이외의 가격 정보는 무시한다. 금액은 항상 서버가 계산한다.
@@ -820,6 +1169,12 @@ iOS 앱                        수풀잉 서버                            Apple
 - 구독 관리 오류 코드(결제 Phase 3 추가): `subscription_not_found`(404, 관리할 토스 구독 없음), `not_cancellable`(409, incomplete·expired·refunded·기간 종료), `cancel_not_scheduled`(409), `cancel_not_undoable`(409, 관리자 해지 예약 — Phase 3-3), `period_ended`(409, 이용 기간 종료 — 해지 취소·카드 변경·재결제), `order_not_found`(404, 관리자 환불), `refund_exceeds_amount`(409), `refund_in_progress`(409), `admin_unauthorized`(401 토큰·설정 / 403 허용 목록), `internal_unavailable`(503, `CRON_SECRET` 미설정). `managed_by_app_store`는 Apple 구독의 해지·해지 취소·카드 변경에 적용한다.
 - 웹훅 오류 코드(3-2 추가): `webhook_unavailable`(503, 웹훅 서명 키 미설정), `webhook_signature_invalid`(401).
 - 토스 결제 엔드포인트(`checkout/start`·`checkout/confirm`·`retry`)도 Apple 구독이 진행 중이면 `409 subscription_exists_other_provider`를 반환한다.
+- 선불 충전 규칙(2026-12-16)
+  - `GET /api/billing/status`는 `credit` 판정과 `expiredReason`을 준다. 잔액·충전권은 `GET /api/billing/credits`가 준다(C1, `docs/API_SPEC.md`). 402 응답은 `{ error: { code: "subscription_required", message, details: { reason: "credits_exhausted" } } }` 형식이다(크레딧 계정이 있을 때만 `reason`).
+  - 차감은 미들웨어가 아니라 라우트 핸들러 안에서 예약·확정·반환 RPC를 부른다(SSE는 헤더 전에 예약). 미들웨어 순서 `authenticate` → `requireEntitlement` → `rateLimiter`는 그대로다.
+  - `credits/checkout/start`·`confirm`은 결제 열림 조건(§6B.6)을 확인하고, 연령 신고가 `minor_under_19`이면 `scope = 'credit_packs'`의 `approved` 보호자 동의를 확인한다(없거나 철회면 `403 guardian_consent_required`).
+  - 크레딧 잔액·내역 조회는 `requireEntitlement`·결제 열림 스위치를 거치지 않는다. 스위치가 꺼져도 잔액과 내역은 볼 수 있다.
+  - 오류 코드(2026-12-16 추가): `credits_disabled`(403, 선불 결제 닫힘), `credit_pack_not_found`(404), `credit_amount_mismatch`(400, 승인 요청 금액 ≠ 주문 금액), `credit_order_not_found`(404), `credit_hold_active`(409, 환불 대상 크레딧 예약 중), `credit_refund_exceeds`(409), `credit_refund_not_allowed`(409, `withdrawal_7d` 조건 불충족 — 2026-12-17), `credit_adjust_insufficient`(409, 회수할 잔액 부족), 상한 초과는 새 코드 없이 `429 rate_limited` + `details.reason`(`"chat_limit"` / `"precall_daily_limit"`). 잔액 부족은 새 코드 없이 `subscription_required` + `details.reason`.
 - 이 절의 엔드포인트는 `docs/API_SPEC.md`의 billing 절에도 같은 내용으로 적는다.
 
 ---
@@ -902,6 +1257,34 @@ iOS 앱                        수풀잉 서버                            Apple
 
 Apple 결제 개시: iOS 앱 트랙의 샌드박스 구매·갱신·해지·환불 확인과 App Store 승인 뒤 `apple_iap_enabled = true`로 켠다. 12/30 웹 유료 시작과 묶지 않으며, Apple 트랙이 늦어도 웹 유료 시작은 그대로 간다.
 
+### Phase C. 선불 충전 (BILL-14~BILL-20, 2026-12-16 추가, 12/30 동시 출시)
+
+진행 순서는 다른 화면 작업과 같다: plan → design 사전 → development → design 사후 → stage-qa. 스위치 `credits_enabled = false`로 먼저 배포한다.
+
+| 단계 | 범위 | 완료 기준 |
+|---|---|---|
+| C0 정책·문서 | DC 결정, 원가 실측, L0 BILL-14~20·이 문서 §6B 승인 | L0·L1 충돌 0건, 수용 기준 모두 테스트 가능 |
+| C1 서버 원장·판정·차감 | §6B.3~§6B.5, §7.1 크레딧 테이블·RLS, `problems.source_problem_id`, `getEntitlement`의 `credit` | [ ] 동시 요청 50개에도 잔액 음수 0, 같은 문제 확정 차감 1건 [ ] 같은 문제 solve 3회 + resume·채팅 10회 → charge 1건 [ ] AI 오류 시 반환, 잔액 불변 [ ] Basic·체험·무료 운영 중 차감 0 [ ] 재열람 후 다시 풀기 차감 0 [ ] 기한(`hold_expires_at`) 지난 예약 tick 반환(`creditHoldsReleased`, 유효 시간 Q34) [ ] 예약 때 lot에서 빼고 확정은 상태만 바꿈, 반환은 같은 lot으로 [ ] JSON 라우트 확정은 응답 뒤, 확정 실패는 허용 + `[billing-alert]` [ ] 상한 초과 `429 rate_limited` + `chat_limit` / `precall_daily_limit` [ ] 스위치 off면 기존 동작과 같음(기존 테스트 전부 통과) [ ] `authenticated` 역할의 크레딧 테이블 접근 거부 [ ] 원장 UPDATE·DELETE 거부 트리거, `source_problem_id` 서버 전용(2026-12-18 추가, 테스트 브랜치 실DB 확인) |
+| C2 토스 충전 결제 (테스트 키) | §6B.6, §6B.8, 관리자 기능 §6B.7(크레딧 복구·조정 HTTP 경로, 충전 환불) | [ ] 요청 금액·크레딧 조작 무효 [ ] 연타·successUrl 새로고침에도 지급 1회 [ ] 승인 응답 유실 시 조회·대사로 지급 1회 [ ] 미성년 미동의·철회 후 충전 403, 잔액 유지(한 번 동의로 반복 충전 가능) [ ] `withdrawal_7d`: 7일 안 전부 미사용 → 전액 취소·회수, 1크레딧이라도 쓴 주문 → 409, 보너스 환불 0 [ ] `claim`: 토스 취소 1회 + 그 충전분 남은 크레딧 회수 [ ] 관리자 크레딧 조정: 같은 멱등키 두 번 → 지급 1회, 사유 없으면 400, 3중 인증 중 하나라도 없으면 401/403 [ ] 크레딧 일일 대조(§6B.4: `balance` = lot 남은 양 합 = 마지막 `balance_after`)와 충전 주문 대조, 불일치 운영 알림 — C1에서 옮김 |
+| C3 design 사전 검토 | §6B.9 Figma 프레임 | `FIGMA_SCREEN_MAP`·`COMPONENT_MAP` 반영안 |
+| C4 웹 화면 | BILL-12A~D, 10F, 1B, 11B, 6A 변형 | [ ] 402 → 요금제 선택 → 충전 → 복귀 실제 라우터 E2E [ ] iPad 가로·세로·Split View [ ] typecheck·lint·test·build 통과 |
+| C5 Apple 소모성 (2차) | §6B.10, iOS 앱 트랙과 병행 | [ ] 위조·다른 상품 거래로 지급 0 [ ] 같은 거래 두 번에도 지급 1회 [ ] 환불 시 잔액 안에서 회수, 부족분 기록·알림 |
+| C6 운영 켜기 (오너) | `credits_enabled = true` | 약관 v1.2(선불 포함) 시행, 토스 라이브 키 소액 충전·취소 확인, 크레딧 일일 대조·충전 대사 불일치 0(운영 데이터로 확인), Q29·Q30·Q33 해소 |
+
+| 날짜 | 작업 | 담당 |
+|---|---|---|
+| 12/16~12/17 | DC 기본안 확정, L0/L1 개정안(C0) | Claude 작성, 오너 승인 |
+| 12/16~12/22 | 약관 v1.2 선불 조항, 처리방침 충전 기록 추가 | 오너(법률) |
+| 12/17~12/19 | Figma 프레임 + design 사전 검토(C3) | 오너·design-agent |
+| 12/17~12/20 | C1 → stage-qa | development-agent |
+| 12/19~12/22 | C2(테스트 키) → stage-qa | development-agent |
+| 12/21~12/25 | C4 → design 사후 → stage-qa | development-agent |
+| **12/23** | 약관 v1.2·처리방침 고지(선불 포함) | 오너 |
+| 12/26~12/28 | 전체 회귀 QA, 토스 라이브 소액 충전·취소 | stage-qa, 오너 |
+| 12/29 | SQL 적용·배포, `credits_enabled = true` 판단 | 오너 |
+
+외부 선결 조건(없으면 12/30에 스위치를 켜지 않는다): 토스 일반결제 계약 확인(Q29, 늦어도 12/22), 약관·처리방침 선불 조항 문안 확정(12/22, 환불 조항의 법률 위험은 Q30으로 계속), 선불전자지급수단 등록 면제 확인(Q33), Figma 프레임(Q31, 12/19).
+
 ### Phase 4. QA (stage-qa-agent)
 
 | 영역 | 시나리오 |
@@ -916,11 +1299,17 @@ Apple 결제 개시: iOS 앱 트랙의 샌드박스 구매·갱신·해지·환�
 | 동시 실행 | 해지 요청과 정기 결제 작업 동시 실행, cron 2개 동시 실행 |
 | 권한 우회 | 만료 계정으로 AI API 직접 호출, 요청 본문 금액 조작, Supabase 클라이언트로 결제 테이블 직접 접근 |
 | 결제사 충돌 | 토스 구독자가 Apple 구매 자격 확인 → 409, `provider = 'apple'` 테스트 구독 사용자가 토스 구독 신청 → 409, Apple 구독자 웹 접속 시 Basic 권한·App Store 관리 안내 표시 |
+| 선불 차감 (2026-12-16) | 같은 문제 다중 호출 1회 차감, 동시 50 요청 잔액 음수 0, SSE 끊김 반환, 예약 만료 반환, 구독 종료 직후 자동 `credit` 전환, 잔액 0에서 차감된 문제 채팅 허용, 상한 429, 스위치 off 회귀 |
+| 선불 결제 (2026-12-16) | 충전 연타·successUrl 재방문, 승인 응답 유실, 금액 조작, 미성년 미동의·철회, 관리자 환불(7일·미사용·보너스 제외) |
 | 기기 | **iPad Safari** 카드 등록창(팝업 차단, 리다이렉트 복귀, 세션 유지), iOS Safari, Android Chrome, 데스크톱 Chrome |
 | 화면 문구 | 남은 일수, 다음 결제일, 해지 예약 문구가 서버 계산과 일치 |
 
 ### 출시 기준
 "카드가 등록된다"가 아니라 **첫 결제 · 다음 달 갱신 · 해지 · 실패 복구**가 테스트 환경에서 모두 검증되어야 출시한다. 여기에 토스페이먼츠 자동결제 계약 완료와 라이브 키 소액 실결제·취소 확인을 더한다.
+
+출시 점검 항목(2026-12-17): 약관·처리방침·사이트 하단에 사업자 정보 표시(전자상거래법 제10조), 처리방침 위탁처에 토스페이먼츠·NAVER Cloud·Runyour 기재, 약관 v1.2·처리방침 고지 기록(L0 NOTICE-1: 고지 시작 시각·시행일·배포 커밋·캡처).
+
+선불 충전(2026-12-16)은 Phase C의 C1·C2·C4 완료 기준, 토스 일반결제 라이브 키 소액 충전·취소 확인, 외부 선결 조건이 모두 끝나야 `credits_enabled`를 켠다. 하나라도 빠지면 스위치를 끈 채 월정액만으로 12/30을 연다.
 
 Apple 결제는 따로 출시한다. Phase 3A 완료 기준, iOS 앱 트랙의 샌드박스 구매·갱신·해지·환불 확인, App Store 승인이 모두 끝나야 연다.
 
@@ -985,8 +1374,15 @@ Apple 결제는 따로 출시한다. Phase 3A 완료 기준, iOS 앱 트랙의 �
 | 월 해지율 | 해지 예약 수 / 월초 활성 구독 수 |
 | 중복 청구 건수 | 같은 `(subscription_id, period)`에 승인 2건 이상 — **목표 0** |
 | 대사 불일치 건수 | 토스·Apple 내역과 DB 상태가 다른 건 — **목표 0** |
+| 충전 전환율 (2026-12-16) | 무료 이용 종료 후 14일 안에 첫 충전에 성공한 사용자 비율. 요금제 선택 팝업 노출 → Basic 선택 / 충전 선택 비율도 함께 본다 |
+| 재충전율 | 첫 충전자 중 30일 안에 다시 충전한 비율. 충전 → Basic 전환 수 |
+| ARPU | 월 결제 금액 합계(구독 + 충전, 환불 차감) / 월 활성 결제 사용자 수. 구독자·충전자로 나눠서도 본다 |
+| 문제당 원가와 차감 | 확정 차감 1건당 AI 토큰 비용(Q28), 확정 차감 수, 반환 비율, 문제당 평균 후속 질문 수 |
+| 크레딧 대조 불일치 | `credit_accounts.balance` ≠ lot `remaining_credits` 합, 또는 ≠ 마지막 원장 `balance_after` — **목표 0** (대조 작업은 C2) |
+| 미사용 잔액 | 월말 유상·보너스 잔액 합계(회계상 선수금 확인용) |
 
 - 모든 지표는 결제사(`toss`/`apple`)별로 나눠서도 본다. Apple 샌드박스 거래는 뺀다.
+- 선불 지표는 `credits_enabled = true` 이후만 센다. 보너스 크레딧은 매출에 넣지 않는다.
 
 ---
 
@@ -995,13 +1391,13 @@ Apple 결제는 따로 출시한다. Phase 3A 완료 기준, iOS 앱 트랙의 �
 | # | 질문 | 기본안 | 결정 주체 |
 |---|---|---|---|
 | Q1 | ~~체험 중(또는 오픈 무료 운영 중)에도 구독 시작을 허용하나?~~ | **결정(2026-11-29):** 허용. 체험·무료 운영 중에도 구독을 시작할 수 있고 즉시 결제하며, 남은 무료 기간이 사라진다는 점을 결제 전에 고지한다 | 대표 |
-| Q2 | ~~환불 정책 (전액/부분/미사용 시 기준, 청약철회 기간)~~ | **결정(2026-11-29):** 관리자 수동 환불로 처리한다(3-1 `POST /admin/billing/refund`). 정책 자동 계산·사용자 환불 요청 화면은 만들지 않는다. 약관 v1.2의 환불 조항과 결제 화면 환불 요약(`billing_settings.refund_notice`)은 오너가 준비한다 | 대표·법률 |
+| Q2 | ~~환불 정책 (전액/부분/미사용 시 기준, 청약철회 기간)~~ | **결정(2026-11-29):** 관리자 수동 환불로 처리한다(3-1 `POST /admin/billing/refund`). 정책 자동 계산·사용자 환불 요청 화면은 만들지 않는다. 약관 v1.2의 환불 조항과 결제 화면 환불 요약(`billing_settings.refund_notice`)은 오너가 준비한다. **기준 결정(2026-12-17):** 결제 후 7일 안 미사용이면 전액 환불, 이용을 시작하면 환불 없음(클레임은 관리자 판단, §5.1) | 대표·법률 |
 | Q3 | ~~과세 구분과 부가세 표기~~ | **결정(2026-11-29):** Apple 정책(부가세 처리·수수료·정산)을 확인한 뒤 확정한다 — 오너 확인 중 | 회계 |
 | Q4 | ~~이용 기간 경계~~ | **결정(2026-10-28):** 이용 기간은 결제일 다음 날 00:00 KST에 끝난다(§5.2) | 대표 |
 | Q5 | ~~탈퇴 후 재가입 시 체험 재지급 방지 기준~~ | **결정(2026-11-29):** 탈퇴 후 재가입하면 무료 체험을 다시 주지 않는다(동일 인증 수단 기준). 구현 필요 | 대표 |
 | Q6 | ~~Basic 이용 한도 수치~~ | **결정(2026-11-29):** Q16으로 대체 — Basic은 횟수 무제한 | 대표 |
 | Q7 | ~~결제 영수증·결제 안내 메일/알림 발송 여부~~ | **결정(2026-11-29):** 기본안대로: 토스 영수증 링크 + 결제 성공·실패 이메일(메일 발송 업체 선정 뒤 구현) | 대표 |
-| Q8 | ~~정기결제 관련 법적 고지(가격 변경 사전 고지, 해지 방법 안내 등) 요건~~ | **결정(2026-11-29):** 법적 고지(가격 변경 사전 고지, 해지 방법 안내 등)를 서비스 **공지**로 내보내는 기능을 별도로 기획한다 | 법률 |
+| Q8 | ~~정기결제 관련 법적 고지(가격 변경 사전 고지, 해지 방법 안내 등) 요건~~ | **결정(2026-11-29):** 법적 고지(가격 변경 사전 고지, 해지 방법 안내 등)를 서비스 **공지**로 내보내는 기능을 별도로 기획한다. **2026-12-17:** L0 §4.14 NOTICE로 정의 — 약관 개정 고지는 NOTICE-1(12/23), 가격·차감액 변경 사전 고지는 NOTICE-3(2차) | 법률 |
 | Q9 | ~~갱신 실패 시 유예 기간~~ | **결정(2026-10-28):** 결제일 03:00 실패 후 그날 24:00까지 이용. 별도 유예 일수 없음(§5.2) | 대표 |
 
 **plan-agent 검증(2026-10-28)에서 추가된 항목** — 근거와 수정 제안은 [`L1_BILLING_REVIEW.md`](L1_BILLING_REVIEW.md)
@@ -1019,7 +1415,7 @@ Apple 결제는 따로 출시한다. Phase 3A 완료 기준, iOS 앱 트랙의 �
 | Q18 | ~~기존 `profiles.plan` 컬럼 제거 vs 판정에 쓰지 않는 컬럼으로 유지~~ | **결정(2026-11-29):** 기본안대로: `profiles.plan`은 판정에 쓰지 않고 컬럼은 유지 | plan-agent |
 | Q19 | ~~보호자 동의 확인 수단: 이메일 링크 vs 휴대폰 문자 링크 vs 휴대폰 본인인증~~ | **결정(2026-11-29):** 기본안대로: 이메일 링크(1회용 토큰). 휴대폰 본인인증은 필요할 때 나중에 도입. **메일 발송 업체(2026-11-29): NAVER Cloud Platform Cloud Outbound Mailer** (NCP가 2026-09-17 Simple & Easy Notification Service(SENS)로 통합 — 업체·결정은 그대로, 발송 API만 SENS 메일 v2로 전환, 2026-11-30) — 발신 `no-reply@groundmoyo.com`(발신 전용), 발신자 이름 "수풀잉", 정보성 메일 3종(동의 요청·동의 완료(철회 링크)·거절), 금액·해지·환불은 메일에 넣지 않고 보호자 화면에서 안내, 재발송 실패 시 이전 링크 유지, 승인 메일 실패는 운영 알림 + 오너 수동 대응. 처리방침 위탁 항목 시행 전에는 운영 발송을 켜지 않는다(`docs/DEPLOYMENT.md` "보호자 동의 메일(NCP) 적용") | 대표·법률 |
 | Q20 | ~~유료 시작일~~ | **재결정(2026-11-23):** 2026-12-30(수) 00:00 KST. 오픈 무료 운영 11/2~12/29. 약관 v1.2·처리방침 고지 12/23(수)까지 (§9 일정). 이전 결정(2026-10-28: 12/1 시작, 고지 11/24)은 결제 코드 미착수로 대체(2026-11-29 오너 재확인) | 대표 |
-| Q21 | ~~약관 v1.2(유료 조항)가 "불리한 변경"(30일 전)인지, 처리방침의 보호자 연락처 수집이 "중요한 변경"(30일 전)인지~~ | **결정(2026-11-29):** 약관 v1.2·처리방침 개정안은 12/30 전에 준비하고, 진행 상황을 오너에게 알린다. 7일 전 고지 기준이면 12/23까지 고지해야 한다 | 법률 |
+| Q21 | ~~약관 v1.2(유료 조항)가 "불리한 변경"(30일 전)인지, 처리방침의 보호자 연락처 수집이 "중요한 변경"(30일 전)인지~~ | **결정(2026-11-29):** 약관 v1.2·처리방침 개정안은 12/30 전에 준비하고, 진행 상황을 오너에게 알린다. 7일 전 고지 기준이면 12/23까지 고지해야 한다. **확정(2026-12-17):** 약관·처리방침 모두 시행 7일 전 고지(12/23 고지, 12/30 시행). 기존 회원이 1~2명이라 30일 고지 위험을 수용한다(L0 DN-1). L0 변경 이력 2026-10-28 항목의 "약관 30일"은 같은 날 정정 기록을 붙였다 | 법률 |
 
 **2026-11-23 오너 결정(유료 시작 12/30, Apple 인앱결제 추가)에서 추가된 항목**
 
@@ -1031,3 +1427,57 @@ Apple 결제는 따로 출시한다. Phase 3A 완료 기준, iOS 앱 트랙의 �
 | Q25 | ~~iOS 앱 안에서 토스(웹) 구독자에게 무엇을 보여줄지 (App Store 심사 지침의 외부 결제 안내 제한)~~ | **결정(2026-11-29):** 기본안대로: iOS 앱에서는 토스 구독자에게 플랜·다음 결제일 등 상태만 보여주고, 웹 결제·관리 링크와 버튼은 넣지 않는다(해지·카드 변경은 웹에서) | 대표 |
 | Q26 | ~~운영 서버에 들어온 샌드박스 거래(App Store 심사·TestFlight) 처리~~ | **결정(2026-11-29):** 기본안대로: 지정한 심사·테스트 계정(`APPLE_SANDBOX_ALLOWED_USER_IDS`)에만 권한, 나머지는 기록만 하고 매출·지표에서 제외(구현됨) | 대표 |
 | Q27 | ~~App Store 결제 유예 기간(Billing Grace Period) 사용 여부~~ | **결정(2026-11-29):** 켜지 않는다(토스의 유예 일수 없음과 맞춤). App Store Connect에서 Billing Grace Period 끔 | 대표 |
+
+**2026-12-16 선불 충전 도입(§6B)에서 추가된 항목** — 근거 `.omc/plans/billing_credits_plan.md` §4. DC-0~DC-22는 오너가 기본안으로 결정했다(2026-12-16).
+
+| # | 질문 | 결정·기본안 | 결정 주체 |
+|---|---|---|---|
+| DC-0 | ~~문제당 차감액~~ | **결정:** 1크레딧 = 100원, 문제당 10크레딧(1,000원). 원가 실측 뒤 조정 가능(Q28) | 대표 |
+| DC-1 | ~~문제 정의·차감 시점~~ | **결정:** B안. 원본 문제당 처음 결과를 받은 호출(진단·풀이·이어풀기·후속 질문·추천 질문)에서 1회. 인식·줄 인식은 잔액 확인만 (§6B.3) | 대표 |
+| DC-2 | ~~재열람 후 다시 풀기~~ | **결정:** `problems.source_problem_id`로 원본 키를 이어받아 차감 없음 | 대표 |
+| DC-3 | ~~문제당 후속 질문 상한~~ | **결정:** 서버 설정값으로 둔다. 코드 기본값 무제한, 초기값은 Q32 | 대표 |
+| DC-4 | ~~차감 없는 인식 하루 상한~~ | **결정:** 서버 설정값, `credit` 상태에만 적용. 코드 기본값 무제한, 초기값은 Q32 | 대표 |
+| DC-5 | ~~잔액 부족 오류 코드~~ | **결정:** 기존 `402 subscription_required` + `details.reason = "credits_exhausted"` | 대표 |
+| DC-6 | ~~차감 RPC 오류 시~~ | **결정:** 허용 + 운영 알림 로그(기존 O2와 같음) | 대표 |
+| DC-7 | ~~구독·체험 중 충전~~ | **결정:** 허용. "Basic·체험 중에는 차감되지 않아요" 고지, 잔액 보존 | 대표 |
+| DC-8 | ~~크레딧 유효기간~~ | **결정:** 없음(Apple 규정과 통일) | 대표 |
+| DC-9 | ~~미사용 잔액 환불~~ | **결정(2026-12-17 변경):** 7일 안이고 그 충전분을 전부 쓰지 않았을 때만 전액 취소. 1크레딧이라도 쓰면 남은 잔액도 환불하지 않는다. 보너스는 환불 없음. 틀린 결과도 차감하고 클레임은 관리자가 복구·환불. 관리자 수동 처리. (이전 2026-12-16 기본안 "이후 남은 유상 환불 + 수수료"는 폐기.) 법률 위험은 Q30 | 대표·법률 |
+| DC-10 | ~~큰 금액권 보너스~~ | **결정:** 30,000원 +20, 50,000원 +50크레딧. 보너스는 환불 제외, 유상부터 차감 | 대표 |
+| DC-11 | ~~만 19세 미만 보호자 동의~~ | **결정(2026-12-17 오너 재확인):** 충전에도 적용. 한 번 동의로 충전권 반복 구매(1회 최대 50,000원), 철회 시 이후 충전 차단·잔액 유지 (§6B.8) | 대표 |
+| DC-12 | ~~약관·처리방침~~ | **결정:** 12/23 고지하는 약관 v1.2와 처리방침에 선불 조항을 함께 넣는다. 별도 v1.3 없음 (§7.3) | 대표·법률 |
+| DC-13 | ~~출시 일정~~ | **결정:** 12/30 월정액과 동시 출시(웹·토스만). Apple은 2차 | 대표 |
+| DC-14 | ~~탈퇴 시 잔액~~ | **결정:** 탈퇴 전 잔액 경고 + 환불 안내. 원장은 분리 보관 | 대표 |
+| DC-15 | ~~결제 테이블~~ | **결정:** `credit_orders`·`credit_refunds` 별도(C2에서 만든다 — C1 SQL에는 없음) | plan-agent |
+| DC-16 | ~~결제수단~~ | **결정:** 카드만 | 대표 |
+| DC-17 | ~~Apple 가격 등급, 소비 정보 응답~~ | **결정:** 가장 가까운 등급. 소비 정보 응답은 2차 | 대표 |
+| DC-18 | ~~Apple 환불 시 이미 쓴 크레딧~~ | **결정:** 남은 잔액 안에서만 회수, 부족분은 기록 + 운영 알림 | 대표 |
+| DC-19 | ~~잔액 표시 위치~~ | **결정:** 설정 요약, 마이페이지 배너, 잔액 부족 팝업. Solve 화면 표시는 Figma 후 결정(Q31) | 대표 |
+| DC-20 | ~~구독 해지 후 잔액~~ | **결정:** 자동으로 이어 사용 | 대표 |
+| DC-21 | 선불전자지급수단 등록 | 기본안: 자사 전용·발행잔액 30억원 미만이면 면제로 보임. **법률 확인은 Q33으로 열려 있다** | 법률 |
+| DC-22 | ~~차감액 인상 시 기존 잔액~~ | **결정:** 사전 고지 대상. 고지는 L0 NOTICE-3(대상 지정 + 개별 메일)으로 하고, NOTICE-2·3 준비(목표 1/4~1/15, DN-12) 뒤에만 올린다. 고지 기간은 법률 검토 | 대표·법률 |
+
+**선불 충전 — 열린 항목**
+
+| # | 질문 | 기본안 | 결정 주체 |
+|---|---|---|---|
+| Q28 | 문제당 실제 원가(토큰 사용량) 실측과 차감액 확정 | 운영 로그로 문제당 입력·출력 토큰을 재고, 10크레딧을 유지할지 8~12 사이로 바꿀지 정한다. 12/30에는 10크레딧으로 연다 | 대표 (실측: development-agent) |
+| Q29 | 토스 일반결제(카드) 계약이 따로 필요한지, 기존 자동결제 계약에 포함되는지 | 토스에 확인. 늦어도 12/22. 확인 전에는 `credits_enabled`를 켜지 않는다 | 대표 |
+| Q30 | 선불 환불 조항의 법률 위험(알려진 위험) | **오너 결정(2026-12-17):** 사용 시작 후 잔액 환불 없음(DC-9). 공정위 표준약관의 잔여 금액 환불 조항, 전자금융거래법 제19조(잔액 환급)와 충돌할 수 있어 법률 검토를 계속하고, 필요하면 약관·§6B.7을 고친다. 문안은 12/22 확정, 그 전에는 `credit_refund_notice`를 비워 둔다(결제 닫힘) | 법률 |
+| Q31 | 선불 화면 Figma 프레임(BILL-12A~D, 10F, 1B, 11B, 6A 변형)과 색 토큰, Solve 화면 잔액 표시 | 12/19까지 프레임 확정 후 design-agent 사전 검토 | 대표·design-agent |
+| Q32 | 문제당 후속 질문 상한(`chat_limit_per_problem`)·사전 호출 하루 상한(`uncharged_precall_daily_limit`) 초기값 | 코드 기본값 무제한. 오너가 원가 실측(Q28) 뒤 운영 설정으로 넣는다 | 대표 |
+| Q33 | 선불전자지급수단 등록 면제 해당 여부(DC-21) | 자사 전용·발행잔액 30억원 미만이면 면제로 보이나 법률 확인 | 법률 |
+
+**2026-12-17 C1 코드 대조(stage-qa)에서 추가된 결정 필요 항목** — 이름·스키마는 C1 코드가 기준이다(§6B.4, §7.1). 아래 둘은 오너 결정 전까지 코드 현재값으로 동작한다.
+
+| # | 질문 | 코드 현재값 / 선택지 | 결정 주체 |
+|---|---|---|---|
+| Q34 | ~~크레딧 예약 유효 시간~~ | **결정(2026-12-17):** 30분(`billing_settings.hold_ttl_seconds` 기본 1800초, SSE 풀이·도형 단계보다 넉넉히). §6B.4·L0 BILL-17 반영 | 대표(결정 완료) |
+| Q35 | ~~크레딧 계정 사용자 차단 시 사유 우선순위~~ | **결정(2026-12-17):** 결제 실패 안내를 먼저 보여 주고, 구독 문제 없이 크레딧으로 쓰다가 잔액이 모자라면 크레딧 부족 안내. 순서 `payment_failed` > `credits_exhausted` > 그 밖의 구독 종료 사유(`canceled`·`refunded`·`ended`·`trial_ended` 등). 코드 `decideExpiredReason` 반영 | 대표(결정 완료) |
+
+**2026-12-17 만 14세 미만 가입·재동의(L0 AUTH-12·AUTH-13, L1_AUTH)에서 추가된 항목** — 근거 `.omc/plans/under14_reconsent_plan.md`. 가입 쪽 결정(D1~D19)과 열린 항목은 [`L1_AUTH.md`](L1_AUTH.md) §10이 기준이다. 결제 문서에 닿는 것만 적는다.
+
+| # | 질문 | 결정·기본안 | 결정 주체 |
+|---|---|---|---|
+| Q36 | ~~가입 보호자 동의(`scope = 'signup'`)가 결제 열림 게이트를 타는지~~ | **결정(2026-12-17):** 타지 않는다. 조회·결정·요청·재발송·철회 모두 결제 열림과 무관하게 동작하고, AUTH-13 오픈 설정과 처리방침 시행 시각만 본다(§4.5) | 대표 |
+| Q37 | ~~가입·결제 보호자 동의를 한 번에 받을지, `pending` 1건 제약~~ | **결정(2026-12-17, D6·D7):** 따로 받는다(통합 화면은 2차). `pending` 1건 제약은 `(user_id, scope)`별. `scope` 세 값은 C2 마이그레이션 하나로 만든다(§7.1). 만 14세 미만 가입자는 결제 때 자동 `minor_under_19`, 보호자 이메일 미리 채움(D17) | 대표 |
+| Q38 | 승인된 만 14세 미만 학생이 결제·충전한 뒤 보호자가 **가입 동의**를 철회하면 결제를 어떻게 처리할지 | 기본안: 이용 중지·계정 삭제(L1_AUTH §4.6). 웹 Basic은 해지 예약, 남은 기간·잔액 환불은 관리자 판단(§6B.7 공통 예외 검토), Apple은 App Store 해지 안내. 법률 확인 뒤 확정(L1_AUTH Q-A3) | 대표·법률 |

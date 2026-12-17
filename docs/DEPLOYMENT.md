@@ -524,6 +524,7 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://pocketq-api.groundmoyo
 | critical | `guardian_notifier_config_invalid` | `GUARDIAN_NOTIFIER=ncp`인데 NCP 설정이 틀려 발송을 껐다(기동 시 1회, `code` = 이유: `access_key_missing`·`secret_key_missing`·`sender_address_missing`·`sender_address_invalid`·`sender_name_invalid`·`service_id_missing`·`service_id_invalid`·`api_url_legacy`·`api_url_invalid`). 보호자 동의 요청은 503. "보호자 동의 메일(NCP) 적용 > 알림과 대응" |
 | critical | `guardian_mail_rejected` | NCP가 발송을 거부(`code` = `auth:Unauthorized` 인증·`auth:Forbidden` serviceId 권한·`rejected:NotFound` serviceId·경로·`rejected:InvalidParameter` 요청 오류·`rejected:ResourceQuotaExceeded` 월 한도 등). 다시 해도 같다 — 키·권한·발신 주소 확인. 사용자 id 없이 묶는다 |
 | critical | `guardian_receipt_failed` | **보호자 동의 완료 메일(철회 링크) 발송 실패** — 동의는 기록됐지만 보호자에게 철회 수단이 가지 않았다(`user` 앞 4자). "런북: 승인 메일 실패" |
+| critical | `credit_charge_failed` | 선불 크레딧(C1) 차감 RPC 실패로 **차감 없이 허용**했거나(DC-6, `step` = `credit_hold`·`credit_commit`·`credit_release`·`credit_chat_count`·`credit_precall`·`credit_charged_check`), 확정 전에 예약이 반환되고 잔액이 모자라 결과가 무료로 나갔다. 아래 "선불 크레딧 C1 적용" |
 | warn | `renewal_no_card`·`renewal_guardian_missing` | 카드 없음·보호자 동의 없음으로 past_due(사용자 조치 대기) |
 | warn | `billing_key_deleted` | 사용 중 카드의 빌링키가 토스에서 삭제됨(구독 화면 `noticeCode: card_deleted`, 다음 갱신 no_card) |
 | warn | `external_cancel_detected`·`refund_landed_late` | 토스 쪽 취소를 주문에 반영(권한은 수동 판단) |
@@ -1015,6 +1016,24 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 3. **검증**: 같은 파일 C1(남은 null 수)·C2(이름 분포). 결제 시도가 아직 없는 카드(카드 변경 직후 갱신 전)는 null로 남을 수 있다 — 다음 카드 등록부터는 API가 바로 채운다. 이름을 손으로 넣지 않는다.
 
 롤백: 필요 없다(빈 칸을 채우기만 한다). 되돌려야 하면 결과로 나온 id만 `update billing_methods set card_company = null where id in (...)`.
+
+## 선불 크레딧 C1 적용 (서버 원장·판정·차감, 2026-12-16)
+
+계획: `.omc/plans/billing_credits_plan.md` §3·§4·§6 C1. **오너만 적용한다.** 스위치(`billing_settings.credits_enabled`)는 기본 off — off면 판정·차감·응답이 기존과 같다.
+
+선행: 결제 1단계 ~ `20270119000000_billing_card_company_backfill.sql` 적용 완료. API 배포와 순서 무관 — SQL 없이 새 API가 돌면 크레딧 컬럼이 없어 스위치 off로 보고, 10분 tick의 예약 반환 단계는 함수가 없으면(PGRST202·42883) 0건으로 넘어간다(`job_failed` 없음). **테스트 브랜치(Supabase branch)에 먼저 적용해 아래 검증을 돌린 뒤 운영에 적용한다.**
+
+1. **SQL**: `supabase/migrations/20270126000000_billing_credits.sql`을 SQL Editor에 붙여넣어 실행(한 트랜잭션, 재실행 안전). 만드는 것: `billing_settings` 크레딧 컬럼 6개, `credit_packs`(충전권 3종 시드), `credit_accounts`·`credit_lots`·`credit_charges`·`credit_ledger`·`credit_precall_counters`(RLS — anon·authenticated 거부), `problems.source_problem_id`, RPC `credit_grant`·`credit_hold`·`credit_commit`·`credit_release`·`credit_sweep_holds`·`credit_admin_adjust`·`credit_chat_count`·`credit_precall_take`(service_role만 실행).
+2. **확인**: `supabase/checks/billing_credits_verify.sql`을 블록별로 실행한다. V1 설정 기본값(`false, 10, 100, 1800`), V2 RLS, **V3 사용자 역할이 넣은 `problems.source_problem_id`는 null로 바뀜(재열람 무료 우회 차단)**, **V4 원장 UPDATE·DELETE·TRUNCATE 차단**(begin…rollback이라 남는 것 없음), V5 잔액 = lot 합, V6 같은 문제 차감 1건. 충전권은 `select id, amount, credits, bonus_credits from credit_packs order by sort_order;` → 3행.
+   - 원장(`credit_ledger`)은 추가만 된다. 회원 탈퇴(auth 사용자 삭제) 때는 `user_id`만 null이 되고 행은 남는다(L1 보관 5년). 원장을 고쳐야 하면 수정이 아니라 `credit_admin_adjust`로 반대 항목을 추가한다.
+3. **지원용 수동 지급·회수**(사유·멱등 키 필수, 같은 키는 한 번만 반영):
+   ```sql
+   select credit_admin_adjust('<user uuid>', 100, 'paid', 'support-<티켓번호>', '<사유>', '<담당자>');   -- 지급
+   select credit_admin_adjust('<user uuid>', -50, 'paid', 'support-<티켓번호>-rv', '<사유>', '<담당자>'); -- 회수(유상 잔액 안에서만)
+   ```
+4. **켜기**(12/29 오너 판단): `update billing_settings set credits_enabled = true;` 60초 안에 서버가 다시 읽는다. 끄면 즉시(60초 안) 기존 동작으로 돌아간다 — 남은 예약은 10분 tick이 반환한다.
+
+동작 요약: 구독·무료 운영·체험이 아니고 잔액 ≥ 문제당 차감액이면 `credit`. 원본 문제당 처음 결과를 받은 호출(진단·풀이·이어풀기·질문·추천 질문)에서 1회 예약 → 성공 시 확정, 오류·`done` 전 끊김 시 반환. 인식·줄 인식은 차감 없음. 잔액 부족은 402 `subscription_required` + `details.reason = "credits_exhausted"`. 잔액·충전권 조회는 `GET /api/billing/credits`.
 
 ## AI 키·모델 교체 (Runyour)
 

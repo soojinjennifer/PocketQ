@@ -689,3 +689,46 @@ DA-6(잠정): **과거 갱신 거래 하나만 환불**되면 Apple 상태는 Ac
 `apple_other_provider_conflict`, `apple_other_apple_subscription`, `apple_owned_by_other_user`, `apple_unbound_notification`, `apple_sandbox_not_allowed`, `apple_minor_without_guardian`(미성년 무동의 Apple 구독 — 권한은 주고 `subscriptions.attention` 표시),
 `apple_renewed_after_guardian_revoke`, `apple_price_increase`, `apple_revoke`, `apple_unknown_product`, `apple_state_mismatch`, `apple_notification_failed`, `apple_reconcile_drift`, `apple_api_error`(401·403이면 키 문제), `apple_config_invalid`(기동 시 설정 오류 이유 코드).
 otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 payload 원문·.p8·JWT는 남기지 않는다.
+
+## 선불 크레딧 C1 (계획 `.omc/plans/billing_credits_plan.md` §3·§4·§6 C1)
+
+스위치 `billing_settings.credits_enabled`(기본 `false`). **off면 아래 모든 동작이 없고 응답·402는 Phase 1~3과 같다.**
+
+### 판정 순서와 402
+
+- `entitlement`: `basic_active` → `open_promo` → `trial` → **`credit`**(잔액 ≥ `credits_per_problem`) → `expired`. Basic·무료 운영·체험 중에는 차감하지 않는다.
+- 크레딧 계정이 있는데 잔액 부족: `402 subscription_required` + `details.reason = "credits_exhausted"`(`GET /api/billing/status`의 `expiredReason`도 같다). `notice`는 credit 상태에서 `null`.
+  - 사유 우선순위(오너 결정 Q35): 구독 **결제 실패**(`payment_failed` — 토스 past_due·이번 기간 갱신 실패, Apple past_due·결제 실패로 만료)가 있으면 그것이 먼저다. 그 밖(결제 이력 없음·체험 종료·해지·정상 종료·환불)이면 `credits_exhausted`. 어느 쪽이든 이미 차감된 문제는 계속 쓸 수 있고, 새 문제의 402는 같은 사유·문구를 쓴다.
+- 인식(`POST /api/problems/recognize`): 차감 없음, 잔액 ≥ 문제당 차감액이어야 한다(미들웨어 402).
+- 줄 인식(`work-lines`): 차감 없음, 잔액 ≥ 문제당 차감액 **또는** 이미 차감된 문제.
+- `problems.source_problem_id`는 서버만 쓴다 — 사용자 역할(anon·authenticated)이 직접 넣은 값은 DB 트리거가 null로 바꾼다.
+- 진단·풀이·이어풀기·질문·추천 질문: 원본 문제당 처음 결과를 받은 호출에서 1회 차감(예약 → 성공 확정 / 오류 반환). 이미 차감된 문제는 잔액 0이어도 계속 쓴다. 풀이·이어풀기(SSE)는 스트림 헤더 전에 예약한다 — 잔액 부족이면 SSE가 아니라 JSON 402. `done`을 보낸 뒤 확정, `done` 전 오류·연결 끊김이면 반환.
+- 재열람(`reopen`): 새 문제가 원본 차감 키를 이어받는다(`problems.source_problem_id` = 원본 id). 다시 풀어도 차감 없음.
+- 선택 상한(설정값이 있을 때만, 선불 모드에만): 문제당 질문 수(`chat_limit_per_problem`) 초과 → `429 rate_limited` + `details.reason = "chat_limit"`, 차감 없는 인식·줄 인식 KST 하루 횟수(`uncharged_precall_daily_limit`, **아직 차감되지 않은 문제**의 호출만 센다 — 새 문제 인식은 항상, 이미 차감된 문제의 줄 인식은 세지 않음) 초과 → `429 rate_limited` + `details.reason = "precall_daily_limit"`.
+- 차감 RPC 오류: 차감 없이 허용 + `[billing-alert]` `credit_charge_failed`(DC-6).
+
+### GET `/api/billing/credits`
+
+로그인 필요, 게이트 없음. 스위치가 off여도 조회된다.
+
+```json
+{
+  "enabled": false,
+  "balance": 320,
+  "paidBalance": 300,
+  "bonusBalance": 20,
+  "creditsPerProblem": 10,
+  "wonPerCredit": 100,
+  "packs": [
+    { "id": "credit_10000", "name": "충전권 10,000원", "amount": 10000, "credits": 100, "bonusCredits": 0, "totalCredits": 100 },
+    { "id": "credit_30000", "name": "충전권 30,000원", "amount": 30000, "credits": 300, "bonusCredits": 20, "totalCredits": 320 },
+    { "id": "credit_50000", "name": "충전권 50,000원", "amount": 50000, "credits": 500, "bonusCredits": 50, "totalCredits": 550 }
+  ]
+}
+```
+
+`balance`는 지금 쓸 수 있는 잔액(예약 중 제외). 보너스는 유상보다 나중에 차감되고 환불 대상이 아니다. 크레딧 SQL 적용 전이면 잔액 0·`packs: []`.
+
+### 정기 작업
+
+`POST /internal/billing/tick`(scope `all`)은 만료 단계 뒤에 기한 지난 예약(`hold_ttl_seconds`, 기본 1800초)을 반환하고 응답에 `creditHoldsReleased`를 싣는다.
