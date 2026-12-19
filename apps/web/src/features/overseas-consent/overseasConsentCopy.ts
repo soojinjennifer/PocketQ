@@ -36,10 +36,10 @@ export const OVERSEAS_TRANSFER_TABLE_ROWS: readonly OverseasTransferTableRow[] =
   },
   {
     recipient: "OpenAI, L.L.C. (privacy@openai.com)",
-    country: "미국",
+    country: "미국 등",
     items: "문제 사진·필기 이미지, 문제·풀이 글자, 질문 내용(이름·이메일은 보내지 않음)",
     timing: "국내 Mondrian AI(Runyour)를 거쳐 AI 기능을 이용할 때마다 암호화 통신(HTTPS)으로 전송",
-    purpose: "인식, 풀이·진단·대화 생성. OpenAI API 정책에 따른 기간 보관 후 삭제",
+    purpose: "인식, 풀이·진단·대화 생성. 최대 30일 보관 후 삭제",
   },
 ];
 
