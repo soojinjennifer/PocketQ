@@ -782,7 +782,7 @@ GPU 없이 진행하는 유사 문제 DB 트랙(`Prompt/13. Similar Problem DB.m
 - 코드: `similarProblem/evaluation/{labelsFileSchema,importLabels,labelingPageData,labelingHtml}.ts`, `evaluation/labelingPage/labelingPage.client.js|.css`, `cli/{label-html,label-import}.ts`, 합성 적대 fixture `__fixtures__/labeling-synthetic/`, 수동 브라우저 QA `apps/api/scripts/qaLabelingPage.cjs`(`NODE_PATH=/opt/node-tools/node_modules node ...`). similar CLI는 tsx 전용(dist에 페이지 자산 미포함).
 - 검증: typecheck/lint/test/build PASS (api 102 files / 1386 tests, +58), Stage 1–3.5 검증 CLI 3종 PASS. Playwright A~H + I-local/I-tamper PASS, QA 추가 공격(적대 itemId·텍스트·KaTeX 명령·가져오기 파일) 실행 0건.
 - 실데이터: `data/aihub/71859/eval/labeling-s1.html`(쿼리 100, 후보 3,000, 약 2.7MB, 생성 약 1.1초, 부팅 약 200ms). git 무시.
-- NOT VERIFIED: 실제 jsDelivr CDN 경로(이 환경 403) — 오너 Mac에서 수식 렌더 확인 필요, Safari/Firefox 다운로드·확인창, 한글 IME 입력.
+- 실제 jsDelivr CDN 수식 렌더: 오너 Mac에서 정상 확인(2026-12-19). NOT VERIFIED: Safari/Firefox 다운로드·확인창, 한글 IME 입력.
 - 이월 LOW: (a) 한 문항의 KaTeX 비-ParseError가 해당 쿼리 전체 조판을 중단(평문으로 대체됨), (b) 페이지 가져오기가 labeler를 trim/100자 제한하지 않음, 그 외 SP-2 이월(저장소 밖 출력 허용 D3, 풀링 편향, SHORT_STEM 임계값).
 - 다음: 오너 라벨링 → `similar:label-import` → 기준 검색기 실제 점수. SP-3(크레딧 필요)는 자동 시작하지 않음.
 
