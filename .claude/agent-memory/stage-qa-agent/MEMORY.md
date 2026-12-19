@@ -19,3 +19,4 @@
 - [2026-12 policy P0 QA](policy_2026_12_p0.md) — 2026-12-19 CONDITIONAL; stale HTML-comment/archive-page pattern, P0→P1 doc-vs-implementation trap, no-touch tsx paths recipe, parallel-test flake
 - [2026-12 policy P1 QA](policy_2026_12_p1.md) — 2026-12-19 CONDITIONAL → same-day re-verify STAGE PASS (markSent/quote drift/channel.key/PanelDialog fixes confirmed); SQL still unexecuted (no docker daemon); 12/30 remaining P1 items
 - [2026-12 policy P1b QA](policy_2026_12_p1b.md) — 2026-12-20 STAGE PASS; 7경로 게이트 체인·철회 서비스·결제 consent_events·IP/UA 중단 검증, 잔여 LOW/결정 항목, 기각한 가짜 위험(toss active 기간경과)
+- [ChoiceGroup card nowrap QA](choicegroup_card_nowrap.md) — 2026-12-20 STAGE PASS; base-copy flake proof (billingPhase2 processing flakes 5/5 on HEAD), headless Chrome measure recipe

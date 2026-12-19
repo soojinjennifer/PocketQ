@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { ELEVATED_CARD_SHADOW } from "../card/ElevatedCard";
 import { FILTER_PILL_SHAPE } from "../filter-pill/FilterPill";
+import { FOOTNOTE } from "../page-shell/layoutStyles";
 
 export interface ChoiceOption<V extends string> {
   value: V;
@@ -28,22 +29,32 @@ interface ChoiceGroupProps<V extends string> {
 /**
  * 네이티브 라디오 그룹(`role="radiogroup"`) — 화살표 키·스페이스 동작은 브라우저 기본 그대로다. 라디오는 `peer sr-only`로 숨기고
  * 보이는 카드/pill이 `peer-checked`·`peer-focus-visible`로 상태를 그린다.
- * 결정 필요 D-3: Figma에 선택·초점 상태가 없어 card는 `ring-brand` 후보, pill은 `FilterPill` 선택 색을 쓴다.
+ * card 선택 상태(D-3 해소, 2026-12-20): Figma Grade Card `Selected=true`(예: BILL-12B `602:3112`)는 `Selected=false`(`35:35`)와
+ * 같고 테두리만 1.5px solid `brand/indigo`(`--color-brand`)다. Tailwind 스케일에 1.5px가 없어 `border-[1.5px]`를 쓰고,
+ * 선택 전에도 투명 테두리로 자리를 잡아 고를 때 크기가 흔들리지 않게 한다(border-box라 Figma 높이 84에 테두리가 포함된다).
+ * 키보드 초점은 선택과 구별되도록 `ring-offset-2` 초점 링을 그대로 둔다.
+ * pill·chip은 결정 필요 D-3 그대로 — Figma에 선택 상태가 없어 `FilterPill` 선택 색을 쓴다.
  */
-const SELECTED_RING = "peer-checked:ring-2 peer-checked:ring-brand";
+const CARD_SELECTED_BORDER = "border-[1.5px] border-transparent peer-checked:border-brand";
 const PEER_FOCUS =
   "peer-focus-visible:ring-2 peer-focus-visible:ring-brand peer-focus-visible:ring-offset-2";
 
 const OPTION_STYLES: Record<ChoiceGroupProps<string>["variant"], string> = {
-  card: `bg-bg-elevated flex h-[84px] flex-1 flex-col items-center justify-center gap-[3px] rounded-[16px] px-2.5 py-5 ${ELEVATED_CARD_SHADOW} ${SELECTED_RING} ${PEER_FOCUS}`,
+  card: `bg-bg-elevated flex h-[84px] flex-1 flex-col items-center justify-center gap-[3px] rounded-[16px] px-2.5 py-5 ${ELEVATED_CARD_SHADOW} ${CARD_SELECTED_BORDER} ${PEER_FOCUS}`,
   pill: `${FILTER_PILL_SHAPE} min-h-11 bg-bg-elevated text-label-secondary peer-checked:bg-brand peer-checked:text-label-on-dark ${PEER_FOCUS}`,
   // Figma Grade Card(`507:3080`): 글자 16 Regular `label/primary`, "부"·"모" 폭 46 → `min-w-[46px]`. 높이 34는 터치 44px 미달 →
   // `min-h-11` 유지(메모 `492:491` 결정). 선택 색은 pill과 같다(D-3: Figma 선택 상태 없음).
   chip: `inline-flex shrink-0 items-center justify-center min-h-11 min-w-[46px] rounded-[8px] px-2.5 text-[16px] font-normal bg-bg-elevated text-label-primary ${ELEVATED_CARD_SHADOW} peer-checked:bg-brand peer-checked:text-label-on-dark ${PEER_FOCUS}`,
 };
 
+/**
+ * card 묶음(Figma Age Cards `601:1556`): 나란히 놓일 때 `gap 10`(`gap-2.5`). 제목·설명은 낱말 중간에서 끊기지 않게
+ * `whitespace-nowrap`이다. 나란히/세로는 고정 폭 기준점이 아니라 내용으로 정한다 — 묶음은 `flex-wrap`, 카드는 `flex-1 basis-0`
+ * (`min-w-0` 없음)이라 카드의 최소 폭이 min-content(한 줄 제목·설명 + 좌우 여백)가 된다. 두 장의 min-content + gap이 폭보다 크면
+ * 둘째 카드가 다음 줄로 넘어가 전체 폭을 채운다. 글꼴(Apple/비Apple)마다 글자 폭이 달라도 넘치지 않는다.
+ */
 const GROUP_STYLES: Record<ChoiceGroupProps<string>["variant"], string> = {
-  card: "flex flex-col gap-4 sm:flex-row",
+  card: "flex flex-wrap gap-2.5",
   pill: "flex flex-wrap gap-2",
   chip: "flex flex-wrap gap-2",
 };
@@ -68,7 +79,7 @@ export function ChoiceGroup<V extends string>({
       {options.map((option) => (
         <label
           key={option.value}
-          className={`${variant === "card" ? "flex flex-1" : "inline-flex"} ${disabled ? "cursor-not-allowed" : "cursor-pointer"}`}
+          className={`${variant === "card" ? "flex flex-1 basis-0" : "inline-flex"} ${disabled ? "cursor-not-allowed" : "cursor-pointer"}`}
         >
           <input
             type="radio"
@@ -82,15 +93,13 @@ export function ChoiceGroup<V extends string>({
           <span className={OPTION_STYLES[variant]}>
             {variant === "card" ? (
               <>
-                <span className="text-label-primary text-[22px] leading-[28px] font-bold">
+                <span className="text-label-primary text-[20px] leading-[28px] font-bold whitespace-nowrap">
                   {option.title}
                 </span>
                 {/* 접근 가능한 이름이 "제목 설명"으로 띄어 읽히게 공백을 둔다(flex 안이라 화면에는 드러나지 않음). */}
                 {option.description ? " " : null}
                 {option.description ? (
-                  <span className="text-label-secondary text-[13px] leading-[18px]">
-                    {option.description}
-                  </span>
+                  <span className={`${FOOTNOTE} whitespace-nowrap`}>{option.description}</span>
                 ) : null}
               </>
             ) : (
