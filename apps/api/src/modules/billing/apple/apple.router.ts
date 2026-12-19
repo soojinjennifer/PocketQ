@@ -7,7 +7,6 @@ import { createFailureLimiter, createRequireAdminToken, createRequireAdminUser, 
 import { validateRequest } from "../../../middleware/validate-request";
 import { AppError } from "../../../shared/errors/AppError";
 import type { BillingPhase2Deps } from "../billingDeps";
-import { requestMeta } from "../billingContext";
 import { asyncHandler, requireUser, routeParam } from "../routeHelpers";
 import { appleEnvironmentSchema, appleNotificationSchema, applePurchaseStartSchema, appleTransactionSchema } from "./apple.schemas";
 
@@ -89,7 +88,7 @@ export function createAppleRouter(deps: BillingPhase2Deps): Router {
     validateRequest(applePurchaseStartSchema),
     asyncHandler(async (req, res) => {
       const body = req.body as z.infer<typeof applePurchaseStartSchema>;
-      res.status(200).json(await deps.apple.eligibility.purchaseStart(requireUser(req), body, requestMeta(req)));
+      res.status(200).json(await deps.apple.eligibility.purchaseStart(requireUser(req), body));
     }),
   );
 

@@ -21,6 +21,7 @@ import { GuardianConsentPage } from "../pages/guardian-consent/GuardianConsentPa
 import { GuardianRevokePage } from "../pages/guardian-consent/GuardianRevokePage";
 import { SettingsPage } from "../pages/settings/SettingsPage";
 import { OverseasConsentPage } from "../pages/consent/OverseasConsentPage";
+import { OverseasConsentManagePage } from "../pages/consent/OverseasConsentManagePage";
 import { ViewportGuard } from "../shared/ui/viewport-guard/ViewportGuard";
 import { IndexRedirect } from "./IndexRedirect";
 import { ProblemInputRoute } from "./ProblemInputRoute";
@@ -80,6 +81,15 @@ const appRoutes: RouteObject[] = [
     element: (
       <ProtectedRoute>
         <SettingsPage />
+      </ProtectedRoute>
+    ),
+  },
+  // 해외 서버 이용 동의 관리·철회(정책 2026-12 P1b). AI 처리 철회 / 서버 저장 철회(= 계정 삭제, 환불 먼저).
+  {
+    path: "/settings/overseas-consent",
+    element: (
+      <ProtectedRoute>
+        <OverseasConsentManagePage />
       </ProtectedRoute>
     ),
   },

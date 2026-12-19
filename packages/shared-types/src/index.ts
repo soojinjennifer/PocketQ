@@ -127,7 +127,49 @@ export type ErrorCode =
   | "quote_changed"
   /** 무료 체험·무료 운영 기간이 남아 있어 지금은 구독을 신청할 수 없다(409 — 체험을 유지하고 끝난 뒤 신청, 정책 2026-12 §5). */
   | "free_access_active"
+  /**
+   * 국외 이전(AI 처리·해외 서버 저장) 동의를 철회했거나 거부해 AI 기능을 쓸 수 없다(403, 정책 2026-12 P1b).
+   * `details: { reason: "withdrawn" | "declined", bundle: "storage" | "ai_processing" }`. 어댑터·크레딧 호출 전에 막는다.
+   */
+  | "overseas_consent_required"
+  /** 해외 서버 저장 동의 철회(=계정 삭제)를 지금 할 수 없다(409, D-4 환불 먼저). `details: { reason: OverseasStorageWithdrawalBlocker }`. */
+  | "withdrawal_blocked"
   | "internal_error";
+
+/** 해외 서버 저장(storage) 동의 철회를 막는 이유(정책 2026-12 P1b, D-4). 서버가 자동 해지·환불하지 않는다. */
+export type OverseasStorageWithdrawalBlocker =
+  /** 토스 Basic 구독의 이미 결제한 기간이 남아 있다(active·cancel_scheduled·past_due). */
+  | "toss_paid_period"
+  /** 진행 중이거나 확인이 필요한 환불이 있다(requested·unknown·failed). */
+  | "refund_in_progress"
+  /** App Store 구독 기간이 남아 있다(App Store에서 해지 후 기간 종료까지, D-3). */
+  | "apple_subscription"
+  /** 유상 크레딧 잔액이 남아 있다. */
+  | "credits_remaining";
+
+/**
+ * 철회(=계정 삭제) 전에 알려야 하는 남은 이용(약관 v1.2 제11조 3항). 막힘 여부와 관계없이 항상 채운다.
+ * - `paidCredits`·`bonusCredits`: 지금 쓸 수 있는 유상·무상(보너스) 크레딧 잔액(만료분 제외)
+ * - `basicPeriodEnd`: 토스·App Store Basic 이용 기간 끝(ISO). 남은 기간이 없으면 null
+ */
+export interface OverseasStorageWithdrawalRemaining {
+  paidCredits: number;
+  bonusCredits: number;
+  basicPeriodEnd: string | null;
+}
+
+/** `GET /api/account/overseas-storage-withdrawal/preview` 응답. `allowed`이면 `blocker`는 null. `message`는 서버 문구(그대로 표시). */
+export interface OverseasStorageWithdrawalPreview {
+  allowed: boolean;
+  blocker: OverseasStorageWithdrawalBlocker | null;
+  message: string;
+  remaining: OverseasStorageWithdrawalRemaining;
+}
+
+/** `POST /api/account/overseas-storage-withdrawal` 요청. 같은 키의 재시도는 동의 기록을 다시 남기지 않고 삭제만 다시 시도한다. */
+export interface OverseasStorageWithdrawalRequest {
+  idempotencyKey: string;
+}
 
 /** 이미지에서 줄 단위로 인식된 학생 풀이(WORK-2, 진단 전 인식 결과). */
 export interface WorkLine {

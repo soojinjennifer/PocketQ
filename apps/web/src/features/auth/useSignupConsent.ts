@@ -1,12 +1,15 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { deleteUnconsentedAccount } from "../../shared/api/deleteUnconsentedAccount";
 import { supabase } from "../../shared/lib/supabase/client";
+import { clearPendingSignupConsent, readPendingSignupConsent, type PendingSignupConsent } from "./pendingSignupConsent";
 import {
   buildSignupConsentMetadata,
   EMPTY_CONSENT_STATE,
   isConsentComplete,
+  isRevisedConsentVersion,
   isSignupConsentCurrent,
+  overseasAiChoiceOf,
   type ConsentState,
 } from "./signupConsent";
 import { useConsentPolicyVersion } from "./useConsentPolicyVersion";
@@ -15,8 +18,8 @@ export const CONSENT_SAVE_FAILED_MESSAGE = "동의 내용을 저장하지 못했
 export const ACCOUNT_DELETE_FAILED_MESSAGE = "계정 정보를 삭제하지 못했어요. 잠시 후 다시 시도해 주세요";
 export const ALREADY_CONSENTED_MESSAGE = "이미 동의가 완료된 계정이에요";
 
-/** 게이트 위에 뜨는 팝업: 만 14세 미만 안내(G2b). */
-export type ConsentGateDialog = "none" | "under-age";
+/** 게이트 위에 뜨는 팝업: 만 14세 미만 안내(G2b) / 개정본 "동의하지 않고 나가기" 확인(D-13). */
+export type ConsentGateDialog = "none" | "under-age" | "decline-confirm";
 
 interface UseSignupConsentOptions {
   /**
@@ -39,6 +42,10 @@ interface UseSignupConsentOptions {
  * - `submit`: 만 14세 이상 + 두 항목이면 `user_metadata`에 동의 기록과 이력을 저장한다.
  * - `deleteAndLeave`: 동의가 유효하지 않은 계정을 서버에서 지우고, 로컬 세션을 정리한 뒤 `/login`으로 이동한다.
  *   진행 중 재호출은 무시한다. 실패하면 팝업을 닫고 오류를 표시한다(포커스 복귀는 화면 책임).
+ * - `requestDecline`: 개정본(2026-12-30~)이면 "동의하지 않고 나가기" 확인 팝업을 연다(확인 = `confirmDecline` → 팝업을 닫고 계정 삭제, D-13).
+ *   구버전은 `false`를 돌려주고 화면이 기존대로 로그아웃한다(X-8).
+ * - 사전 동의(A안): 소셜 버튼 앞에서 받은 동의(`pendingSignupConsent`)가 이 탭에 있으면 마운트 때 그 내용으로 바로 저장한다
+ *   (`applyingPending` 동안 화면은 게이트 대신 진행 표시). 실패하면 사전 동의를 버리고 게이트에서 다시 묻는다.
  */
 export function useSignupConsent({
   currentMetadata,
@@ -52,12 +59,37 @@ export function useSignupConsent({
   const [isDeleting, setIsDeleting] = useState(false);
   const [dialog, setDialog] = useState<ConsentGateDialog>("none");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // 사전 동의는 처음 그릴 때 한 번만 읽는다(읽은 뒤 저장소에서 지운다).
+  const [pending] = useState<PendingSignupConsent | null>(() => readPendingSignupConsent(now()));
+  const [applyingPending, setApplyingPending] = useState(pending !== null);
   // 상태 갱신은 다음 렌더에야 보이므로, 같은 틱의 연속 클릭을 막는 가드는 ref로 둔다.
   const deleteInFlightRef = useRef(false);
   const submitInFlightRef = useRef(false);
+  const pendingStartedRef = useRef(false);
 
-  const isComplete = isConsentComplete(consent);
-  const isBusy = isSubmitting || isDeleting;
+  const isComplete = isConsentComplete(consent, policyVersion);
+  const isBusy = isSubmitting || isDeleting || applyingPending;
+
+  useEffect(() => {
+    if (!pending || pendingStartedRef.current) return;
+    pendingStartedRef.current = true;
+    clearPendingSignupConsent();
+    const metadata = buildSignupConsentMetadata(
+      new Date(pending.agreedAt),
+      "register",
+      currentMetadata,
+      pending.policyVersion,
+      pending.overseasAi,
+    );
+    void supabase.auth.updateUser({ data: metadata }).then(({ data, error }) => {
+      if (!error && isSignupConsentCurrent(data.user)) {
+        onConsented(data.user.id);
+        return;
+      }
+      setApplyingPending(false);
+      setErrorMessage(CONSENT_SAVE_FAILED_MESSAGE);
+    });
+  }, [pending, currentMetadata, onConsented]);
 
   const updateConsent = useCallback(
     (next: ConsentState) => {
@@ -71,13 +103,19 @@ export function useSignupConsent({
   );
 
   const submit = useCallback(async () => {
-    if (!isConsentComplete(consent) || submitInFlightRef.current) {
+    if (!isConsentComplete(consent, policyVersion) || submitInFlightRef.current) {
       return;
     }
     submitInFlightRef.current = true;
     setErrorMessage(null);
     setIsSubmitting(true);
-    const metadata = buildSignupConsentMetadata(now(), "gate", currentMetadata, policyVersion);
+    const metadata = buildSignupConsentMetadata(
+      now(),
+      "gate",
+      currentMetadata,
+      policyVersion,
+      isRevisedConsentVersion(policyVersion) ? overseasAiChoiceOf(consent) : undefined,
+    );
     const { data, error } = await supabase.auth.updateUser({ data: metadata });
     submitInFlightRef.current = false;
     setIsSubmitting(false);
@@ -135,8 +173,27 @@ export function useSignupConsent({
     void navigate("/login", { replace: true });
   }, [navigate]);
 
+  /** "동의하지 않고 나가기". 개정본이면 확인 팝업을 열고 `true`, 구버전이면 아무것도 하지 않고 `false`(화면이 로그아웃한다). */
+  const requestDecline = useCallback((): boolean => {
+    if (!isRevisedConsentVersion(policyVersion)) {
+      return false;
+    }
+    setErrorMessage(null);
+    setDialog("decline-confirm");
+    return true;
+  }, [policyVersion]);
+
+  /** 확인 팝업의 "삭제하고 나가기" — 팝업을 바로 닫고(Modal에 처리 중 표시 없음) 카드에서 진행을 보인 뒤 계정을 지운다. */
+  const confirmDecline = useCallback(() => {
+    setDialog("none");
+    void deleteAndLeave();
+  }, [deleteAndLeave]);
+
   return {
     policyVersion,
+    applyingPending,
+    requestDecline,
+    confirmDecline,
     consent,
     updateConsent,
     isComplete,

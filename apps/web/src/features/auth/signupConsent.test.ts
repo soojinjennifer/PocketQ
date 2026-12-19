@@ -164,10 +164,36 @@ describe("signupConsent", () => {
     expect(hasAgreedToLatestConsent(null)).toBe(false);
   });
 
-  it("isConsentComplete는 만 14세 이상과 두 항목이 모두 있어야 true다", () => {
-    expect(isConsentComplete({ ageBand: "14_plus", terms: true, privacy: true })).toBe(true);
-    expect(isConsentComplete({ ageBand: "under_14", terms: true, privacy: true })).toBe(false);
-    expect(isConsentComplete({ ageBand: null, terms: true, privacy: true })).toBe(false);
-    expect(isConsentComplete({ ageBand: "14_plus", terms: true, privacy: false })).toBe(false);
+  it("isConsentComplete(구버전)는 만 14세 이상과 두 항목이 모두 있어야 true다", () => {
+    const off = { overseasStorage: false, overseasAi: false };
+    expect(isConsentComplete({ ageBand: "14_plus", terms: true, privacy: true, ...off }, "2026-10-29")).toBe(true);
+    expect(isConsentComplete({ ageBand: "under_14", terms: true, privacy: true, ...off }, "2026-10-29")).toBe(false);
+    expect(isConsentComplete({ ageBand: null, terms: true, privacy: true, ...off }, "2026-10-29")).toBe(false);
+    expect(isConsentComplete({ ageBand: "14_plus", terms: true, privacy: false, ...off }, "2026-10-29")).toBe(false);
+  });
+
+  it("isConsentComplete(개정본)는 해외 서버 저장(필수)까지 있어야 true, AI 처리(선택)는 보지 않는다", () => {
+    const base = { ageBand: "14_plus" as const, terms: true, privacy: true };
+    expect(isConsentComplete({ ...base, overseasStorage: true, overseasAi: false }, "2026-12-30")).toBe(true);
+    expect(isConsentComplete({ ...base, overseasStorage: true, overseasAi: true }, "2026-12-30")).toBe(true);
+    expect(isConsentComplete({ ...base, overseasStorage: false, overseasAi: true }, "2026-12-30")).toBe(false);
+    expect(isConsentComplete({ ...base, privacy: false, overseasStorage: true, overseasAi: true }, "2026-12-30")).toBe(false);
+  });
+
+  it("buildSignupConsentMetadata: 개정본 + AI 선택값이면 S02 키를 넣고, 구버전이면 넣지 않는다", () => {
+    const now = new Date("2026-12-30T01:00:00.000Z");
+    const revised = buildSignupConsentMetadata(now, "register", undefined, "2026-12-30", "decline");
+    expect(revised).toMatchObject({
+      overseas_storage_agreed_at: now.toISOString(),
+      overseas_ai_processing: "decline",
+      overseas_document_version: "overseas-transfer-2026-12",
+      privacy_agreed_at: now.toISOString(),
+      consent_policy_version: "2026-12-30",
+    });
+    const old = buildSignupConsentMetadata(now, "register", undefined, "2026-10-29", "agree");
+    expect(old).not.toHaveProperty("overseas_storage_agreed_at");
+    expect(old).not.toHaveProperty("overseas_ai_processing");
+    // 선택값을 넘기지 않으면(기존 호출부) 개정본이어도 넣지 않는다.
+    expect(buildSignupConsentMetadata(now, "register", undefined, "2026-12-30")).not.toHaveProperty("overseas_ai_processing");
   });
 });

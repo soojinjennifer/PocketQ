@@ -61,8 +61,6 @@ export interface ConsentCondition {
 export interface GuardianDecideInput {
   tokenHash: string;
   decision: "approve" | "decline";
-  ip: string | null;
-  userAgent: string | null;
   revokeHash: string | null;
 }
 
@@ -99,7 +97,7 @@ export interface GuardianConsentRepository {
    */
   recordNameMismatch(id: string, maxAttempts: number): Promise<number | null>;
   decide(input: GuardianDecideInput): Promise<{ applied: boolean; status: GuardianConsentRowStatus | null }>;
-  revoke(revokeHash: string, ip: string | null, userAgent: string | null): Promise<GuardianRevokeResult>;
+  revoke(revokeHash: string): Promise<GuardianRevokeResult>;
   /** 학생 닉네임·이메일(auth.admin.getUserById). 전체 이메일은 서비스가 마스킹해서만 내보낸다. */
   getStudent(userId: string): Promise<StudentInfo | null>;
 }
@@ -298,8 +296,9 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
       const response = await getClient().rpc("billing_guardian_decide", {
         p_token_hash: input.tokenHash,
         p_decision: input.decision,
-        p_ip: input.ip,
-        p_ua: input.userAgent,
+        // IP·브라우저 정보는 저장하지 않는다(정책 2026-12 P1b). RPC 시그니처는 유지하고 null을 넘긴다.
+        p_ip: null,
+        p_ua: null,
         p_revoke_hash: input.revokeHash,
       });
       if (response.error) throw response.error;
@@ -307,11 +306,12 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
       return { applied: row["applied"] === true, status: rowStatus(row["status"]) };
     },
 
-    async revoke(revokeHash, ip, userAgent) {
+    async revoke(revokeHash) {
       const response = await getClient().rpc("billing_guardian_revoke", {
         p_revoke_hash: revokeHash,
-        p_ip: ip,
-        p_ua: userAgent,
+        // IP·브라우저 정보는 저장하지 않는다(정책 2026-12 P1b). RPC 시그니처는 유지하고 null을 넘긴다.
+        p_ip: null,
+        p_ua: null,
       });
       if (response.error) throw response.error;
       const row = asRow(response.data as unknown);

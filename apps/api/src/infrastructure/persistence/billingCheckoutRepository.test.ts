@@ -107,7 +107,7 @@ describe("guardianConsentRepository", () => {
       { data: null, error: null },
       { data: { applied: true, status: "revoked", provider: "toss", subscription_status: "cancel_scheduled", current_period_end: "2027-02-10T15:00:00+00:00" }, error: null },
     );
-    const result = await createGuardianConsentRepository(() => stub.client).revoke("hash", "1.1.1.1", "ua");
+    const result = await createGuardianConsentRepository(() => stub.client).revoke("hash");
     expect(result).toEqual({
       applied: true,
       status: "revoked",
@@ -115,7 +115,8 @@ describe("guardianConsentRepository", () => {
       subscriptionStatus: "cancel_scheduled",
       currentPeriodEnd: new Date("2027-02-10T15:00:00Z"),
     });
-    expect(stub.rpc).toHaveBeenCalledWith("billing_guardian_revoke", { p_revoke_hash: "hash", p_ip: "1.1.1.1", p_ua: "ua" });
+    // IP·브라우저 정보는 저장하지 않는다(정책 2026-12 P1b) — RPC 시그니처는 유지하고 null을 넘긴다.
+    expect(stub.rpc).toHaveBeenCalledWith("billing_guardian_revoke", { p_revoke_hash: "hash", p_ip: null, p_ua: null });
   });
 
   it("insertPending 23505(학생당 pending 1건) → conflict", async () => {

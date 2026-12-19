@@ -275,9 +275,11 @@ describe("결제 Phase 2 — 웹 통합", () => {
     const recurring = screen.getByRole("checkbox", {
       name: "(필수) 정기결제(자동결제)에 동의합니다",
     });
-    const terms = screen.getByRole("checkbox", { name: "(필수) 이용약관·환불정책에 동의합니다" });
+    const terms = screen.getByRole("checkbox", { name: "(필수) 이용약관·환불정책에 동의합니다 (v1.2)" });
     expect(recurring).not.toBeChecked();
     expect(terms).not.toBeChecked();
+    // 정책 2026-12 P1b 5번: 결제 동의 약관 링크는 날짜와 관계없이 개정 약관 v1.2 전문.
+    expect(screen.getByRole("link", { name: "이용약관 보기 (새 탭)" })).toHaveAttribute("href", "/terms-v1.2.html");
     expect(pay).toBeDisabled();
     fireEvent.click(recurring);
     expect(pay).toBeDisabled();
@@ -730,7 +732,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
         screen.getByRole("checkbox", { name: "(필수) 정기결제(자동결제)에 동의합니다" }),
       );
       fireEvent.click(
-        screen.getByRole("checkbox", { name: "(필수) 이용약관·환불정책에 동의합니다" }),
+        screen.getByRole("checkbox", { name: "(필수) 이용약관·환불정책에 동의합니다 (v1.2)" }),
       );
       expect(button).toBeEnabled();
       fireEvent.click(button);
@@ -750,7 +752,7 @@ describe("결제 Phase 2 — 웹 통합", () => {
         screen.getByRole("checkbox", { name: "(필수) 정기결제(자동결제)에 동의합니다" }),
       );
       fireEvent.click(
-        screen.getByRole("checkbox", { name: "(필수) 이용약관·환불정책에 동의합니다" }),
+        screen.getByRole("checkbox", { name: "(필수) 이용약관·환불정책에 동의합니다 (v1.2)" }),
       );
       return screen.getByRole("button", { name: "동의하고 카드 등록·결제하기" });
     }

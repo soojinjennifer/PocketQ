@@ -19,6 +19,7 @@ import { TEST_APP_APPLE_ID, TEST_BUNDLE_ID, TEST_PRODUCT_ID, TEST_ROOT_DER } fro
 import { createFakeAppleWorld, type FakeAppleWorld } from "./apple/fakeAppleWorld";
 import { kst, PAID_SETTINGS } from "./billingFixtures";
 import { createInMemoryBillingStore, type InMemoryBillingStore } from "./inMemoryBillingStore";
+import { FakeConsentRepository } from "./fakeConsentRepository";
 
 export const TEST_SECRET_KEY = "test_sk_FAKESECRETvalue0000000001";
 export const TEST_CLIENT_KEY = "test_ck_FAKECLIENTvalue000000001";
@@ -76,6 +77,8 @@ export interface Harness {
   tossFactoryCalls(): number;
   notifier: RecordingNotifier;
   deps: BillingPhase2Deps;
+  /** 정책 2026-12 P1b: 결제·Apple·보호자 동의의 `consent_events` 메모리 저장소. */
+  consent: FakeConsentRepository;
   setNow(date: Date): void;
   now(): Date;
   /** 3A: 가짜 App Store + Sandbox 허용 목록 조작. `options.apple`이 없으면 Apple 기능은 닫혀 있다(기존 테스트 불변). */
@@ -144,6 +147,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     return toss.client;
   };
   const notifier = new RecordingNotifier();
+  const consent = new FakeConsentRepository(clock);
   const world = createFakeAppleWorld({ clock });
   const appleOptions = options.apple;
   const sandboxAllowed = new Set<string>(appleOptions?.sandboxAllowedUserIds ?? []);
@@ -183,6 +187,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     renewalsEnabled: options.renewalsEnabled ?? true,
     immediateRefundEnabled: options.immediateRefund === true,
     basicRefundRepo: store.basicRefundRepo,
+    consentRepo: consent,
     access: options.access ?? { cronSecret: TEST_CRON_SECRET, adminToken: TEST_ADMIN_TOKEN, adminUserIds: options.adminUserIds ?? [] },
     guardianRepo: store.guardianRepo,
     notifier: options.guardianNotifier ?? notifier,
@@ -213,6 +218,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     tossFactoryCalls: () => factoryCalls,
     notifier,
     deps,
+    consent,
     setNow(date) {
       now = date;
     },

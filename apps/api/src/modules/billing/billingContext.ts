@@ -14,16 +14,4 @@ export function getRequestBillingGate(req: Request): OpenCheckoutGate | undefine
   return gates.get(req);
 }
 
-/** 동의 증빙용 요청 정보(L1 §7.1 subscription_consents.ip·user_agent). */
-export interface RequestMeta {
-  ip: string | null;
-  userAgent: string | null;
-}
-
-export function requestMeta(req: Request): RequestMeta {
-  const userAgent = req.header("user-agent");
-  return {
-    ip: req.ip ?? null,
-    userAgent: userAgent ? userAgent.slice(0, 512) : null,
-  };
-}
+// 동의 증빙용 요청 정보(IP·User-Agent, 구 `requestMeta`)는 정책 2026-12 P1b로 수집하지 않는다. rate limit의 `req.ip`는 그대로 쓴다.

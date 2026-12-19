@@ -201,5 +201,100 @@ describe("동의 이력 API", () => {
         expect(repository.events).toHaveLength(0);
       }
     });
+
+    describe("가입 국외 이전 동의(S02, 정책 2026-12 P1b)", () => {
+      // 요청 제한(rateLimiter)은 사용자별 전역 카운터라 테스트마다 다른 회원으로 부른다.
+      let uid = "s02-user-0";
+      let seq = 0;
+      beforeEach(() => {
+        seq += 1;
+        uid = `s02-user-${seq}`;
+        getUserMock.mockResolvedValue({ data: { user: { id: uid, user_metadata: {} } }, error: null });
+      });
+      const s02 = (agreedAt: string, ai?: "agree" | "decline") => ({
+        overseas_storage_agreed_at: agreedAt,
+        overseas_document_version: OVERSEAS_TRANSFER_DOCUMENT_VERSION,
+        ...(ai ? { overseas_ai_processing: ai } : {}),
+      });
+
+      it("약관 + S02(storage agree·ai decline)를 기록하고 키는 묶음별로 고정", async () => {
+        const at = "2026-12-30T00:30:00.000Z";
+        const { app, repository } = setup(AFTER_CUTOVER, { ...revised(at), ...s02(at, "decline") });
+        const first = await request(app).post("/api/consents/signup-sync").set(AUTH);
+        expect(first.body).toEqual({ recorded: 4, reason: "recorded" });
+        expect(repository.events.map((e) => [e.consentType, e.scope["bundle"] ?? null, e.action, e.retentionClass, e.idempotencyKey])).toEqual([
+          ["terms", null, "agree", "membership", `signup-sync:${uid}:terms:terms-v1.2`],
+          ["privacy_collection", null, "agree", "membership", `signup-sync:${uid}:privacy_collection:privacy-v1.1`],
+          ["overseas_transfer", "storage", "agree", "membership", `signup-sync:${uid}:overseas_transfer:storage:${OVERSEAS_TRANSFER_DOCUMENT_VERSION}`],
+          ["overseas_transfer", "ai_processing", "decline", "membership", `signup-sync:${uid}:overseas_transfer:ai_processing:${OVERSEAS_TRANSFER_DOCUMENT_VERSION}`],
+        ]);
+        expect(repository.events[2]?.scope).toEqual({ bundle: "storage", source: "signup_metadata", clientAgreedAt: at });
+        expect((await request(app).post("/api/consents/signup-sync").set(AUTH)).body).toEqual({ recorded: 0, reason: "duplicate" });
+        expect(repository.events).toHaveLength(4);
+      });
+
+      it("약관 묶음과 분리 insert — 약관이 이미 기록된 회원의 S02가 버려지지 않는다", async () => {
+        const at = "2026-12-30T00:30:00.000Z";
+        let metadata: unknown = revised(at);
+        const repository = new FakeConsentRepository(() => AFTER_CUTOVER);
+        const insertSpy = vi.spyOn(repository, "insertEvents");
+        const app = createApp(new FakeLLMAdapter(), undefined, {
+          consent: { service: createConsentService(repository, () => AFTER_CUTOVER), loadUserMetadata: () => Promise.resolve(metadata) },
+        });
+        expect((await request(app).post("/api/consents/signup-sync").set(AUTH)).body).toEqual({ recorded: 2, reason: "recorded" });
+        metadata = { ...revised(at), ...s02(at, "agree") };
+        expect((await request(app).post("/api/consents/signup-sync").set(AUTH)).body).toEqual({ recorded: 2, reason: "recorded" });
+        expect(repository.events.map((e) => [e.consentType, e.scope["bundle"] ?? null, e.action])).toEqual([
+          ["terms", null, "agree"],
+          ["privacy_collection", null, "agree"],
+          ["overseas_transfer", "storage", "agree"],
+          ["overseas_transfer", "ai_processing", "agree"],
+        ]);
+        // 두 번째 호출: 약관 묶음 insert(duplicate) 1번 + S02 묶음 insert 1번 — 한 묶음에 섞이지 않는다.
+        const batches = insertSpy.mock.calls.map(([events]) => events.map((e) => e.consentType));
+        expect(batches).toEqual([
+          ["terms", "privacy_collection"],
+          ["terms", "privacy_collection"],
+          ["overseas_transfer", "overseas_transfer"],
+        ]);
+      });
+
+      it("ai 선택값이 없으면 storage만, storage 일시가 없으면 아무것도 남기지 않는다", async () => {
+        const at = "2026-12-30T00:30:00.000Z";
+        const onlyStorage = setup(AFTER_CUTOVER, s02(at));
+        expect((await request(onlyStorage.app).post("/api/consents/signup-sync").set(AUTH)).body).toEqual({ recorded: 1, reason: "recorded" });
+        expect(onlyStorage.repository.events.map((e) => e.scope["bundle"])).toEqual(["storage"]);
+
+        const noStorage = setup(AFTER_CUTOVER, { overseas_ai_processing: "decline", overseas_document_version: OVERSEAS_TRANSFER_DOCUMENT_VERSION });
+        expect((await request(noStorage.app).post("/api/consents/signup-sync").set(AUTH)).body).toEqual({ recorded: 0, reason: "no_revised_consent" });
+        expect(noStorage.repository.events).toHaveLength(0);
+      });
+
+      it("모르는 문서 버전·시행 전 시각·너무 긴 값은 기록하지 않는다", async () => {
+        for (const metadata of [
+          { ...s02("2026-12-30T00:30:00.000Z", "agree"), overseas_document_version: "overseas-transfer-1999" },
+          s02("2026-12-29T14:59:59.999Z", "agree"),
+          s02(`2026-12-30T00:30:00.000Z${" ".repeat(80)}`, "agree"),
+        ]) {
+          const { app, repository } = setup(AFTER_CUTOVER, metadata);
+          expect((await request(app).post("/api/consents/signup-sync").set(AUTH)).body).toEqual({ recorded: 0, reason: "no_revised_consent" });
+          expect(repository.events).toHaveLength(0);
+        }
+      });
+
+      it("시행 경계: 12/29 23:59:59 KST 호출은 before_cutover, 12/30 00:00 KST 동의는 기록", async () => {
+        const at = "2026-12-29T15:00:00.000Z";
+        const before = setup(new Date("2026-12-29T14:59:59.000Z"), s02(at, "agree"));
+        expect((await request(before.app).post("/api/consents/signup-sync").set(AUTH)).body).toEqual({ recorded: 0, reason: "before_cutover" });
+        const after = setup(new Date(at), s02(at, "agree"));
+        expect((await request(after.app).post("/api/consents/signup-sync").set(AUTH)).body).toEqual({ recorded: 2, reason: "recorded" });
+      });
+
+      it("S02 테이블 없음 → 503", async () => {
+        const { app, repository } = setup(AFTER_CUTOVER, s02("2026-12-30T00:30:00.000Z", "agree"));
+        repository.missingTable = true;
+        expect((await request(app).post("/api/consents/signup-sync").set(AUTH)).status).toBe(503);
+      });
+    });
   });
 });

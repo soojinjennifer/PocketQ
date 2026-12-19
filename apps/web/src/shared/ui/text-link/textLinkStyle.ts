@@ -1,3 +1,5 @@
+import { INLINE_LINK_TOUCH, SUBHEADLINE } from "../page-shell/layoutStyles";
+
 /**
  * Figma `203:328`/`203:330` 실측 — 밑줄 텍스트 링크(SF Pro Semibold 15px/20px/590,
  * 색상 `--color-brand`). 배경이 있는 pill/전체폭 모델인 공용 `Button`과 형태가 달라
@@ -19,3 +21,9 @@ export const TEXT_LINK_STYLE = `text-brand text-[15px] leading-[20px] font-[590]
  * 보조 동작 텍스트 링크 버튼 — 44px 행(`min-h-11`) 안의 밑줄 링크(가입 동의 게이트 "동의하지 않고 나가기", 국외 이전 동의 "나중에").
  */
 export const SECONDARY_LINK_STYLE = `${TEXT_LINK_STYLE} inline-flex min-h-11 items-center`;
+
+/**
+ * 카드 안에 혼자 놓는 문서 링크 한 줄(처리방침 전문 보기 등) — 밑줄 링크 + 44px 히트 영역 + Subheadline, 왼쪽 정렬.
+ * 국외 이전 동의·관리 화면·개정본 가입 동의가 함께 쓴다(같은 조합 3회 반복 → 공통화, frontend.md §2).
+ */
+export const STANDALONE_TEXT_LINK_STYLE = `${TEXT_LINK_STYLE} ${INLINE_LINK_TOUCH} ${SUBHEADLINE} self-start`;

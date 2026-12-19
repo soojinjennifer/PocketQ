@@ -123,7 +123,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 
 ### 이용 권한 게이트 — 402 `subscription_required`
 
-아래 7개 라우트는 `authenticate` 바로 뒤에 `requireEntitlement`(`apps/api/src/middleware/require-entitlement.ts`)를 거친다. 업로드·검증·SSE 헤더보다 앞이므로 solve·resume도 스트림을 열기 전에 JSON으로 응답한다.
+아래 7개 라우트는 `authenticate` → 국외 이전 동의 게이트 `requireOverseasConsent`(정책 2026-12 P1b, 아래 "국외 이전 동의" 절) → `requireEntitlement`(`apps/api/src/middleware/require-entitlement.ts`)를 거친다. 업로드·검증·SSE 헤더보다 앞이므로 solve·resume도 스트림을 열기 전에 JSON으로 응답한다.
 
 | 라우트 |
 |---|
@@ -147,7 +147,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
   | `ended` | 그 밖, 또는 사유 조회 실패(차단 유지 + 서버 로그, 오너 결정 D-4) | Basic 구독 기간이 끝났어요. 다시 구독하면 학습을 이어갈 수 있어요. |
 - 판정 조회가 실패하면(DB 일시 오류 등) **허용**하고 서버 로그만 남긴다(오너 결정 O2). 결제 테이블이 아직 없으면 코드 기본값(유료 전환 off)으로 판정한다.
 - 무료 운영 중(`paid_mode_enabled = false` 또는 `[open_promo_start_at, open_promo_end_at)` 안)이면 사용자 행을 읽지 않고 바로 허용한다.
-- 허용(게이트 없음): `GET /api/problems`, `GET /api/problems/:problemId`, `POST /api/problems/:problemId/reopen`, `POST /api/problems/bulk-delete`, `DELETE /api/account/unconsented`, `GET /api/billing/status`.
+- 허용(게이트 없음): `GET /api/problems`, `GET /api/problems/:problemId`, `POST /api/problems/:problemId/reopen`, `POST /api/problems/bulk-delete`, `DELETE /api/account/unconsented`, `GET /api/account/overseas-storage-withdrawal/preview`, `POST /api/account/overseas-storage-withdrawal`, `GET /api/billing/status`.
 - 웹(2026-11-29): AI 훅 6개(recognize·work-lines·diagnose·solve·resume·chat)가 `ApiError.code`(스트림을 열기 전 응답과 SSE `error` 이벤트의 `code` 모두)를 `shared/api/aiErrorKind`의 `toAiErrorKind`로 나눠 `errorKind`(`subscription_required`/`rate_limited`/`connection`/`other`)로 노출한다. 풀이 화면(`/solve/pencilcanvas`·`/solve/landscape`)은 `subscription_required`면 기존 오류 모달·채팅 인라인 오류 대신 결제 유도 팝업 `SubscriptionRequiredModal`(Figma `501:7693`)을 띄운다 — 부제는 Figma 고정 문구라 서버 `message`는 표시하지 않고, 결제가 열려 있으면 "월 {금액}원으로 시작하기" → `/billing/subscribe`. `rate_limited`(429)는 기존 오류 모달 제목 + 서버 `message`. 그 밖의 실패는 기존 고정 문구 그대로다. 후속 질문 제안(suggestions) 실패는 지금처럼 조용히 숨긴다.
 - 권한이 있으면(체험 중·유료 Basic) AI 사용 횟수 한도는 없다(분당 요청 제한만 적용). `POST /api/problems/recognize` 성공 응답은 `problemId`·`recognizedText`·`recognizedLatex`·`createdAt`만 담는다 — 하루 사용량 카운트·상한 필드와 하루 10회 소프트 캡 경고는 Q16(2026-11-29)로 제거했다(`docs/prd/L1_BILLING.md` §1.4).
 
@@ -246,7 +246,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 
 검사 순서: 열림 → Apple 진행 중 `409 subscription_exists_other_provider` → active·cancel_scheduled·past_due `409 already_subscribed` → 연령 미신고 `409 age_declaration_required` → 미성년 + 같은 조건 승인 없음 `403 guardian_consent_required` → 진행 중 주문이 남아 있으면 `409 conflict`.
 
-통과하면 동의 기록(`subscription_consents`: 약관·환불 버전, 보여 준 금액·주기·다음 결제일, IP·UA, 연령 신고, 보호자 동의 id) → `customerKey`(UUID v4) 없으면 생성 → 이전 started 세션 대체 → 새 세션(60분).
+통과하면 동의 기록(`subscription_consents`: 약관·환불 버전, 보여 준 금액·주기·다음 결제일, 연령 신고, 보호자 동의 id — IP·UA는 정책 2026-12 P1b부터 저장하지 않음(컬럼은 null)) + 12/30부터 `consent_events` `paid_subscription` 1건 → `customerKey`(UUID v4) 없으면 생성 → 이전 started 세션 대체 → 새 세션(60분).
 
 `200 { checkoutId, customerKey, clientKey, successUrl, failUrl }` — `successUrl = ${BILLING_WEB_ORIGIN}/billing/checkout/success?checkoutId=…`, `failUrl = …/billing/checkout/fail?checkoutId=…`. 다른 세션이 결제 중이면 `409 conflict`.
 
@@ -593,7 +593,7 @@ iOS 앱(StoreKit 2)이 쓰는 서버 API와 App Store Server Notifications V2 �
 ### POST `/api/billing/apple/purchase-start`
 
 본문 `{ productId, shownAmount: int(원, 0~10,000,000), displayPrice: string(1~32, StoreKit displayPrice), agreements: { terms: true, autoRenew: true, refund: true } }`.
-eligibility 검사를 다시 하고 `subscription_consents`에 `provider='apple'`, `apple_product_id`, `shown_amount`, `shown_display_price`, 약관·환불 버전, IP·UA, 연령, 보호자 동의 id를 남긴다.
+eligibility 검사를 다시 하고 `subscription_consents`에 `provider='apple'`, `apple_product_id`, `shown_amount`, `shown_display_price`, 약관·환불 버전, 연령, 보호자 동의 id를 남긴다(IP·UA는 P1b부터 저장하지 않음). 12/30부터 `consent_events` `paid_subscription`(scope.provider `apple`) 1건도 남긴다.
 금액은 **보여 준 값의 기록**일 뿐 청구액이 아니다. `200 { consentId, appAccountToken, productId }`. productId가 다르거나 동의가 빠지면 `400 validation_error`. 오류는 eligibility와 같다.
 
 ### POST `/api/billing/apple/transactions`
@@ -732,3 +732,73 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 ### 정기 작업
 
 `POST /internal/billing/tick`(scope `all`)은 만료 단계 뒤에 기한 지난 예약(`hold_ttl_seconds`, 기본 1800초)을 반환하고 응답에 `creditHoldsReleased`를 싣는다.
+
+## 국외 이전 동의 철회·가입 S02·결제 동의 이력 (정책 2026-12 P1b, 계획 `.omc/plans/policy_2026_12_p1b.md`)
+
+### 국외 이전 동의 게이트 — 403 `overseas_consent_required`
+
+AI 라우트 7개(위 "이용 권한 게이트" 표)는 `authenticate` 바로 뒤, `requireEntitlement` 앞에서 국외 이전 동의를 본다(`apps/api/src/middleware/require-overseas-consent.ts`). 막히면 이용 권한 판정·크레딧 예약·업로드·SSE 헤더·AI 어댑터 호출이 모두 없다(solve·resume도 JSON).
+
+- 판정(`consent_events`의 `overseas_transfer` 묶음별 **마지막** 기록, 오너 결정 D-1):
+  - storage 마지막 `withdraw`·`decline` → 차단(`bundle: "storage"`)
+  - ai_processing 마지막 `agree` → 허용 / `withdraw`·`decline` → 차단(`bundle: "ai_processing"`)
+  - ai_processing 기록 없음 → 허용. 단 가입 메타데이터 `overseas_ai_processing === "decline"`이면 차단
+  - 국외 이전 기록이 하나도 없는 기존 회원은 막지 않는다(`OVERSEAS_CONSENT_ENFORCE_FROM`은 쓰지 않음)
+- 응답: `403` + `{ "error": { "code": "overseas_consent_required", "message": "해외 AI 처리 동의가 없어 AI 기능을 쓸 수 없어요. 동의하면 다시 이용할 수 있어요.", "details": { "reason": "withdrawn" | "declined", "bundle": "storage" | "ai_processing" } } }`(문구 초안 — 오너·법률 검토 대기).
+- 조회 실패: 테이블 없음(마이그레이션 적용 전) → 서버 기록 없음으로 판정(가입 메타 거부만 반영) / 기타 오류 → 허용 + 서버 로그(D-2 fail-open).
+- 다시 동의하려면 기존 `POST /api/consents`(`overseas_transfer` + `scope.bundle` + `action: "agree"`). ai_processing 철회도 같은 API(`action: "withdraw"`)다 — 새 API 없음.
+
+### GET `/api/account/overseas-storage-withdrawal/preview`
+
+로그인 필요. 해외 서버 저장(storage) 동의 철회 = 계정 삭제가 지금 가능한지와 삭제 전에 알려야 하는 남은 이용(약관 v1.2 제11조 3항). 타입 `OverseasStorageWithdrawalPreview`(`packages/shared-types`).
+
+```json
+{
+  "allowed": false,
+  "blocker": "credits_remaining",
+  "message": "남은 유료 크레딧이 있어요. 크레딧 환불을 먼저 요청한 뒤 다시 시도해 주세요.",
+  "remaining": { "paidCredits": 30, "bonusCredits": 5, "basicPeriodEnd": null }
+}
+```
+
+| `blocker` | 조건(위에서부터 먼저 맞는 것) |
+|---|---|
+| `refund_in_progress` | 이 회원 주문의 `payment_refunds`가 `requested`·`unknown`·`failed` |
+| `toss_paid_period` | 토스 구독 `active`·`cancel_scheduled`·`past_due`이고 `current_period_end > now` |
+| `apple_subscription` | Apple 구독 `active`·`cancel_scheduled`이고 기간 남음(App Store 해지 후 기간 종료까지, D-3) |
+| `credits_remaining` | 유상(paid) 크레딧 잔액 > 0(무상·보너스는 막지 않고 `remaining`에만 표시) |
+| `null` | 허용(`allowed: true`) |
+
+- `remaining.paidCredits`·`bonusCredits`: 지금 쓸 수 있는 잔액(만료분 제외). `basicPeriodEnd`: 토스·Apple 이용 기간이 남아 있으면 그 끝(ISO), 없으면 null.
+- `refund_in_progress`를 막힘으로 두는 이유: 계정을 지우면 `payment_orders.user_id`·`subscriptions.user_id`가 null이 되는데(FK set null) 서버의 주문·구독 매퍼가 null `user_id`를 거부해 환불 재전송·대사·관리자 환불이 그 주문을 읽지 못한다.
+- 서버는 자동 해지·환불·빌링키 삭제를 하지 않는다(D-4 "환불 먼저, 그다음 삭제", D-5). 결제 상태를 읽지 못하면 `503 internal_unavailable`(fail-closed).
+
+### POST `/api/account/overseas-storage-withdrawal`
+
+로그인 필요. 본문 `{ "idempotencyKey": "<8~128자 [A-Za-z0-9_.:-]>" }`(`OverseasStorageWithdrawalRequest`).
+
+1. 막힘을 다시 검사 → 있으면 `409 withdrawal_blocked`, `details: { reason: <blocker> }`, `message`는 미리보기와 같은 문구. 아무것도 기록·삭제하지 않는다.
+2. `consent_events`에 storage·ai_processing `withdraw` 두 행(한 번에, 키 `storage-withdrawal:{uid}:{idempotencyKey}:{bundle}`, membership).
+3. `auth.admin.deleteUser` → `204`(본문 없음). 학습 기록은 cascade, 결제·크레딧 기록은 set null(법정 보관).
+
+| 상태 | 코드 | 의미 |
+|---|---|---|
+| 204 | — | 철회 기록 + 계정 삭제 완료. 웹은 로컬 세션을 지우고 `/login`으로 |
+| 400 | `validation_error` | 키 형식 오류 |
+| 409 | `withdrawal_blocked` | 막힘(`details.reason`) |
+| 503 | `internal_unavailable` | `consent_events` 테이블 없음 또는 결제 상태 확인 불가 — 지우지 않음 |
+| 500 | `internal_error` | 삭제 실패. 같은 키로 다시 보내면 기록은 건너뛰고 삭제만 다시 시도 |
+
+### `POST /api/consents/signup-sync` — 가입 S02
+
+12/30 이후 가입 메타데이터에 `overseas_storage_agreed_at`(시행 시각 이후, 64자 이하)과 `overseas_document_version === "overseas-transfer-2026-12"`가 있으면 `overseas_transfer` storage `agree`, 그리고 `overseas_ai_processing`(`"agree"|"decline"`)이 있으면 ai_processing 해당 행을 남긴다(키 `signup-sync:{uid}:overseas_transfer:{bundle}:{version}`). 약관 묶음(terms·privacy_collection)과 **따로 insert**한다. 응답 `{ recorded, reason }`의 `recorded`는 두 묶음 합계, 하나라도 새로 넣으면 `reason: "recorded"`. 메타 키 상수는 `validation`의 `OVERSEAS_SIGNUP_METADATA_KEYS`(`SIGNUP_CONSENT_TIMESTAMP_KEYS`에는 넣지 않음 — 기존 회원 게이트 없음).
+
+### 결제·보호자 동의 이력(`consent_events`)과 IP·UA
+
+- 12/30 00:00 KST(`CONSENT_CUTOVER_AT`)부터: 토스 `checkout/start`·`retry`(동의와 함께 보낸 경우)·Apple `purchase-start`마다 `paid_subscription` 1건(키 `paid:{subscriptionConsentId}`, scope `{ subscriptionConsentId, shownAmount, interval, provider }`, 5년 보관). 보호자 `decision`(approve→`agree`, decline→`decline`)·`revoke`(→`withdraw`)마다 `guardian_payment` 1건(대상 학생, `actorType: "guardian"`, `guardianReference` = `guardian_consents.id`, 이름·연락처 없음, 키 `guardian:{id}:{decision}`).
+- 기록 실패는 응답에 영향 없음: 테이블 없음 → 서버 경고, 기타 오류 → `[billing-alert] consent_record_failed`(warn).
+- 동의 기록에 IP·User-Agent를 저장하지 않는다(`subscription_consents.ip·user_agent`, `guardian_consents.*_ip·*_user_agent`는 null, RPC `p_ip`·`p_ua`에는 null). 기존 값은 `supabase/migrations/20270204000000_consent_ip_ua_purge.sql`이 null로 비운다(컬럼 drop은 다음 단계). 요청 제한의 `req.ip`는 그대로 쓴다.
+
+### 오류 코드(P1b 추가)
+
+`overseas_consent_required`(403), `withdrawal_blocked`(409).

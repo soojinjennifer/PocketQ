@@ -55,9 +55,16 @@ export interface ConsentRepository {
   insertEvents(events: readonly NewConsentEvent[]): Promise<ConsentInsertResult>;
   /** 회원의 기록(최근 순). */
   listForUser(userId: string): Promise<ConsentEventRecord[]>;
+  /**
+   * 회원의 국외 이전(`overseas_transfer`) 기록 최근 몇 건(최근 순). AI 경로 게이트가 요청마다 부르므로 소량만 읽는다
+   * (인덱스 `consent_events_subject_type_idx`). 묶음별 마지막 기록을 찾는 데 충분한 수다.
+   */
+  latestOverseasEvents(userId: string): Promise<ConsentEventRecord[]>;
 }
 
 const LIST_LIMIT = 500;
+/** 국외 이전 기록 조회 상한. 묶음 2개 × 동의·철회 반복을 넉넉히 덮는다(최근 순이라 마지막 기록은 항상 앞에 있다). */
+export const OVERSEAS_EVENTS_LIMIT = 20;
 
 function toRow(event: NewConsentEvent): Record<string, unknown> {
   return {
@@ -115,6 +122,22 @@ export function createConsentRepository(client: () => SupabaseClient = getSupaba
         .eq("subject_user_id", userId)
         .order("occurred_at", { ascending: false })
         .limit(LIST_LIMIT);
+      if (error) {
+        if (isMissingSchemaError(error)) throw new ConsentStoreUnavailableError();
+        throw new Error(`consent_events select 실패(${typeof error.code === "string" ? error.code : "unknown"})`);
+      }
+      const rows: unknown[] = Array.isArray(data) ? data : [];
+      return rows.filter(isRecord).map(toRecord).filter((record): record is ConsentEventRecord => record !== null);
+    },
+
+    async latestOverseasEvents(userId) {
+      const { data, error } = await client()
+        .from("consent_events")
+        .select("consent_type, action, document_version, scope, occurred_at")
+        .eq("subject_user_id", userId)
+        .eq("consent_type", "overseas_transfer")
+        .order("occurred_at", { ascending: false })
+        .limit(OVERSEAS_EVENTS_LIMIT);
       if (error) {
         if (isMissingSchemaError(error)) throw new ConsentStoreUnavailableError();
         throw new Error(`consent_events select 실패(${typeof error.code === "string" ? error.code : "unknown"})`);

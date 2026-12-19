@@ -12,7 +12,8 @@ import type { GuardianConsentRecord, GuardianConsentRepository } from "../../inf
 import { GuardianNotifierSendError, type GuardianNotifier } from "../../infrastructure/notify/guardianNotifier";
 import { AppError } from "../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../shared/types/auth-user";
-import type { OpenCheckoutGate, RequestMeta } from "./billingContext";
+import type { OpenCheckoutGate } from "./billingContext";
+import { guardianPaymentConsentEvent, NOOP_BILLING_CONSENT_RECORDER, type BillingConsentRecorder } from "./billingConsentEvents";
 import { PLAN_ID } from "./checkoutService";
 import { kstDayNumber } from "./kstTime";
 import { maskEmail, maskName, normalizeNameForCompare } from "./maskers";
@@ -51,14 +52,16 @@ export interface GuardianConsentServiceDeps {
   guardianRepo: GuardianConsentRepository;
   notifier: GuardianNotifier;
   clock: () => Date;
+  /** 정책 2026-12 P1b: 보호자 결정·철회의 `consent_events` 기록(12/30부터). 생략하면 남기지 않는다. */
+  consentEvents?: BillingConsentRecorder;
 }
 
 export interface GuardianConsentService {
   request(user: AuthenticatedUser, gate: OpenCheckoutGate, input: GuardianRequestInput): Promise<{ created: boolean; body: GuardianConsentRequestResponse }>;
   current(user: AuthenticatedUser): Promise<GuardianConsentCurrentResponse>;
   view(token: string, gate: OpenCheckoutGate): Promise<GuardianConsentView>;
-  decide(token: string, gate: OpenCheckoutGate, input: { decision: "approve" | "decline"; guardianNameConfirm: string }, meta: RequestMeta): Promise<GuardianDecisionResponse>;
-  revoke(token: string, meta: RequestMeta): Promise<GuardianRevokeResponse>;
+  decide(token: string, gate: OpenCheckoutGate, input: { decision: "approve" | "decline"; guardianNameConfirm: string }): Promise<GuardianDecisionResponse>;
+  revoke(token: string): Promise<GuardianRevokeResponse>;
 }
 
 function sendErrorCode(error: unknown): string {
@@ -82,7 +85,7 @@ function alertMailFailure(error: unknown, step: string): void {
 const TOKEN_INVALID = () => new AppError("guardian_token_invalid", "링크를 찾을 수 없어요.", 404);
 const TOKEN_EXPIRED = () => new AppError("guardian_token_expired", "링크가 만료됐어요. 학생에게 동의 요청을 다시 보내 달라고 해 주세요.", 410);
 
-export function createGuardianConsentService({ repo, guardianRepo, notifier, clock }: GuardianConsentServiceDeps): GuardianConsentService {
+export function createGuardianConsentService({ repo, guardianRepo, notifier, clock, consentEvents = NOOP_BILLING_CONSENT_RECORDER }: GuardianConsentServiceDeps): GuardianConsentService {
   async function requirePlan(): Promise<PlanRecord> {
     const plan = await repo.getPlan(PLAN_ID);
     if (!plan?.isActive) throw new AppError("billing_unavailable", "지금은 구독을 신청할 수 없어요.", 403);
@@ -276,7 +279,7 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
       };
     },
 
-    async decide(token, gate, input, meta) {
+    async decide(token, gate, input) {
       const record = await loadByToken(token);
       if (record.status !== "pending") {
         throw new AppError("conflict", "이미 처리된 링크예요.", 409, { state: record.status });
@@ -298,8 +301,6 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
       const decided = await guardianRepo.decide({
         tokenHash: record.tokenHash,
         decision: input.decision,
-        ip: meta.ip,
-        userAgent: meta.userAgent,
         revokeHash: revokeToken ? sha256Hex(revokeToken) : null,
       });
       if (!decided.applied) {
@@ -307,6 +308,11 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
         throw new AppError("conflict", "이미 처리된 링크예요.", 409, { state: decided.status });
       }
       const state = input.decision === "approve" ? "approved" : "declined";
+      // 결정이 적용된 뒤에만 남긴다. 실패해도 결정은 유효하다(`billingConsentEvents` 실패 정책).
+      await consentEvents.record(
+        guardianPaymentConsentEvent({ studentUserId: record.userId, guardianConsentId: record.id, decision: input.decision }),
+        { userId: record.userId, step: `guardian_${input.decision}` },
+      );
 
       let sent = false;
       try {
@@ -333,14 +339,22 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
       return { state, revokeAvailable: revokeToken !== null && sent, decidedAt, ...(revokeToken ? { revokeToken } : {}) };
     },
 
-    async revoke(token, meta) {
+    async revoke(token) {
       if (!isLinkTokenShape(token)) throw TOKEN_INVALID();
-      const result = await guardianRepo.revoke(sha256Hex(token), meta.ip, meta.userAgent);
+      const result = await guardianRepo.revoke(sha256Hex(token));
       if (!result.applied) {
         if (result.status === null) throw TOKEN_INVALID();
         throw new AppError("conflict", result.status === "revoked" ? "이미 철회된 동의예요." : "철회할 수 없는 상태예요.", 409, { state: result.status });
       }
       const revokedRecord = await guardianRepo.findByRevokeHash(sha256Hex(token)).catch(() => null);
+      if (revokedRecord) {
+        await consentEvents.record(
+          guardianPaymentConsentEvent({ studentUserId: revokedRecord.userId, guardianConsentId: revokedRecord.id, decision: "withdraw" }),
+          { userId: revokedRecord.userId, step: "guardian_withdraw" },
+        );
+      } else {
+        billingAlert("consent_record_failed", { step: "guardian_withdraw", detail: "철회는 적용됐지만 동의 기록을 다시 읽지 못해 consent_events를 남기지 못함" });
+      }
       return {
         state: "revoked",
         provider: result.provider,

@@ -7,9 +7,15 @@ import { Modal } from "../../shared/ui/modal/Modal";
 import { ModalScope } from "../../shared/ui/modal-scope/ModalScope";
 import { FLOW_CARD, SUBHEADLINE } from "../../shared/ui/page-shell/layoutStyles";
 import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
+import { Spinner } from "../../shared/ui/spinner/Spinner";
 import { SECONDARY_LINK_STYLE } from "../../shared/ui/text-link/textLinkStyle";
 import { ConsentChecklist } from "./ConsentChecklist";
-import { CONSENT_GATE_COPY, UNDER_AGE_DIALOG_COPY } from "./consentGateCopy";
+import {
+  CONSENT_GATE_COPY,
+  consentGateDescriptionFor,
+  DECLINE_CONFIRM_DIALOG_COPY,
+  UNDER_AGE_DIALOG_COPY,
+} from "./consentGateCopy";
 import { useAuthActions } from "./useAuthActions";
 import { useSignupConsent } from "./useSignupConsent";
 
@@ -30,7 +36,11 @@ interface SignupConsentGateProps {
  *
  * - 팝업은 `ModalScope`의 `overlay`에 둔다. 열린 동안 배경(로고·카드)이 `inert`이고, 닫히면 팝업을 연 컨트롤로 포커스가 돌아간다.
  * - 만 14세 미만을 고르면 안내 팝업(G2b `601:1833`, 삭제하고 나가기 / 취소). 취소하면 연령 선택이 비워진다.
- * - "동의하지 않고 나가기"는 기존 게이트의 "다른 계정으로 로그인"과 같은 동작(로그아웃 → `/login`)이다.
+ * - "동의하지 않고 나가기": 구버전(2026-10-29)은 기존 게이트의 "다른 계정으로 로그인"과 같은 동작(로그아웃 → `/login`). 개정본(2026-12-30~)은
+ *   확인 팝업(삭제하고 나가기 / 돌아가기, 처음 초점 "돌아가기") 뒤 계정을 지운다(D-13 — 소셜 가입은 복귀 순간 계정이 이미 만들어진다).
+ *   삭제 중에는 카드 전체가 비활성이고 "계정을 삭제하는 중"(`role=status`)을 보인다.
+ * - 개정본 행(약관 v1.2·수집이용·국외 이전 표와 두 묶음)은 `ConsentChecklist`가 버전으로 고른다.
+ * - 소셜 버튼 앞에서 받은 사전 동의(A안)가 이 탭에 있으면 게이트 대신 진행 표시만 보이고 바로 저장한다(실패하면 게이트로).
  */
 export function SignupConsentGate({ currentMetadata, onConsented }: SignupConsentGateProps) {
   const {
@@ -45,6 +55,10 @@ export function SignupConsentGate({ currentMetadata, onConsented }: SignupConsen
     dialog,
     closeDialog,
     deleteAndLeave,
+    isDeleting,
+    applyingPending,
+    requestDecline,
+    confirmDecline,
   } = useSignupConsent({ currentMetadata, onConsented });
   const { signOut } = useAuthActions();
   const copy = CONSENT_GATE_COPY;
@@ -54,7 +68,7 @@ export function SignupConsentGate({ currentMetadata, onConsented }: SignupConsen
   // A-1: 경로 이동 없이 내용이 바뀌므로, 스크린리더가 화면 전환을 알 수 있게 제목으로 포커스를 옮긴다.
   useEffect(() => {
     headingRef.current?.focus();
-  }, []);
+  }, [applyingPending]);
 
   const overlay =
     dialog === "under-age" ? (
@@ -69,7 +83,28 @@ export function SignupConsentGate({ currentMetadata, onConsented }: SignupConsen
         initialFocus="cancel"
         cancelTone="action"
       />
+    ) : dialog === "decline-confirm" ? (
+      <Modal
+        icon="warning"
+        title={DECLINE_CONFIRM_DIALOG_COPY.title}
+        description={DECLINE_CONFIRM_DIALOG_COPY.description}
+        actionLabel={DECLINE_CONFIRM_DIALOG_COPY.actionLabel}
+        onAction={confirmDecline}
+        cancelLabel={DECLINE_CONFIRM_DIALOG_COPY.cancelLabel}
+        onCancel={closeDialog}
+        initialFocus="cancel"
+        cancelTone="action"
+      />
     ) : null;
+
+  if (applyingPending) {
+    // 사전 동의를 저장하는 동안 — 게이트 내용을 그리지 않는다(이미 동의한 내용을 다시 묻지 않는다).
+    return (
+      <CenteredScreen>
+        <Spinner label="가입 동의를 저장하는 중" />
+      </CenteredScreen>
+    );
+  }
 
   return (
     <ModalScope overlay={overlay}>
@@ -77,7 +112,7 @@ export function SignupConsentGate({ currentMetadata, onConsented }: SignupConsen
         <Logo size="small" />
 
         <PanelCard variant="form" className={FLOW_CARD}>
-          <ScreenTitle title={copy.title} description={copy.description} headingRef={headingRef} />
+          <ScreenTitle title={copy.title} description={consentGateDescriptionFor(policyVersion)} headingRef={headingRef} />
 
           <ConsentChecklist
             value={consent}
@@ -105,10 +140,23 @@ export function SignupConsentGate({ currentMetadata, onConsented }: SignupConsen
           </Button>
 
           <div className="flex justify-center">
-            <button type="button" className={SECONDARY_LINK_STYLE} disabled={isBusy} onClick={() => void signOut()}>
+            <button
+              type="button"
+              className={SECONDARY_LINK_STYLE}
+              disabled={isBusy}
+              onClick={() => {
+                if (!requestDecline()) void signOut();
+              }}
+            >
               {copy.declineLabel}
             </button>
           </div>
+
+          {isDeleting && dialog === "none" ? (
+            <div className="flex justify-center">
+              <Spinner label={DECLINE_CONFIRM_DIALOG_COPY.deleting} />
+            </div>
+          ) : null}
         </PanelCard>
       </CenteredScreen>
     </ModalScope>

@@ -88,7 +88,7 @@
 | 만 14세 이상 + 두 항목 동의 | `initial`·`reconsent` | `approved` | `user_metadata`에 동의 시각·버전, 이력 배열에 추가(§4.1). 1/15부터 `signup_consents`에도 기록 |
 | 만 14세 미만 + 보호자 정보 제출(1/15 뒤) | `initial`·`reconsent` | `under14_pending` | `profiles` 열·`guardian_consents(scope='signup', pending)` 생성, 요청 메일 발송, 기한 = 최초 요청 + 5일 |
 | 다시 보내기·정보 수정 | `under14_pending`·`under14_rejected` | `under14_pending` | 이전 토큰 폐기, 새 토큰 발송. **기한은 늘지 않는다**(최초 요청 기준, D5) |
-| 보호자 동의 | `under14_pending` | `approved` | 결과·시각·IP·UA·보여준 안내 버전 저장, `profiles.age_declaration = 'minor_under_19'`, 완료 메일(철회 링크) |
+| 보호자 동의 | `under14_pending` | `approved` | 결과·시각·보여준 안내 버전 저장(IP·UA는 저장하지 않음, 2026-12-20 오너 결정), `profiles.age_declaration = 'minor_under_19'`, 완료 메일(철회 링크) |
 | 보호자 거절 | `under14_pending` | `under14_rejected` | 거절 메일. 보호자 정보는 기한에 함께 삭제 |
 | 기한 지남(미승인) | `under14_pending`·`under14_rejected` | `under14_expired` → 삭제 | 정기 작업이 계정·학습 기록·보호자 정보 삭제(§4.6) |
 | 보호자 철회 | `approved`(만 14세 미만) | `under14_expired`(`revoked`) → 삭제 | 즉시 AI·문제 생성 403, 정기 작업이 계정 삭제. 진행 중 결제는 §10 Q-A3 |
@@ -109,7 +109,7 @@
 | `isConsentCurrent(userVersion, now)` | `userVersion`이 `requiredConsentVersion(now)`보다 이전이 아니면 참. 버전은 `YYYY-MM-DD` 문자열 비교 |
 
 - **`CONSENT_POLICY_VERSION`**(`apps/web/src/features/auth/signupConsent.ts`, 지금 `"2026-10-29"`)을 **12/22 배포에서 `"2026-12-30"`으로 올린다.** 12/22 뒤 가입자는 개정 약관·방침(게시 중인 v1.2·v1.1)에 동의한 것으로 기록되고, 12/30에 재동의 게이트를 보지 않는다.
-- 12/22~12/29 가입자가 버전 `2026-12-30`에 동의해도 그 기간에 실제로 적용되는 약관은 v1.1이다(약관 v1.2 맨 위 "시행 예정" 안내). 게이트 화면의 "보기" 링크는 `/terms.html`(v1.2)·`/privacy.html`(v1.1)을 연다.
+- 12/22~12/29 가입자가 버전 `2026-12-30`에 동의해도 그 기간에 실제로 적용되는 약관은 v1.1이다(약관 v1.2 맨 위 "시행 예정" 안내). 게이트 화면의 "보기" 링크는 `/terms-v1.2.html`·`/privacy-v1.1.html`을 연다(`shared/lib/legal/legalRevision.ts`).
 - 서버의 `hasSignupConsentMetadata`(`DELETE /api/account/unconsented` 판정)에 버전 비교를 더한다: 동의 기록이 없거나 **구버전이면** 자가 삭제를 허용하고, 최신 버전이면 409로 거부한다.
 - **기록(D8):** 12/30 단계에서는 `user_metadata`에 이력 배열 `consent_history: [{ version, agreed_at, age_band, source }]`(`source`: `register` / `gate` / `reconsent`)를 두고 동의할 때마다 하나 더한다. 기존 필드(`age14_confirmed_at`, `terms_agreed_at`, `privacy_agreed_at`, `consent_policy_version`)는 최신 동의로 갱신한다. 이력이 없는 기존 사용자는 처음 재동의할 때 기존 필드 값을 첫 항목으로 옮긴 뒤 새 항목을 더한다. 1/15부터 서버 `signup_consents`(§5.3)에 기록하고, 오픈 때 `user_metadata` 이력을 한 번 옮긴다(`user_metadata`는 사용자가 고칠 수 있어 증빙으로 약하다 — §9).
 - **고지 팝업과의 관계(NOTICE-1, D16):** 최신 버전 동의자(12/22 뒤 가입자, 재동의 완료자)에게는 고지 팝업을 띄우지 않는다. 마이페이지 배너는 버전과 관계없이 2027-01-29까지 둔다. 판정은 `user_metadata.consent_policy_version`만 읽는다(API·DB 변경 없음).
@@ -118,7 +118,7 @@
 ### 4.2 재동의 게이트 (AUTH-12, Figma AUTH-G2)
 
 - 제목·설명: 약관·방침이 2026년 12월 30일에 바뀌었고, 계속 쓰려면 다시 동의해야 한다는 안내. "바뀐 내용 비교" 링크 2개(`/terms-v1.2-changes.html`, `/privacy-v1.1-changes.html`, 새 탭).
-- 입력: 연령 2택(§2) + "(필수) 이용약관에 동의합니다", "(필수) 개인정보처리방침에 동의합니다". 레이아웃·체크리스트·토큰은 `SignupConsentGate`(`mode="reconsent"`)를 재사용한다(`docs/SIGNUP_CONSENT_DESIGN.md` §2·§3).
+- ~~재동의 게이트~~ 2026-12-19 폐지(일괄 재동의 없음, L0 AUTH-12). 개정본(2026-12-30~) 가입 입력: 연령 2택(§2) + "(필수) 이용약관(v1.2)", "(필수) 개인정보 수집·이용", "(필수) 국외 이전 — 저장", "(선택) 국외 이전 — AI 처리"(처리방침 전체 동의 체크박스 없음, L0 AUTH-11). 레이아웃·체크리스트·토큰은 `SignupConsentGate`(`mode="reconsent"`)를 재사용한다(`docs/SIGNUP_CONSENT_DESIGN.md` §2·§3).
 - 거부 경로: "탈퇴하기"(확인 팝업 → 계정·학습 기록 삭제 → `/login`)와 "로그아웃". 유료 이용권이 있는 회원의 탈퇴 안내는 약관 v1.2 제11조 제2항 문구를 확인 팝업에 보여준다(웹 Basic은 이후 결제 없음, Apple은 App Store 해지 필요, 크레딧 잔액 소멸).
 - 만 14세 미만 선택: 1/15 전 "보호자 동의 가입 준비 중" 팝업(삭제하고 나가기 / 취소), 1/15 뒤 AUTH-G3.
 
@@ -129,7 +129,7 @@
 | 1. 연령 선택 | 가입 게이트(또는 `/register`)에서 "만 14세 미만이에요" + 약관·방침 확인 | — | 오픈 스위치·처리방침 시행 확인. 닫혀 있으면 "준비 중" |
 | 2. 보호자 정보 입력 (AUTH-G3) | 보호자 이름, 관계(부·모·그 밖의 법정대리인), 보호자 이메일. "보호자에게 동의를 받아야 쓸 수 있어요"처럼 쉬운 말로 안내하고, 수집 항목·목적·5일 안 미승인 시 삭제를 함께 보여준다 | — | `profiles` 열 갱신, `guardian_consents(scope='signup', pending)` 생성, 1회용 토큰(128비트 이상, 해시만 저장), 요청 메일 발송. 기한 = 최초 요청 + 5일 |
 | 3. 대기 (AUTH-G4) | "보호자 동의를 기다리고 있어요" + 보낸 곳(마스킹)·기한·다시 보내기·정보 수정·삭제하고 나가기·로그아웃 | — | 다시 보내기 쿨다운은 결제 보호자 동의와 같은 값 |
-| 4. 보호자 동의 (BILL-6A 가입 변형) | — | 링크를 열면: 서비스명, 학생 닉네임과 마스킹 이메일, 수집 항목·목적·보관 기간, 처리 위탁·국외 이전(Runyour·OpenAI·Supabase·Render, D19), 법정대리인의 권리(열람·정정·삭제·철회), 철회하면 이용이 멈추고 계정이 삭제된다는 점. 보호자 이름 확인 후 "동의합니다" / "동의하지 않습니다" | 결과·시각·IP·UA·보여준 안내 버전 저장, 토큰 폐기. 승인 시 `profiles.signup_guardian_status = 'approved'`, `age_declaration = 'minor_under_19'` |
+| 4. 보호자 동의 (BILL-6A 가입 변형) | — | 링크를 열면: 서비스명, 학생 닉네임과 마스킹 이메일, 수집 항목·목적·보관 기간, 처리 위탁·국외 이전(Runyour·OpenAI·Supabase·Render, D19), 법정대리인의 권리(열람·정정·삭제·철회), 철회하면 이용이 멈추고 계정이 삭제된다는 점. 보호자 이름 확인 후 "동의합니다" / "동의하지 않습니다" | 결과·시각·보여준 안내 버전 저장(IP·UA는 저장하지 않음, 2026-12-20 오너 결정), 토큰 폐기. 승인 시 `profiles.signup_guardian_status = 'approved'`, `age_declaration = 'minor_under_19'` |
 | 5. 이용 시작 | 게이트가 풀리고 `/grade-setup`(학년 미설정) 또는 원래 화면 | 완료 화면(BILL-6B 가입 변형), 완료 메일(철회 링크) | 403 해제 |
 
 **규칙**

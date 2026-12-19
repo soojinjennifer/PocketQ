@@ -490,7 +490,7 @@ describe("결제 Phase 3-1 — 구독 관리(/billing/manage)", () => {
     const retry = screen.getByRole("button", { name: "결제 다시 시도" });
     expect(retry).toBeDisabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 정기결제(자동결제)에 동의합니다" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관·환불정책에 동의합니다" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관·환불정책에 동의합니다 (v1.2)" }));
     expect(retry).toBeEnabled();
     fireEvent.click(retry);
 

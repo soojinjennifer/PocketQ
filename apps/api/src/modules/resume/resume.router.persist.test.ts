@@ -168,7 +168,8 @@ describe("RS1 resumePersistEnabled off", () => {
     const off = await resume(app(fake("none"), fakeCas(), { figuresEnabled: false, resumePersistEnabled: false }));
     expect(saveSpy).not.toHaveBeenCalled();
     expect(figSpy).not.toHaveBeenCalled();
-    expect(fakeDb.calls).toHaveLength(0);
+    // 국외 이전 동의 게이트(P1b)의 consent_events 조회는 저장과 무관하다 — 저장 경로 호출만 센다.
+    expect(fakeDb.calls.filter((call) => call.table !== "consent_events")).toHaveLength(0);
 
     const on = await resume(app(fake("none"), fakeCas(), { figuresEnabled: false, resumePersistEnabled: true }));
     expect(on.text).toBe(off.text);

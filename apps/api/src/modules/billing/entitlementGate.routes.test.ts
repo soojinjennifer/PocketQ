@@ -303,10 +303,12 @@ describe("라우트 인벤토리 — 새 AI 라우트가 게이트 없이 추가
     for (const route of gated) {
       const index = route.names.indexOf("requireEntitlement");
       expect({ path: route.path, gated: index > 0 }).toEqual({ path: route.path, gated: true });
-      // authenticate(recognize는 timeMiddleware로 감싼 authMs 미들웨어) 바로 뒤
-      expect(route.names.slice(0, index).filter((n) => n !== "attachTimings")).toHaveLength(1);
+      // authenticate(recognize는 timeMiddleware로 감싼 authMs 미들웨어) → 국외 이전 동의 게이트(P1b) → requireEntitlement
+      expect(route.names.slice(0, index).filter((n) => n !== "attachTimings")).toHaveLength(2);
+      expect({ path: route.path, before: route.names[index - 1] }).toEqual({ path: route.path, before: "requireOverseasConsent" });
     }
     const allowed = routes.filter((r) => !gated.includes(r));
     for (const route of allowed) expect(route.names).not.toContain("requireEntitlement");
+    for (const route of allowed) expect(route.names).not.toContain("requireOverseasConsent");
   });
 });

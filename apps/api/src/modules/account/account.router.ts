@@ -1,10 +1,14 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { isConsentCurrent } from "validation";
+import { isConsentCurrent, overseasStorageWithdrawalRequestSchema, type OverseasStorageWithdrawalRequestDto } from "validation";
+import { createAccountWithdrawalReader } from "../../infrastructure/persistence/accountWithdrawalRepository";
+import { ConsentStoreUnavailableError, createConsentRepository } from "../../infrastructure/persistence/consentRepository";
 import { getSupabaseServerClient } from "../../infrastructure/supabase/client";
 import { authenticate } from "../../middleware/authenticate";
 import { rateLimiter } from "../../middleware/rate-limiter";
+import { validateRequest } from "../../middleware/validate-request";
 import { AppError } from "../../shared/errors/AppError";
 import { getRequestUser } from "../../shared/lib/request-user";
+import { createOverseasStorageWithdrawalService, type OverseasStorageWithdrawalService } from "./overseasStorageWithdrawalService";
 
 /**
  * `DELETE /api/account/unconsented` — 가입 동의 게이트에서 "삭제하고 나가기"를 고른 사용자의 계정 삭제
@@ -54,12 +58,81 @@ async function handleDeleteUnconsentedAccount(
   res.status(204).end();
 }
 
-/** 계정 관리 라우터. AI 어댑터를 쓰지 않는다. */
-export function createAccountRouter(): Router {
+/** 계정 관리 라우터 의존성. createApp이 기본값을 만들고 테스트는 fake로 바꿔 끼운다. */
+export interface AccountRouterDeps {
+  /** 해외 서버 저장 동의 철회(=계정 삭제, 정책 2026-12 P1b). */
+  storageWithdrawal: OverseasStorageWithdrawalService;
+}
+
+/** 운영 기본 구성: 결제 상태는 결제 저장소(DB 활성화 전에는 "없음"), 동의 기록은 `consent_events`, 삭제는 Supabase 관리자 API. */
+export function createDefaultAccountDeps(): AccountRouterDeps {
+  return {
+    storageWithdrawal: createOverseasStorageWithdrawalService({
+      reader: createAccountWithdrawalReader(),
+      consent: createConsentRepository(),
+      async deleteUser(userId) {
+        const { error } = await getSupabaseServerClient().auth.admin.deleteUser(userId);
+        if (error) throw new Error(`deleteUser 실패(${typeof error.code === "string" ? error.code : "unknown"})`);
+      },
+    }),
+  };
+}
+
+function requireUserId(req: Request): string {
+  const id = getRequestUser(req)?.id;
+  if (!id) throw new AppError("unauthorized", "인증이 필요합니다.", 401);
+  return id;
+}
+
+function handle(work: (req: Request, res: Response) => Promise<void>) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    work(req, res).catch((error: unknown) => {
+      if (error instanceof AppError) {
+        next(error);
+        return;
+      }
+      if (error instanceof ConsentStoreUnavailableError) {
+        next(new AppError("internal_unavailable", "지금은 철회를 처리할 수 없어요. 잠시 후 다시 시도해 주세요.", 503));
+        return;
+      }
+      console.error("[account.router] 처리 실패", error instanceof Error ? error.message : "unknown");
+      next(new AppError("internal_error", "요청을 처리하지 못했습니다.", 500));
+    });
+  };
+}
+
+/**
+ * 계정 관리 라우터. AI 어댑터를 쓰지 않는다.
+ * - `DELETE /api/account/unconsented`: 가입 동의 게이트의 "삭제하고 나가기"
+ * - `GET /api/account/overseas-storage-withdrawal/preview`: 해외 서버 저장 동의 철회 가능 여부 `200 OverseasStorageWithdrawalPreview`
+ * - `POST /api/account/overseas-storage-withdrawal` `{ idempotencyKey }`: 철회 기록 후 계정 삭제 `204` /
+ *   막힘 `409 withdrawal_blocked { reason }` / 동의 저장소·결제 상태 확인 불가 `503` / 삭제 실패 `500`
+ */
+export function createAccountRouter(deps: AccountRouterDeps = createDefaultAccountDeps()): Router {
   const router = Router();
 
   router.delete("/account/unconsented", authenticate, rateLimiter, (req, res, next) =>
     handleDeleteUnconsentedAccount(req, res, next),
+  );
+
+  router.get(
+    "/account/overseas-storage-withdrawal/preview",
+    authenticate,
+    handle(async (req, res) => {
+      res.status(200).json(await deps.storageWithdrawal.preview(requireUserId(req)));
+    }),
+  );
+
+  router.post(
+    "/account/overseas-storage-withdrawal",
+    authenticate,
+    rateLimiter,
+    validateRequest(overseasStorageWithdrawalRequestSchema),
+    handle(async (req, res) => {
+      const body = req.body as OverseasStorageWithdrawalRequestDto;
+      await deps.storageWithdrawal.withdraw(requireUserId(req), body.idempotencyKey);
+      res.status(204).end();
+    }),
   );
 
   return router;

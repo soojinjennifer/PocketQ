@@ -35,6 +35,18 @@ export class FakeConsentRepository implements ConsentRepository {
     return Promise.resolve({ inserted: events.length, duplicate: false });
   }
 
+  /** true면 국외 이전 조회가 일반 오류로 실패한다(DB 일시 오류 흉내). */
+  failOverseasLookup = false;
+  /** `latestOverseasEvents` 호출 횟수. */
+  overseasLookups = 0;
+
+  latestOverseasEvents(userId: string): Promise<ConsentEventRecord[]> {
+    this.overseasLookups += 1;
+    if (this.missingTable) return Promise.reject(new ConsentStoreUnavailableError());
+    if (this.failOverseasLookup) return Promise.reject(new Error("consent_events select 실패(테스트)"));
+    return this.listForUser(userId).then((records) => records.filter((record) => record.consentType === "overseas_transfer").slice(0, 20));
+  }
+
   listForUser(userId: string): Promise<ConsentEventRecord[]> {
     if (this.missingTable) return Promise.reject(new ConsentStoreUnavailableError());
     return Promise.resolve(

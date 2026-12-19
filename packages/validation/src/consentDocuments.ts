@@ -130,3 +130,9 @@ export const recordConsentsResponseSchema = z.object({
   duplicate: z.boolean(),
 });
 export type RecordConsentsResponseDto = z.infer<typeof recordConsentsResponseSchema>;
+
+/** `POST /api/account/overseas-storage-withdrawal` 요청(해외 서버 저장 동의 철회 = 계정 삭제, 정책 2026-12 P1b). */
+export const overseasStorageWithdrawalRequestSchema = z.object({
+  idempotencyKey: z.string().regex(IDEMPOTENCY_KEY_PATTERN),
+});
+export type OverseasStorageWithdrawalRequestDto = z.infer<typeof overseasStorageWithdrawalRequestSchema>;

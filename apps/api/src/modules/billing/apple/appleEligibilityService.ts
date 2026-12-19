@@ -5,7 +5,7 @@ import type { GuardianConsentRepository } from "../../../infrastructure/persiste
 import type { AppleConfigResult } from "../../../infrastructure/payments/apple/appleConfig";
 import { AppError } from "../../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../../shared/types/auth-user";
-import type { RequestMeta } from "../billingContext";
+import { NOOP_BILLING_CONSENT_RECORDER, paidSubscriptionConsentEvent, type BillingConsentRecorder } from "../billingConsentEvents";
 import { evaluateCheckoutSettings, type CheckoutSettings } from "../checkoutAvailability";
 import type { ExpiryService } from "../expiryService";
 import { requireAppleConfig } from "./appleErrors";
@@ -28,11 +28,13 @@ export interface AppleEligibilityDeps {
   expiry: ExpiryService;
   loadSettings: () => Promise<CheckoutSettings | null>;
   clock: () => Date;
+  /** 정책 2026-12 P1b: 구매 동의의 `consent_events` 기록(12/30부터). 생략하면 남기지 않는다. */
+  consentEvents?: BillingConsentRecorder;
 }
 
 export interface AppleEligibilityService {
   check(user: AuthenticatedUser): Promise<AppleEligibilityResponse>;
-  purchaseStart(user: AuthenticatedUser, input: ApplePurchaseStartRequest, meta: RequestMeta): Promise<ApplePurchaseStartResponse>;
+  purchaseStart(user: AuthenticatedUser, input: ApplePurchaseStartRequest): Promise<ApplePurchaseStartResponse>;
 }
 
 const DISABLED = () => new AppError("apple_iap_disabled", "지금은 App Store 결제를 사용할 수 없어요.", 403);
@@ -138,7 +140,7 @@ export function createAppleEligibilityService(deps: AppleEligibilityDeps): Apple
       };
     },
 
-    async purchaseStart(user, input, meta) {
+    async purchaseStart(user, input) {
       const e = await evaluate(user);
       if (input.productId !== e.productId) throw new AppError("validation_error", "요청 형식이 올바르지 않습니다.", 400);
       const consentId = await appleRepo.insertAppleConsent({
@@ -150,12 +152,15 @@ export function createAppleEligibilityService(deps: AppleEligibilityDeps): Apple
         shownDisplayPrice: input.displayPrice,
         shownInterval: "month",
         appleProductId: e.productId,
-        ip: meta.ip,
-        userAgent: meta.userAgent,
         ageDeclaration: e.profile.ageDeclaration,
         ageDeclaredAt: e.profile.ageDeclaredAt,
         guardianConsentId: e.guardianConsentId,
       });
+      // 실패해도 구매 시작은 진행한다(`billingConsentEvents` 실패 정책).
+      await (deps.consentEvents ?? NOOP_BILLING_CONSENT_RECORDER).record(
+        paidSubscriptionConsentEvent({ userId: user.id, subscriptionConsentId: consentId, shownAmount: input.shownAmount, interval: "month", provider: "apple" }),
+        { userId: user.id, step: "apple_purchase_start" },
+      );
       return { consentId, appAccountToken: e.appAccountToken, productId: e.productId };
     },
   };

@@ -204,7 +204,10 @@ describe("라우팅", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
     // 버전 표기는 가입 시각에 따라 붙는다(12/30부터 v1.2·v1.1) — 시각과 무관하게 찾는다.
     fireEvent.click(screen.getByRole("checkbox", { name: /^\(필수\) 이용약관에 동의합니다/ }));
-    fireEvent.click(screen.getByRole("checkbox", { name: /^\(필수\) 개인정보처리방침에 동의합니다/ }));
+    // 12/30부터는 처리방침 행 대신 수집·이용 행 + 해외 서버 저장(필수) 행이다(정책 2026-12 P1b).
+    fireEvent.click(screen.getByRole("checkbox", { name: /^\(필수\) 개인정보(처리방침에 동의합니다| 수집·이용에 동의합니다)/ }));
+    const storage = screen.queryByRole("checkbox", { name: /^\(필수\) 계정·학습 기록 저장과 서버 운영/ });
+    if (storage) fireEvent.click(storage);
     fireEvent.click(screen.getByRole("button", { name: "이메일로 가입하기" }));
 
     // 레이스 컨디션 회귀 방지: signUp이 발급한 세션으로 인해 잠깐 authenticated 상태가 되더라도

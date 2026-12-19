@@ -1,6 +1,8 @@
 import {
+  consentStatusResponseSchema,
   recordConsentsResponseSchema,
   type ConsentEventInputDto,
+  type ConsentStatusResponseDto,
   type RecordConsentsResponseDto,
 } from "validation";
 import { parseApiErrorBody } from "./ApiError";
@@ -35,4 +37,20 @@ export async function requestSignupConsentSync(): Promise<void> {
     signal: createTimeoutSignal(),
   });
   if (!response.ok) throw parseApiErrorBody(await response.json().catch(() => null), response.status, "동의 이력을 남기지 못했습니다.");
+}
+
+/**
+ * `GET /api/consents/me` — 로그인한 본인의 동의 유형(국외 이전은 묶음별)마다 마지막 기록. 해외 서버 이용 동의 관리 화면·설정 행이 읽는다.
+ * 실패는 `ApiError`·`NetworkError`로 던진다.
+ */
+export async function fetchMyConsents(): Promise<ConsentStatusResponseDto> {
+  const authHeaders = await getAuthHeaders();
+  const response = await fetchWithNetworkError(buildApiUrl("/api/consents/me"), {
+    method: "GET",
+    headers: authHeaders,
+    signal: createTimeoutSignal(),
+  });
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw parseApiErrorBody(body, response.status, "동의 상태를 불러오지 못했습니다.");
+  return consentStatusResponseSchema.parse(body);
 }

@@ -8,6 +8,8 @@ import {
   buildSignupConsentMetadata,
   EMPTY_CONSENT_STATE,
   isConsentComplete,
+  isRevisedConsentVersion,
+  overseasAiChoiceOf,
   type ConsentState,
 } from "../../features/auth/signupConsent";
 import { useConsentPolicyVersion } from "../../features/auth/useConsentPolicyVersion";
@@ -32,8 +34,11 @@ type RegisterModalState =
 
 /**
  * 최소 기술 회원가입 UI (Figma 최종 디자인 아님).
- * 닉네임/이메일/비밀번호 필드 3개, 가입 동의(연령 2택 + 필수 2항목, PRD AUTH-11), 이메일 가입 제출, Kakao/Google 소셜 가입,
- * 오류 메시지 영역, 로딩 인디케이터만 구현한다.
+ * 순서: 로고·탭 → 가입 동의(연령 2택 + 동의 행, PRD AUTH-11) → Kakao/Google 소셜 가입 → "또는 이메일로" → 닉네임/이메일/비밀번호 →
+ * 오류 → 이메일 가입 제출(정책 2026-12 P1b A안 — 동의를 소셜 버튼 앞에서 받는다).
+ * - 개정본(2026-12-30~): 동의가 끝나기 전에는 소셜 버튼도 비활성(`aria-describedby`=안내). 소셜 가입은 동의 내용을 이 탭에 잠시 두고
+ *   (`startOAuthSignIn` `pendingConsent`) 복귀 뒤 게이트가 새 계정에 저장한다. 이메일 가입은 `signUp` 메타데이터에 국외 이전(S02)까지 넣는다.
+ * - 구버전(2026-10-29): 소셜 버튼은 지금처럼 바로 OAuth로 가고, 동의는 복귀 뒤 게이트에서 받는다.
  * 가입 성공 시에는 즉시 이동하지 않고 완료/이메일 인증 대기 팝업을 띄운 뒤,
  * 팝업의 버튼 클릭 시점에 이동(또는 팝업 닫기만) 처리한다.
  */
@@ -54,7 +59,10 @@ export function RegisterPage() {
   const consentPolicyVersion = useConsentPolicyVersion();
 
   const isBusy = isSubmitting || pendingProvider !== null || modalState.kind !== "none";
-  const isConsentGiven = isConsentComplete(consent);
+  const isConsentGiven = isConsentComplete(consent, consentPolicyVersion);
+  const revised = isRevisedConsentVersion(consentPolicyVersion);
+  // 개정본은 소셜 가입도 동의를 먼저 받는다(A안).
+  const isSocialBlocked = revised && !isConsentGiven;
 
   const handleSignUp = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -65,7 +73,13 @@ export function RegisterPage() {
     setIsSubmitting(true);
     setHoldPublicRedirect(true);
     // 기록 버전은 화면이 보여 준 문서의 버전이다(`useConsentPolicyVersion`).
-    const consentMetadata = buildSignupConsentMetadata(new Date(), "register", undefined, consentPolicyVersion);
+    const consentMetadata = buildSignupConsentMetadata(
+      new Date(),
+      "register",
+      undefined,
+      consentPolicyVersion,
+      revised ? overseasAiChoiceOf(consent) : undefined,
+    );
     const result = await signUpWithEmail(email, password, nickname, consentMetadata);
     setIsSubmitting(false);
     if (result.alreadyRegistered) {
@@ -91,7 +105,12 @@ export function RegisterPage() {
   const handleOAuth = async (provider: OAuthProvider) => {
     setErrorMessage(null);
     setPendingProvider(provider);
-    const result = await signInWithOAuth(provider);
+    const result = await signInWithOAuth(
+      provider,
+      revised && isConsentGiven
+        ? { policyVersion: consentPolicyVersion, agreedAt: new Date().toISOString(), overseasAi: overseasAiChoiceOf(consent) }
+        : undefined,
+    );
     setPendingProvider(null);
     if (result.error) {
       setErrorMessage(result.error);
@@ -154,7 +173,7 @@ export function RegisterPage() {
 
   return (
     <ModalScope overlay={overlay}>
-      <div className="bg-bg-primary flex min-h-screen flex-col items-center justify-center gap-6 px-6">
+      <div className="bg-bg-primary flex min-h-dvh flex-col items-center justify-center gap-6 px-6 py-6">
         <div className="flex flex-col items-center gap-3 text-center">
           <Logo size="large" />
           <h1 className="text-label-primary text-lg font-semibold">수풀잉</h1>
@@ -165,11 +184,31 @@ export function RegisterPage() {
         </div>
 
         <div className="flex w-full max-w-sm flex-col gap-6">
+          <div className="flex flex-col gap-3">
+            <ConsentChecklist
+              value={consent}
+              onChange={setConsent}
+              policyVersion={consentPolicyVersion}
+              disabled={isBusy}
+              hintId={consentHintId}
+            />
+          </div>
+
           <div className="flex flex-col gap-2">
-            <Button variant="social-kakao" disabled={isBusy} onClick={() => void handleOAuth("kakao")}>
+            <Button
+              variant="social-kakao"
+              disabled={isBusy || isSocialBlocked}
+              aria-describedby={isSocialBlocked ? consentHintId : undefined}
+              onClick={() => void handleOAuth("kakao")}
+            >
               카카오로 가입하기
             </Button>
-            <Button variant="social-google" disabled={isBusy} onClick={() => void handleOAuth("google")}>
+            <Button
+              variant="social-google"
+              disabled={isBusy || isSocialBlocked}
+              aria-describedby={isSocialBlocked ? consentHintId : undefined}
+              onClick={() => void handleOAuth("google")}
+            >
               Google로 가입하기
             </Button>
           </div>
@@ -219,14 +258,6 @@ export function RegisterPage() {
               ]}
             />
 
-            <ConsentChecklist
-              value={consent}
-              onChange={setConsent}
-              policyVersion={consentPolicyVersion}
-              disabled={isBusy}
-              hintId={consentHintId}
-            />
-
             <div role="alert" aria-live="polite" className="min-h-5 text-sm">
               {errorMessage ? <span className="text-accent-orange">{errorMessage}</span> : null}
             </div>
@@ -241,9 +272,12 @@ export function RegisterPage() {
             </Button>
           </form>
 
-          <p className="text-label-tertiary text-center text-xs">
-            가입하면 이메일·닉네임·학년과 동의 기록만 수집해요
-          </p>
+          {/* 개정본은 수집 항목을 수집·이용 동의 행 설명이 대신한다(이 문장은 소셜 가입 항목과 맞지 않는다 — 구버전 기간 문구는 결정 필요 X-9). */}
+          {revised ? null : (
+            <p className="text-label-tertiary text-center text-xs">
+              가입하면 이메일·닉네임·학년과 동의 기록만 수집해요
+            </p>
+          )}
 
           {isBusy && modalState.kind === "none" ? (
             <div className="flex justify-center">

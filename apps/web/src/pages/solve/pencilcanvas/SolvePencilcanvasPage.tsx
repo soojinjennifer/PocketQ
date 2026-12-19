@@ -9,6 +9,7 @@ import {
 import { hasAgreedToLatestConsent } from "../../../features/auth/signupConsent";
 import { useAuth } from "../../../features/auth/useAuth";
 import { SubscriptionRequiredModal } from "../../../features/billing/SubscriptionRequiredModal";
+import { OverseasConsentRequiredModal } from "../../../features/overseas-consent/OverseasConsentRequiredModal";
 import { PenRail } from "../../../features/drawing-canvas/PenRail";
 import { LegalNoticeDialog } from "../../../features/notice/LegalNoticeDialog";
 import { useLegalNotice } from "../../../features/notice/useLegalNotice";
@@ -323,7 +324,8 @@ export function SolvePencilcanvasPage() {
   const isRecognizeError = recognizeStatus === "error";
   // WORK 단계(recognizeWork/diagnose) 실패도 이 화면에 머무른 채 보여준다.
   const isWorkError = recognizeWorkStatus === "error" || diagnoseStatus === "error";
-  // 실패한 쪽의 오류 종류(`shared/api/aiErrorKind`) — 402면 기존 오류 팝업 대신 결제 유도 팝업, 429면 서버 문구.
+  // 실패한 쪽의 오류 종류(`shared/api/aiErrorKind`) — 403(국외 이전 동의 철회·거부)이면 동의 팝업, 402면 결제 유도 팝업
+  // (서버와 같이 403을 먼저 본다), 429면 서버 문구.
   const workErrorKind = recognizeWorkStatus === "error" ? recognizeWorkErrorKind : diagnoseErrorKind;
   const workErrorMessage = recognizeWorkStatus === "error" ? recognizeWorkErrorMessage : diagnoseErrorMessage;
 
@@ -355,6 +357,8 @@ export function SolvePencilcanvasPage() {
       actionLabel="확인"
       onAction={dismissPhotoUploadError}
     />
+  ) : isRecognizeError && recognizeErrorKind === "overseas_consent_required" ? (
+    <OverseasConsentRequiredModal onDismiss={resetSubmission} />
   ) : isRecognizeError && recognizeErrorKind === "subscription_required" ? (
     <SubscriptionRequiredModal onDismiss={resetSubmission} />
   ) : isRecognizeError ? (
@@ -376,6 +380,8 @@ export function SolvePencilcanvasPage() {
       cancelLabel="인식취소"
       onCancel={cancelRecognition}
     />
+  ) : isWorkError && workErrorKind === "overseas_consent_required" ? (
+    <OverseasConsentRequiredModal onDismiss={handleDismissWorkError} />
   ) : isWorkError && workErrorKind === "subscription_required" ? (
     <SubscriptionRequiredModal onDismiss={handleDismissWorkError} />
   ) : isWorkError ? (

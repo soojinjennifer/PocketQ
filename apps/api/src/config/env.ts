@@ -176,7 +176,8 @@ export const env = {
    */
   legalNoticeMailEnabled: process.env["LEGAL_NOTICE_MAIL_ENABLED"] === "true",
   /**
-   * 기존 회원 국외 이전 동의 강제 시작 시각(ISO). 비우면(기본) 아무것도 막지 않는다 — 지금은 읽기만 하고 어디서도 차단하지 않는다(오너 결정 대기).
+   * 기존 회원 국외 이전 동의 강제 시작 시각(ISO). 읽기만 하고 어디서도 쓰지 않는다 — 오너 결정 D-1(2026-12-20): 미동의 차단 안 함.
+   * AI 경로 게이트(`middleware/require-overseas-consent.ts`)는 철회·거부 기록과 가입 메타 거부만 막는다.
    */
   overseasConsentEnforceFrom: process.env["OVERSEAS_CONSENT_ENFORCE_FROM"] ?? "",
   /**

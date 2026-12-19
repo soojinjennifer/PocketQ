@@ -23,6 +23,8 @@ import { createAppleReconcileService } from "./apple/appleReconcileService";
 import { createAppleSync } from "./apple/appleSync";
 import { createAppleTransactionService, type AppleTransactionService } from "./apple/appleTransactionService";
 import { billingAlert, setBillingAlertClock } from "./opsAlert";
+import { createBillingConsentRecorder } from "./billingConsentEvents";
+import { createConsentRepository, type ConsentRepository } from "../../infrastructure/persistence/consentRepository";
 import { createTossDailyReconcileService } from "./tossDailyReconcileService";
 import { createTossWebhookService, type TossWebhookService, type TossWebhookSettings } from "./tossWebhookService";
 import { createAgeDeclarationService, type AgeDeclarationService } from "./ageDeclarationService";
@@ -132,12 +134,15 @@ export interface BillingPhase2Parts {
   immediateRefundEnabled?: boolean;
   /** 즉시 중도해지 저장소. 생략하면 기본(Supabase) 저장소. */
   basicRefundRepo?: BasicRefundRepository;
+  /** 정책 2026-12 P1b: 결제·Apple·보호자 동의의 `consent_events` 기록 저장소. 생략하면 기록하지 않는다(운영 기본 구성은 Supabase). */
+  consentRepo?: Pick<ConsentRepository, "insertEvents">;
 }
 
 export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase2Deps {
   const { repo, ops, guardianRepo, notifier, tossFactory, entitlement, clock, config } = parts;
   // 알림 억제·집계 시계를 앱 시계에 맞춘다(3-2 §5).
   setBillingAlertClock(() => clock().getTime());
+  const consentEvents = createBillingConsentRecorder(parts.consentRepo, clock);
   const loadSettings = parts.loadSettings ?? (() => repo.getCheckoutSettings());
   const availability = createCheckoutAvailability({
     config,
@@ -177,7 +182,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   });
   const apple: AppleBillingDeps = {
     config: appleParts.config,
-    eligibility: createAppleEligibilityService({ config: appleParts.config, appleRepo: appleParts.repo, repo, guardianRepo, expiry, loadSettings, clock }),
+    eligibility: createAppleEligibilityService({ config: appleParts.config, appleRepo: appleParts.repo, repo, guardianRepo, expiry, loadSettings, clock, consentEvents }),
     transactions: createAppleTransactionService({
       config: appleParts.config,
       clientsFactory: appleParts.clientsFactory,
@@ -265,6 +270,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
     apple,
     checkout: createCheckoutService({
       repo,
+      consentEvents,
       ops,
       beforeUserAction: (userId) => expiry.expireForUser(userId),
       guardianRepo,
@@ -276,21 +282,21 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
       ...(parts.confirmPollMs !== undefined ? { confirmPollMs: parts.confirmPollMs } : {}),
     }),
     ageDeclaration: createAgeDeclarationService({ repo, clock }),
-    guardian: createGuardianConsentService({ repo, guardianRepo, notifier, clock }),
+    guardian: createGuardianConsentService({ repo, guardianRepo, notifier, clock, consentEvents }),
   };
 }
 
 /**
  * 결제가 열릴 수 있는 설정(env 쪽 통과)인데 `TRUST_PROXY_HOPS`가 없으면 기동 시 1회 경고한다(QA MEDIUM-2).
- * 프록시(Render) 뒤에서 미설정이면 req.ip가 프록시 IP라 동의 증빙 IP가 프록시 IP로 남고, 보호자 공개 링크 IP 제한(20회/10분)을
- * 모든 이용자가 함께 쓰게 된다. DB 열림 여부는 기동 시 알 수 없어 env 기준으로만 판단한다.
+ * 프록시(Render) 뒤에서 미설정이면 req.ip가 프록시 IP라 보호자 공개 링크 IP 제한(20회/10분)을 모든 이용자가 함께 쓰게 된다
+ * (동의 증빙 IP는 정책 2026-12 P1b부터 저장하지 않는다). DB 열림 여부는 기동 시 알 수 없어 env 기준으로만 판단한다.
  */
 let trustProxyWarned = false;
 export function warnIfTrustProxyMissing(config: CheckoutConfigResult, trustProxyHops: number | undefined): boolean {
   if (!config.ok || trustProxyHops !== undefined || trustProxyWarned) return false;
   trustProxyWarned = true;
   console.warn(
-    "[billing] 결제 설정이 켜져 있지만 TRUST_PROXY_HOPS가 없습니다 — 프록시 뒤라면 동의 IP가 프록시 IP로 기록되고 보호자 링크 IP 제한이 모든 이용자 공용이 됩니다(docs/DEPLOYMENT.md).",
+    "[billing] 결제 설정이 켜져 있지만 TRUST_PROXY_HOPS가 없습니다 — 프록시 뒤라면 보호자 링크 IP 제한이 모든 이용자 공용이 됩니다(docs/DEPLOYMENT.md).",
   );
   return true;
 }
@@ -361,6 +367,7 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
     ),
     tossFactory: createLazyTossClientFactory(),
     entitlement: entitlementService,
+    consentRepo: createConsentRepository(),
     clock: () => new Date(),
     loadSettings: () => (isBillingCheckoutDatabaseActive() ? repo.getCheckoutSettings() : Promise.resolve(null)),
     apple: {

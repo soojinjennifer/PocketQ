@@ -5,12 +5,13 @@ import { PanelCard } from "../../shared/ui/card/PanelCard";
 import { ConsentChecklist, type ConsentChecklistRow } from "../../shared/ui/consent-checklist/ConsentChecklist";
 import { InlineAlert } from "../../shared/ui/inline-alert/InlineAlert";
 import { NoticeBox } from "../../shared/ui/notice-box/NoticeBox";
-import { INLINE_LINK_TOUCH, SUBHEADLINE } from "../../shared/ui/page-shell/layoutStyles";
+import { SUBHEADLINE } from "../../shared/ui/page-shell/layoutStyles";
 import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
-import { SECONDARY_LINK_STYLE, TEXT_LINK_STYLE } from "../../shared/ui/text-link/textLinkStyle";
+import { SECONDARY_LINK_STYLE, STANDALONE_TEXT_LINK_STYLE } from "../../shared/ui/text-link/textLinkStyle";
 import type { OverseasTransferBundle } from "validation";
-import { OVERSEAS_CONSENT_COPY, OVERSEAS_CONSENT_ROWS } from "./overseasConsentCopy";
-import { OverseasTransferTable } from "./OverseasTransferTable";
+import { OVERSEAS_CONSENT_ROWS } from "../../shared/lib/legal/overseasTransferCopy";
+import { OverseasTransferTable } from "../../shared/ui/overseas-transfer-table/OverseasTransferTable";
+import { OVERSEAS_CONSENT_COPY } from "./overseasConsentCopy";
 import { useOverseasConsent } from "./useOverseasConsent";
 
 const CHECKLIST_ROWS: readonly ConsentChecklistRow<OverseasTransferBundle>[] = OVERSEAS_CONSENT_ROWS.map((row) => ({
@@ -42,7 +43,7 @@ export function OverseasConsentForm() {
         ))}
       </NoticeBox>
       <OverseasTransferTable />
-      <a href={copy.privacyHref} target="_blank" rel="noopener noreferrer" className={`${TEXT_LINK_STYLE} ${INLINE_LINK_TOUCH} ${SUBHEADLINE} self-start`}>
+      <a href={copy.privacyHref} target="_blank" rel="noopener noreferrer" className={STANDALONE_TEXT_LINK_STYLE}>
         {copy.privacyLinkLabel}
         <span className="sr-only"> (새 탭)</span>
       </a>

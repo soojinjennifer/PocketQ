@@ -874,7 +874,7 @@ Figma 프레임은 아직 없다(번호 임시, Q31). 프레임이 확정되면 
 | consented_at | timestamptz | |
 | terms_version / refund_policy_version | text | |
 | shown_amount / shown_interval / shown_next_billing_date | int / text / date | 화면에 보여준 값 |
-| ip / user_agent | text | 분쟁 대응용 동의 증빙. 처리방침에 수집 항목으로 고지(§7.3) |
+| ip / user_agent | text | ~~분쟁 대응용 동의 증빙~~ **2026-12-20부터 저장하지 않음(null)** — 동의 증빙은 `consent_events`. 기존 값은 `20270204000000_consent_ip_ua_purge.sql`로 null 처리, 컬럼 삭제는 나중 |
 | age_declaration | text | `adult_19_plus` / `minor_under_19` (자기 신고) |
 | age_declared_at | timestamptz | |
 | guardian_consent_id | uuid FK null | 만 19세 미만이면 필수. `guardian_consents` 참조 |
@@ -895,7 +895,7 @@ Figma 프레임은 아직 없다(번호 임시, Q31). 프레임이 확정되면 
 | status | text | `pending` / `approved` / `declined` / `expired` / `revoked` |
 | shown_plan_id / shown_amount / shown_interval / terms_version | text / int / text / text | 보호자에게 보여준 조건 |
 | decided_at / revoked_at | timestamptz | |
-| decided_ip / decided_user_agent | text | 동의 증빙 |
+| decided_ip / decided_user_agent | text | **2026-12-20부터 저장하지 않음(null)**, 기존 값 null 처리 |
 | created_at | timestamptz | |
 | scope | text | `subscription` / `credit_packs`(2026-12-16) / `signup`(2026-12-17, 만 14세 미만 가입 동의 — L1_AUTH §5.2). 기본 `subscription`. C2 마이그레이션에서 세 값을 함께 만든다 |
 | 제약 | | 학생당 **scope별** `pending` 1건(부분 고유 인덱스 `(user_id, scope)`, 2026-12-17 변경 — 가입 대기와 결제 대기가 겹칠 수 있다). 같은 조건의 `approved`가 있으면 재사용. `signup` 행은 결제 조건 열이 null이고 `token_expires_at`은 최초 요청 + 5일 |
@@ -1052,7 +1052,7 @@ Figma 프레임은 아직 없다(번호 임시, Q31). 프레임이 확정되면 
 | apple_transaction_id | text UNIQUE null | 2차 |
 | consented_at / terms_version / refund_policy_version | timestamptz / text / text | 결제 전 동의(§6B.6) |
 | shown_amount / shown_credits / shown_credits_per_problem | int | 화면에 보여준 값 |
-| ip / user_agent | text | 동의 증빙 |
+| ip / user_agent | text | **2026-12-20부터 저장하지 않음(null)**, 기존 값 null 처리 |
 | age_declaration / guardian_consent_id | text / uuid FK null | 만 19세 미만이면 `guardian_consent_id` 필수 |
 | raw_response | jsonb | 민감정보 제거 후 |
 | paid_at / granted_at / created_at / updated_at | timestamptz | |

@@ -146,8 +146,6 @@ export interface NewAppleConsent {
   shownDisplayPrice: string;
   shownInterval: string;
   appleProductId: string;
-  ip: string | null;
-  userAgent: string | null;
   ageDeclaration: AgeDeclaration;
   ageDeclaredAt: Date;
   guardianConsentId: string | null;
@@ -524,8 +522,9 @@ export function createAppleBillingRepository(getClient: () => SupabaseClient, no
           shown_display_price: input.shownDisplayPrice,
           shown_interval: input.shownInterval,
           shown_next_billing_date: null,
-          ip: input.ip,
-          user_agent: input.userAgent,
+          // IP·브라우저 정보는 저장하지 않는다(정책 2026-12 P1b). 컬럼 drop 전까지 null.
+          ip: null,
+          user_agent: null,
           age_declaration: input.ageDeclaration,
           age_declared_at: input.ageDeclaredAt.toISOString(),
           guardian_consent_id: input.guardianConsentId,

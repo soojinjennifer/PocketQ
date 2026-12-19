@@ -23,6 +23,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("LandingPage", () => {
@@ -158,8 +159,10 @@ describe("LandingPage", () => {
     ["카카오로 시작하기", "kakao"],
     ["Google로 시작하기", "google"],
   ] as const)(
-    "'%s'는 기존 OAuth 흐름을 provider '%s'로 시작한다(복귀 주소 = 서비스 루트)",
+    "구버전 기간(12/29 23:59:59 KST): '%s'는 기존 OAuth 흐름을 provider '%s'로 바로 시작한다(복귀 주소 = 서비스 루트)",
     async (label, provider) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-29T23:59:59+09:00"));
       render(<LandingPage />);
       fireEvent.click(screen.getByRole("button", { name: label }));
       await waitFor(() =>
@@ -172,6 +175,8 @@ describe("LandingPage", () => {
   );
 
   it("OAuth 시작이 실패하면 버튼을 다시 풀고 오류를 알린다", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-23T09:00:00+09:00"));
     vi.mocked(supabase.auth.signInWithOAuth).mockResolvedValue({
       data: { provider: "google", url: null },
       error: new Error("provider disabled"),
@@ -181,6 +186,72 @@ describe("LandingPage", () => {
     fireEvent.click(google);
     expect(await screen.findByRole("alert")).toHaveTextContent("provider disabled");
     expect(google).not.toBeDisabled();
+  });
+
+  describe("개정본(12/30 00:00 KST~) 사전 동의 단계(A안)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-30T00:00:00+09:00"));
+      window.sessionStorage.clear();
+    });
+
+    it("소셜 버튼은 OAuth 대신 사전 동의 대화상자를 연다 — 동의 전에는 계속하기 비활성, X로 닫으면 누른 버튼으로 초점이 돌아온다", async () => {
+      render(<LandingPage />);
+      const kakao = screen.getByRole("button", { name: "카카오로 시작하기" });
+      kakao.focus();
+      fireEvent.click(kakao);
+
+      const dialog = await screen.findByRole("dialog", { name: "가입 전에 확인해 주세요" });
+      expect(supabase.auth.signInWithOAuth).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "닫기" })).toHaveFocus();
+      expect(dialog).toHaveAccessibleDescription("처음 가입하는 경우 아래 내용에 동의해 주세요. 동의 내용은 가입을 마칠 때 기록돼요.");
+      const next = screen.getByRole("button", { name: "카카오로 계속하기" });
+      expect(next).toBeDisabled();
+      expect(screen.getByRole("link", { name: "이미 계정이 있어요" })).toHaveAttribute("href", "/login");
+
+      fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(kakao).toHaveFocus();
+    });
+
+    it("필수 세 항목 + 나이를 고르면 계속하기 → 사전 동의를 이 탭에 두고 OAuth를 시작한다(AI 처리 선택은 decline 기록)", async () => {
+      render(<LandingPage />);
+      fireEvent.click(screen.getByRole("button", { name: "Google로 시작하기" }));
+      await screen.findByRole("dialog", { name: "가입 전에 확인해 주세요" });
+
+      fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다 (v1.2)" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보 수집·이용에 동의합니다" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /^\(필수\) 계정·학습 기록 저장과 서버 운영/ }));
+      const next = screen.getByRole("button", { name: "Google로 계속하기" });
+      expect(next).toBeEnabled();
+      fireEvent.click(next);
+
+      await waitFor(() =>
+        expect(supabase.auth.signInWithOAuth).toHaveBeenCalledWith({
+          provider: "google",
+          options: { redirectTo: window.location.origin },
+        }),
+      );
+      expect(JSON.parse(window.sessionStorage.getItem("pocketq.pendingSignupConsent") ?? "null")).toEqual({
+        policyVersion: "2026-12-30",
+        agreedAt: "2026-12-29T15:00:00.000Z",
+        overseasAi: "decline",
+      });
+    });
+
+    it("만 14세 미만을 고르면 준비 중 안내로 바뀌고, 확인하면 연령 선택이 비워진 대화상자로 돌아온다", async () => {
+      render(<LandingPage />);
+      fireEvent.click(screen.getByRole("button", { name: "카카오로 시작하기" }));
+      await screen.findByRole("dialog", { name: "가입 전에 확인해 주세요" });
+      fireEvent.click(screen.getByRole("radio", { name: /^만 14세 미만이에요/ }));
+
+      expect(await screen.findByRole("alertdialog", { name: "지금은 만 14세 이상만 가입할 수 있어요" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "확인" }));
+      await screen.findByRole("dialog", { name: "가입 전에 확인해 주세요" });
+      expect(screen.getByRole("radio", { name: /^만 14세 미만이에요/ })).not.toBeChecked();
+      expect(supabase.auth.signInWithOAuth).not.toHaveBeenCalled();
+    });
   });
 
   it("일러스트의 버튼 모양 요소는 실제 버튼이 아니다(탭 순서 제외)", () => {

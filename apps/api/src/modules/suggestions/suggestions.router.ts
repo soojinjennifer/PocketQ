@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { suggestedQuestionsResponseSchema } from "validation";
 import { authenticate } from "../../middleware/authenticate";
+import { requireOverseasConsent } from "../../middleware/require-overseas-consent";
 import { requireEntitlementPerProblem } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { AppError } from "../../shared/errors/AppError";
@@ -48,6 +49,8 @@ export function createSuggestionsRouter(adapter: LLMAdapter = resolveAdapter()):
   router.post(
     "/problems/:problemId/suggestions",
     authenticate,
+    // 국외 이전 동의 게이트(P1b): 이용 권한·크레딧·SSE 헤더보다 앞.
+    requireOverseasConsent,
     requireEntitlementPerProblem,
     rateLimiter,
     createHandleSuggestQuestions(adapter),

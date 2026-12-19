@@ -88,8 +88,8 @@ export interface ProblemInputContextValue {
    *  recognize와 마이페이지 "다시 풀기"(reopen) 실패에 공통으로 쓰인다. 에러 Modal이 연결 오류
    *  문구(`features/problem-recognition/connectionErrorMessage`)로 분기할 때만 참조한다. */
   isRecognizeConnectionError: boolean;
-  /** recognize/reopen 실패 종류(`shared/api/aiErrorKind`). 402(`subscription_required`)면 페이지가 기존 에러 Modal 대신
-   *  결제 유도 팝업을 조립한다. 실패 전·성공·reset 뒤 `null`. */
+  /** recognize/reopen 실패 종류(`shared/api/aiErrorKind`). 403(`overseas_consent_required`)이면 해외 서버 이용 동의 팝업,
+   *  402(`subscription_required`)면 결제 유도 팝업을 기존 에러 Modal 대신 조립한다(403을 먼저 본다). 실패 전·성공·reset 뒤 `null`. */
   recognizeErrorKind: AiErrorKind | null;
   /** recognize 성공 시 채워지는 문제 ID. `follow-up-chat`(`POST /api/problems/:problemId/chat`)이
    *  참조한다. recognize 전/실패 시에는 `null`. */

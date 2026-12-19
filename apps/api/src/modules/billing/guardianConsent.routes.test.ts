@@ -402,3 +402,48 @@ describe("⑫ 보호자 공개 링크", () => {
     expect(consoleOutput.join("\n")).not.toContain(issued);
   });
 });
+
+describe("정책 2026-12 P1b — 보호자 결정·철회의 consent_events, IP·UA 저장 0", () => {
+  it("승인 → guardian_payment agree 1건(보호자 참조 = guardian_consents.id, 이름·연락처 없음), 철회 → withdraw 1건", async () => {
+    const token = await minorRequested();
+    const approved = await request(h.app)
+      .post(`/api/guardian-consents/${token}/decision`)
+      .set("X-Forwarded-For", "203.0.113.9")
+      .set("User-Agent", "GuardianBrowser/1.0")
+      .send({ decision: "approve", guardianNameConfirm: "김보호" });
+    expect(approved.status).toBe(200);
+    const guardianId = h.store.guardians()[0]?.id ?? "";
+    expect(h.consent.events.map((e) => [e.consentType, e.action, e.actorType, e.subjectUserId, e.guardianReference, e.retentionClass, e.idempotencyKey])).toEqual([
+      ["guardian_payment", "agree", "guardian", MINOR, guardianId, "transaction_5y", `guardian:${guardianId}:approve`],
+    ]);
+    const serialized = JSON.stringify(h.consent.events);
+    for (const secret of ["김보호", "김 보호", GUARDIAN_EMAIL, "203.0.113.9", "GuardianBrowser"]) expect(serialized).not.toContain(secret);
+    expect(h.store.guardians()[0]).toMatchObject({ decidedIp: null });
+
+    const revoked = await request(h.app).post(`/api/guardian-consents/${h.notifier.lastRevokeToken()}/revoke`).set("User-Agent", "GuardianBrowser/1.0");
+    expect(revoked.status).toBe(200);
+    expect(h.consent.events.map((e) => [e.action, e.idempotencyKey])).toEqual([
+      ["agree", `guardian:${guardianId}:approve`],
+      ["withdraw", `guardian:${guardianId}:withdraw`],
+    ]);
+  });
+
+  it("거절 → decline 1건 / 기록 실패해도 결정은 적용(billing-alert consent_record_failed)", async () => {
+    const token = await minorRequested();
+    vi.spyOn(h.consent, "insertEvents").mockRejectedValueOnce(new Error("db down"));
+    const res = await decide(token, "decline", "김보호");
+    expect(res.status).toBe(200);
+    expect(res.body.state).toBe("declined");
+    expect(h.store.guardians()[0]?.status).toBe("declined");
+    expect(consoleOutput.some((line) => line.includes("[billing-alert]") && line.includes("consent_record_failed"))).toBe(true);
+  });
+
+  it("테이블 없음 → 경고만 남기고 결정 진행", async () => {
+    const token = await minorRequested();
+    h.consent.missingTable = true;
+    const res = await decide(token, "decline", "김보호");
+    expect(res.status).toBe(200);
+    expect(consoleOutput.some((line) => line.includes("consent_events 테이블이 없어"))).toBe(true);
+    expect(consoleOutput.some((line) => line.includes("consent_record_failed"))).toBe(false);
+  });
+});

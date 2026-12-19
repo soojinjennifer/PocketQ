@@ -139,18 +139,26 @@ function seedMemory(): void {
   });
 }
 
+/**
+ * 저장 경로의 Supabase 호출만 비교한다. AI 경로의 국외 이전 동의 게이트(`require-overseas-consent`, 정책 2026-12 P1b)가 요청마다 읽는
+ * `consent_events` 조회는 저장·재조회와 무관하므로 기준값에서 뺀다(이 가짜 DB엔 그 테이블이 없어 게이트는 허용한다).
+ */
+function persistenceCalls(calls: readonly FakeCall[]): FakeCall[] {
+  return calls.filter((call) => call.table !== "consent_events");
+}
+
 async function collect(): Promise<PersistenceBaseline> {
   const app = () => createApp(new FakeLLMAdapter(), fakeCas());
 
   let fake = newFake();
   seedMemory();
   await request(app()).post(`/api/problems/${PID}/solve`).set(AUTH).send({ options: { concept: true, solution: true } });
-  const solveCalls = [...fake.calls];
+  const solveCalls = persistenceCalls(fake.calls);
 
   fake = newFake();
   seedMemory();
   const resume = await request(app()).post(`/api/problems/${PID}/resume`).set(AUTH).send({ mode: "own" });
-  const resumeCalls = [...fake.calls];
+  const resumeCalls = persistenceCalls(fake.calls);
 
   const detail: PersistenceBaseline["detail"] = {};
   for (const [key, pid] of [

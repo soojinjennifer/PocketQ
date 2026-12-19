@@ -74,7 +74,9 @@ export type BillingAlertKind =
   // 선불 크레딧 C1(DC-6): 차감 RPC 실패로 차감 없이 허용함, 또는 확정 전에 예약이 반환돼 결과가 무료로 나감(critical)
   | "credit_charge_failed"
   // Basic 즉시 중도해지(정책 2026-12 §9): 권한은 끝났는데 토스 취소가 거절됐거나 실행 중 오류(critical — 환불 수동 처리)
-  | "user_refund_failed";
+  | "user_refund_failed"
+  // 정책 2026-12 P1b: 결제·보호자 동의의 consent_events 기록 실패(결제는 진행, subscription_consents·guardian_consents 증빙은 남음, warn)
+  | "consent_record_failed";
 
 export type BillingAlertLevel = "critical" | "warn";
 
@@ -96,6 +98,7 @@ export const WARN_ALERT_KINDS: ReadonlySet<BillingAlertKind> = new Set<BillingAl
   "apple_price_increase",
   "apple_reconcile_drift",
   "guardian_mail_failed",
+  "consent_record_failed",
 ]);
 
 /** 종류 단위로 10분 집계하는 소음 큰 종류. */

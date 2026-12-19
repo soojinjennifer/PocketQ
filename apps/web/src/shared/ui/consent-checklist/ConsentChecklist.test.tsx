@@ -68,4 +68,22 @@ describe("shared ConsentChecklist (F9)", () => {
     expect(screen.getByRole("checkbox", { name: "첫째" })).toHaveAccessibleDescription("거부하면 첫째 기능을 쓸 수 없어요.");
     expect(screen.getByRole("checkbox", { name: "둘째" })).not.toHaveAttribute("aria-describedby");
   });
+
+  it("requirement optional: (선택) 표기를 secondary로 붙이고 이름에 포함한다", () => {
+    render(
+      <ConsentChecklist
+        rows={[
+          { key: "a", label: "첫째" },
+          { key: "b", label: "둘째", requirement: "optional" },
+        ]}
+        value={{ a: false, b: false }}
+        onChange={() => undefined}
+        legend="섞인 동의"
+        variant="plain"
+      />,
+    );
+    expect(screen.getByRole("checkbox", { name: "(필수) 첫째" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "(선택) 둘째" })).toBeInTheDocument();
+    expect(screen.getByText("(선택)")).toHaveClass("text-label-secondary", "font-[590]");
+  });
 });

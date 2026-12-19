@@ -3,7 +3,6 @@ import type { z } from "zod";
 import { createRateLimiter } from "../../middleware/rate-limiter";
 import { createRequireBillingOpenPublic } from "../../middleware/require-billing-open";
 import { validateRequest } from "../../middleware/validate-request";
-import { requestMeta } from "./billingContext";
 import type { BillingPhase2Deps } from "./billingDeps";
 import { guardianDecisionSchema } from "./billing.schemas";
 import { asyncHandler, requireGate, routeParam } from "./routeHelpers";
@@ -53,7 +52,7 @@ export function createGuardianPublicRouter(deps: BillingPhase2Deps, options: { n
     validateRequest(guardianDecisionSchema),
     asyncHandler(async (req, res) => {
       const body = req.body as z.infer<typeof guardianDecisionSchema>;
-      res.status(200).json(await deps.guardian.decide(routeParam(req, "token"), requireGate(req), body, requestMeta(req)));
+      res.status(200).json(await deps.guardian.decide(routeParam(req, "token"), requireGate(req), body));
     }),
   );
 
@@ -62,7 +61,7 @@ export function createGuardianPublicRouter(deps: BillingPhase2Deps, options: { n
     privacyHeaders,
     ipLimiter,
     asyncHandler(async (req, res) => {
-      res.status(200).json(await deps.guardian.revoke(routeParam(req, "token"), requestMeta(req)));
+      res.status(200).json(await deps.guardian.revoke(routeParam(req, "token")));
     }),
   );
 

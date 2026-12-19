@@ -4,7 +4,9 @@ import {
   hasConsentedToVersion,
   hasSignupConsentMetadata,
   isConsentCurrent,
+  OVERSEAS_TRANSFER_DOCUMENT_VERSION,
   requiredConsentVersion,
+  type OverseasAiChoice,
 } from "validation";
 
 /**
@@ -39,9 +41,24 @@ export interface ConsentHistoryEntry {
   source: ConsentSource;
 }
 
-export interface SignupConsentMetadata {
+/**
+ * 개정본(2026-12-30~) 가입 때 함께 저장하는 국외 이전 동의(S02, 처리방침 v1.1 6번). 키 이름은 `validation`의
+ * `OVERSEAS_SIGNUP_METADATA_KEYS`와 같다. 가입 동의 판정(`SIGNUP_CONSENT_TIMESTAMP_KEYS`)에는 넣지 않는다 — 기존 회원에게 게이트를 다시
+ * 띄우지 않는다. 서버가 `POST /api/consents/signup-sync`에서 `consent_events`로 옮긴다.
+ */
+export interface OverseasSignupMetadata {
+  /** 해외 서버 저장(storage, 필수) 동의 일시. */
+  overseas_storage_agreed_at: string;
+  /** AI 처리(ai_processing, 선택) 선택값. */
+  overseas_ai_processing: OverseasAiChoice;
+  /** 보여 준 국외 이전 문서 버전. */
+  overseas_document_version: string;
+}
+
+export interface SignupConsentMetadata extends Partial<OverseasSignupMetadata> {
   age14_confirmed_at: string;
   terms_agreed_at: string;
+  /** 구버전(2026-10-29)은 처리방침 동의 일시, 개정본(2026-12-30~)은 개인정보 수집·이용 동의 일시(키 이름은 구 기록 호환으로 유지). */
   privacy_agreed_at: string;
   consent_policy_version: string;
   /** 만 14세 이상만 저장한다(1/15 AUTH-13 전에는 `under_14`를 저장하지 않는다). */
@@ -50,18 +67,49 @@ export interface SignupConsentMetadata {
   consent_history: ConsentHistoryEntry[];
 }
 
-/** 동의 화면(게이트·회원가입)이 공유하는 선택 상태. 연령은 기본 선택 없음(`null`). */
+/**
+ * 동의 화면(게이트·회원가입·랜딩 사전 단계)이 공유하는 선택 상태. 연령은 기본 선택 없음(`null`). 미리 체크하지 않는다.
+ * - 구버전(2026-10-29): `terms`·`privacy`(처리방침 동의)만 쓴다.
+ * - 개정본(2026-12-30~): `terms`(약관 v1.2)·`privacy`(개인정보 수집·이용)·`overseasStorage`(국외 이전 storage, 필수)·`overseasAi`(AI 처리, 선택).
+ */
 export interface ConsentState {
   ageBand: AgeBand | null;
   terms: boolean;
   privacy: boolean;
+  overseasStorage: boolean;
+  overseasAi: boolean;
 }
 
-export const EMPTY_CONSENT_STATE: ConsentState = { ageBand: null, terms: false, privacy: false };
+export const EMPTY_CONSENT_STATE: ConsentState = {
+  ageBand: null,
+  terms: false,
+  privacy: false,
+  overseasStorage: false,
+  overseasAi: false,
+};
 
-/** 만 14세 이상을 고르고 두 항목을 모두 선택했는지. 전체 동의 체크박스는 두지 않는다(D10). */
-export function isConsentComplete(state: ConsentState): boolean {
-  return state.ageBand === "14_plus" && state.terms && state.privacy;
+/**
+ * 제출할 수 있는지. 전체 동의 체크박스는 두지 않는다(D10).
+ * - 구버전: 만 14세 이상 + 약관 + 처리방침
+ * - 개정본: 만 14세 이상 + 약관 + 수집·이용 + 국외 이전 storage(필수). AI 처리(선택)는 보지 않는다.
+ */
+export function isConsentComplete(state: ConsentState, policyVersion: string): boolean {
+  const base = state.ageBand === "14_plus" && state.terms && state.privacy;
+  return isRevisedConsentVersion(policyVersion) ? base && state.overseasStorage : base;
+}
+
+/** 개정본 선택 상태의 AI 처리 선택값(체크 = agree, 비움 = decline). */
+export function overseasAiChoiceOf(state: Pick<ConsentState, "overseasAi">): OverseasAiChoice {
+  return state.overseasAi ? "agree" : "decline";
+}
+
+/** 개정본 가입의 국외 이전 메타데이터(S02). storage는 필수라 제출 시점에 항상 동의다. */
+export function buildOverseasSignupMetadata(now: Date, aiChoice: OverseasAiChoice): OverseasSignupMetadata {
+  return {
+    overseas_storage_agreed_at: now.toISOString(),
+    overseas_ai_processing: aiChoice,
+    overseas_document_version: OVERSEAS_TRANSFER_DOCUMENT_VERSION,
+  };
 }
 
 /** PRD AUTH-11 — 세 동의 일시 키가 모두 비어 있지 않은 문자열이면 동의 기록이 있다고 본다(서버와 같은 규칙). 버전은 보지 않는다. */
@@ -143,15 +191,19 @@ function previousConsentHistory(previousMetadata: unknown): ConsentHistoryEntry[
  * @param previousMetadata 저장 전 `user_metadata`(이력을 이어 붙이려고 읽는다). 회원가입처럼 이전 기록이 없으면 생략.
  * @param policyVersion 기록할 정책 버전. 화면이 보여 준 문서의 버전을 넘긴다(`useConsentPolicyVersion`). 생략하면
  *   `consentPolicyVersionAt(now)`.
+ * @param overseasAi 개정본 가입의 AI 처리 선택값. 넘기고 버전이 개정본이면 국외 이전 메타데이터(S02)를 함께 넣는다. 구버전이면 무시한다.
  */
 export function buildSignupConsentMetadata(
   now: Date = new Date(),
   source: Exclude<ConsentSource, "migrated" | "reconsent"> = "register",
   previousMetadata?: unknown,
   policyVersion: string = consentPolicyVersionAt(now),
+  overseasAi?: OverseasAiChoice,
 ): SignupConsentMetadata {
   const timestamp = now.toISOString();
+  const overseas = overseasAi !== undefined && isRevisedConsentVersion(policyVersion) ? buildOverseasSignupMetadata(now, overseasAi) : {};
   return {
+    ...overseas,
     age14_confirmed_at: timestamp,
     terms_agreed_at: timestamp,
     privacy_agreed_at: timestamp,

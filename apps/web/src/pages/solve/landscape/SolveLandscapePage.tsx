@@ -6,6 +6,7 @@ import {
 } from "../../../features/drawing-canvas/HandwritingCanvas";
 import { HandwritingHighlightOverlay } from "../../../features/drawing-canvas/HandwritingHighlightOverlay";
 import { SubscriptionRequiredModal } from "../../../features/billing/SubscriptionRequiredModal";
+import { OverseasConsentRequiredModal } from "../../../features/overseas-consent/OverseasConsentRequiredModal";
 import { PenRail } from "../../../features/drawing-canvas/PenRail";
 import {
   RECOGNIZE_CONNECTION_ERROR_DESCRIPTION,
@@ -231,17 +232,33 @@ export function SolveLandscapePage() {
   // 팝업 하나만 띄우고, 닫으면 그 요청의 기존 정리 함수를 부른다. 429(`rate_limited`)는 기존 제목 + 서버 문구.
   const submitErrorKind = isRecognizeError ? recognizeErrorKind : solveErrorKind;
   const submitRateLimitedMessage = submitErrorKind === "rate_limited" ? submitErrorMessage : null;
+  // 403(`overseas_consent_required`, 국외 이전 동의 철회·거부)은 402보다 먼저 본다(서버도 동의 검사가 이용 권한 앞) — 같은 자리에
+  // "해외 서버 이용 동의 필요" 팝업 하나만 띄우고, 닫으면 같은 정리 함수를 부른다.
+  const isSubmitConsentError = hasError && submitErrorKind === "overseas_consent_required";
+  const isResumeConsentError = resumeStatus === "error" && resumeErrorKind === "overseas_consent_required";
+  const isChatConsentError = chatStatus === "error" && chatErrorKind === "overseas_consent_required";
+  const dismissConsentError = isSubmitConsentError
+    ? resetSubmission
+    : isResumeConsentError
+      ? resetResume
+      : isChatConsentError
+        ? dismissChatError
+        : null;
   const isSubmitSubscriptionError = hasError && submitErrorKind === "subscription_required";
   const isResumeSubscriptionError = resumeStatus === "error" && resumeErrorKind === "subscription_required";
   const isChatSubscriptionError = chatStatus === "error" && chatErrorKind === "subscription_required";
-  const dismissSubscriptionError = isSubmitSubscriptionError
-    ? resetSubmission
-    : isResumeSubscriptionError
-      ? resetResume
-      : isChatSubscriptionError
-        ? dismissChatError
-        : null;
-  const chatInlineErrorMessage = isChatSubscriptionError ? null : chatErrorMessage;
+  const dismissSubscriptionError = dismissConsentError
+    ? null
+    : isSubmitSubscriptionError
+      ? resetSubmission
+      : isResumeSubscriptionError
+        ? resetResume
+        : isChatSubscriptionError
+          ? dismissChatError
+          : null;
+  const isSubmitPopupError = isSubmitConsentError || isSubmitSubscriptionError;
+  const isResumePopupError = isResumeConsentError || isResumeSubscriptionError;
+  const chatInlineErrorMessage = isChatSubscriptionError || isChatConsentError ? null : chatErrorMessage;
   const isResultReady = solveStatus === "success" && solveResult !== null;
   // SOLVE-2(진단) 경로의 결과 준비 상태 — `isResultReady`(WORK-4/solve 경로)와 별개다.
   const isDiagnosisReady = diagnoseStatus === "success" && diagnosis !== null;
@@ -294,9 +311,11 @@ export function SolveLandscapePage() {
   // 모달 자리(N-5): `ModalScope` overlay로 배경 래퍼 밖에 렌더한다 — 하나라도 열리면 배경(헤더·캔버스·결과 패널·ActionBar)이 `inert`가 된다.
   const modal = (
     <>
+      {dismissConsentError ? <OverseasConsentRequiredModal onDismiss={dismissConsentError} /> : null}
+
       {dismissSubscriptionError ? <SubscriptionRequiredModal onDismiss={dismissSubscriptionError} /> : null}
 
-      {hasError && !isSubmitSubscriptionError ? (
+      {hasError && !isSubmitPopupError ? (
         <Modal
           icon="error"
           title={
@@ -318,7 +337,7 @@ export function SolveLandscapePage() {
         />
       ) : null}
 
-      {resumeStatus === "error" && !isResumeSubscriptionError ? (
+      {resumeStatus === "error" && !isResumePopupError ? (
         <Modal
           icon="error"
           title="이어풀기를 만들지 못했습니다"

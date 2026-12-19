@@ -819,3 +819,52 @@ describe("⑬ 비밀값이 로그·응답·저장 원문에 없다", () => {
     expect(JSON.stringify(h.store.attempts().map((a) => a.rawResponse))).not.toMatch(/billingKey|customerKey|secret/i);
   });
 });
+
+describe("정책 2026-12 P1b — 결제 동의의 consent_events, IP·UA 저장 0", () => {
+  it("start: IP·User-Agent 헤더를 보내도 subscription_consents에 남지 않고, paid_subscription 1건", async () => {
+    await declare("tok-adult", "adult_19_plus");
+    const res = await request(h.app)
+      .post("/api/billing/checkout/start")
+      .set(auth("tok-adult"))
+      .set("X-Forwarded-For", "198.51.100.23")
+      .set("User-Agent", "SecretBrowser/9.9")
+      .send(START_BODY);
+    expect(res.status).toBe(200);
+    const [consent] = h.store.consents();
+    expect(consent).toMatchObject({ ip: null, userAgent: null });
+    expect(h.consent.events.map((e) => [e.consentType, e.action, e.subjectUserId, e.retentionClass, e.idempotencyKey, e.scope])).toEqual([
+      [
+        "paid_subscription",
+        "agree",
+        ADULT,
+        "transaction_5y",
+        `paid:${consent?.id ?? ""}`,
+        { subscriptionConsentId: consent?.id, shownAmount: 27000, interval: "month", provider: "toss" },
+      ],
+    ]);
+    expect(JSON.stringify(h.consent.events)).not.toMatch(/198\.51\.100\.23|SecretBrowser/);
+  });
+
+  it("retry(동의와 함께): 새 subscription_consents마다 paid_subscription 1건, 재사용(빈 본문)은 0건", async () => {
+    const { checkoutId, customerKey } = await adultStarted();
+    h.toss.queueCharge({ type: "decline" }, { type: "decline" });
+    await confirm("tok-adult", checkoutId, "auth-key-RAW-P1B", customerKey);
+    expect(h.consent.events).toHaveLength(1);
+    h.setNow(new Date(h.now().getTime() + 60_000));
+    await request(h.app).post("/api/billing/retry").set(auth("tok-adult")).send({});
+    expect(h.consent.events).toHaveLength(1);
+    const agreed = await request(h.app).post("/api/billing/retry").set(auth("tok-adult")).set("User-Agent", "SecretBrowser/9.9").send({ agreeRecurring: true, agreeTermsRefund: true });
+    expect(agreed.status).toBe(200);
+    const consents = h.store.consents();
+    expect(consents.every((c) => c.ip === null && c.userAgent === null)).toBe(true);
+    expect(h.consent.events.map((e) => e.idempotencyKey)).toEqual(consents.map((c) => `paid:${c.id}`));
+  });
+
+  it("consent_events 기록 실패해도 결제 시작은 진행(billing-alert)", async () => {
+    await declare("tok-adult", "adult_19_plus");
+    vi.spyOn(h.consent, "insertEvents").mockRejectedValueOnce(new Error("db down"));
+    const res = await startCheckout();
+    expect(res.status).toBe(200);
+    expect(consoleOutput.some((line) => line.includes("consent_record_failed"))).toBe(true);
+  });
+});

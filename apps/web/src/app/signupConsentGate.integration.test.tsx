@@ -86,6 +86,10 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 function startWith(session: Session | null) {
   vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session }, error: null } as Awaited<
     ReturnType<typeof supabase.auth.getSession>
@@ -106,7 +110,10 @@ function tickAllConsents() {
   fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
   // 버전 표기는 시각에 따라 붙거나(12/30부터 v1.2·v1.1) 붙지 않는다.
   fireEvent.click(screen.getByRole("checkbox", { name: /^\(필수\) 이용약관에 동의합니다/ }));
-  fireEvent.click(screen.getByRole("checkbox", { name: /^\(필수\) 개인정보처리방침에 동의합니다/ }));
+  // 12/30부터는 처리방침 행 대신 수집·이용 행 + 해외 서버 저장(필수) 행이다(정책 2026-12 P1b).
+  fireEvent.click(screen.getByRole("checkbox", { name: /^\(필수\) 개인정보(처리방침에 동의합니다| 수집·이용에 동의합니다)/ }));
+  const storage = screen.queryByRole("checkbox", { name: /^\(필수\) 계정·학습 기록 저장과 서버 운영/ });
+  if (storage) fireEvent.click(storage);
 }
 
 function consentedVersionOf(session: Session): Session {
@@ -207,7 +214,9 @@ describe("가입 동의 게이트 — 라우터 통합", () => {
     expect(screen.queryByRole("button", { name: "문제 인식하기" })).not.toBeInTheDocument();
   });
 
-  it("4. '동의하지 않고 나가기'를 누르면 로그아웃 뒤 /login에 도착한다(기존 '다른 계정으로 로그인'과 같은 동작)", async () => {
+  it("4. 구버전 기간 '동의하지 않고 나가기'를 누르면 로그아웃 뒤 /login에 도착한다(기존 '다른 계정으로 로그인'과 같은 동작)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-23T09:00:00+09:00"));
     startWith(createUnconsentedSession({ user_metadata: { grade: "M2" } }));
 
     const router = renderApp(["/mypage"]);

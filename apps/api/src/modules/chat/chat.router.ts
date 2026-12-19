@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { chatRequestSchema, chatResponseSchema, type ChatRequestDto } from "validation";
 import { authenticate } from "../../middleware/authenticate";
+import { requireOverseasConsent } from "../../middleware/require-overseas-consent";
 import { requireEntitlementPerProblem } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
@@ -85,6 +86,8 @@ export function createChatRouter(
   router.post(
     "/problems/:problemId/chat",
     authenticate,
+    // 국외 이전 동의 게이트(P1b): 이용 권한·크레딧·SSE 헤더보다 앞.
+    requireOverseasConsent,
     requireEntitlementPerProblem,
     rateLimiter,
     validateRequest(chatRequestSchema),

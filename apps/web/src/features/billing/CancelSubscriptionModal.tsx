@@ -1,6 +1,6 @@
 import { Button } from "../../shared/ui/button/Button";
+import { ChoiceSection } from "../../shared/ui/choice-section/ChoiceSection";
 import { Modal } from "../../shared/ui/modal/Modal";
-import { FOOTNOTE, HEADLINE, PILL_TOUCH } from "../../shared/ui/page-shell/layoutStyles";
 import { PanelDialog } from "../../shared/ui/panel-dialog/PanelDialog";
 
 interface CancelSubscriptionModalProps {
@@ -33,7 +33,7 @@ export function CancelSubscriptionModal({ untilLabel, onConfirm, onKeep, onChoos
     return (
       <PanelDialog title="구독을 어떻게 해지할까요?" onClose={onKeep} closeDisabled={busy}>
         <div className="flex w-full flex-col">
-          <CancelChoice
+          <ChoiceSection
             title="자동갱신 해지"
             lines={[
               untilLabel ? `${untilLabel}까지 Basic을 이용하고, 다음 결제부터 멈춰요.` : "결제한 기간이 끝날 때까지 이용하고, 다음 결제부터 멈춰요.",
@@ -43,7 +43,7 @@ export function CancelSubscriptionModal({ untilLabel, onConfirm, onKeep, onChoos
             onSelect={onConfirm}
             busy={busy}
           />
-          <CancelChoice
+          <ChoiceSection
             title="즉시 해지·환불"
             lines={[
               "신청하는 즉시 Basic 이용이 끝나고 다음 결제도 멈춰요.",
@@ -76,38 +76,5 @@ export function CancelSubscriptionModal({ untilLabel, onConfirm, onKeep, onChoos
       cancelTone="action"
       initialFocus="cancel"
     />
-  );
-}
-
-/**
- * 해지 선택지 하나 — 제목·설명 + 같은 무게의 중립 버튼(`pill-glass`). 구분선은 InfoRows와 같은 `border-separator`.
- * (NoticeBox는 모달과 배경색이 같아 상자가 보이지 않으므로 여기서는 구분선으로 나눈다.) 구분선은 선택지 사이에만 — 마지막 선택지는
- * 아래 구분선을 그리지 않는다(`last:border-b-0`, 이중 구분선 방지).
- */
-function CancelChoice({
-  title,
-  lines,
-  actionLabel,
-  onSelect,
-  busy,
-}: {
-  title: string;
-  lines: readonly string[];
-  actionLabel: string;
-  onSelect: () => void;
-  busy: boolean;
-}) {
-  return (
-    <section className="border-separator flex flex-col gap-2 border-b py-3 break-keep last:border-b-0">
-      <h3 className={HEADLINE}>{title}</h3>
-      {lines.map((line) => (
-        <p key={line} className={FOOTNOTE}>
-          {line}
-        </p>
-      ))}
-      <Button variant="pill-glass" className={`${PILL_TOUCH} self-start`} disabled={busy} aria-busy={busy || undefined} onClick={onSelect}>
-        {actionLabel}
-      </Button>
-    </section>
   );
 }

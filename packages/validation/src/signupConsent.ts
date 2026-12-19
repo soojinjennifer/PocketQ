@@ -86,3 +86,57 @@ export function hasConsentedToVersion(metadata: unknown, version: string): boole
 export function isConsentCurrent(metadata: unknown): boolean {
   return hasSignupConsentMetadata(metadata) && consentPolicyVersionOf(metadata) !== null;
 }
+
+/**
+ * 가입 때 받은 국외 이전 동의(S02, 처리방침 v1.1 §6)를 담는 `user_metadata` 키(snake_case, 정책 2026-12 P1b).
+ * - `storageAgreedAt`: 해외 서버 저장(storage, 필수) 동의 일시
+ * - `aiProcessing`: AI 처리(ai_processing, 선택) 선택값 `"agree" | "decline"`
+ * - `documentVersion`: 보여 준 국외 이전 문서 버전(`OVERSEAS_TRANSFER_DOCUMENT_VERSION`)
+ *
+ * `SIGNUP_CONSENT_TIMESTAMP_KEYS`에 넣지 않는다 — 기존 회원에게 가입 동의 게이트를 다시 띄우지 않기 위해서다(일괄 재동의 없음).
+ * 서버는 이 값을 `POST /api/consents/signup-sync`에서 `consent_events`로 옮기고(증빙은 서버 기록), AI 경로 게이트는 `aiProcessing`이
+ * `"decline"`이고 서버 기록이 없을 때만 막는다(오너 결정 D-1).
+ */
+export const OVERSEAS_SIGNUP_METADATA_KEYS = {
+  storageAgreedAt: "overseas_storage_agreed_at",
+  aiProcessing: "overseas_ai_processing",
+  documentVersion: "overseas_document_version",
+} as const;
+
+/** 가입 때 AI 처리(ai_processing) 묶음의 선택값. */
+export type OverseasAiChoice = "agree" | "decline";
+
+export const OVERSEAS_AI_CHOICES: readonly OverseasAiChoice[] = ["agree", "decline"];
+
+/** 가입 메타데이터에서 읽은 S02 선택. 읽을 수 없는 값은 null이다. */
+export interface OverseasSignupChoice {
+  /** 해외 서버 저장 동의 일시(비어 있지 않은 문자열, 64자 이하). */
+  storageAgreedAt: string | null;
+  aiProcessing: OverseasAiChoice | null;
+  documentVersion: string | null;
+}
+
+/** 메타데이터 문자열 길이 상한(사용자가 고칠 수 있는 값이라 서버 저장·비교 전에 자른다). */
+const OVERSEAS_METADATA_MAX_LENGTH = 64;
+
+function shortString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= OVERSEAS_METADATA_MAX_LENGTH ? value : null;
+}
+
+/** `user_metadata`의 S02 키를 읽는다. 키가 없거나 모양이 틀리면 해당 항목은 null. */
+export function overseasSignupChoiceOf(metadata: unknown): OverseasSignupChoice {
+  if (!isRecord(metadata)) {
+    return { storageAgreedAt: null, aiProcessing: null, documentVersion: null };
+  }
+  const ai = metadata[OVERSEAS_SIGNUP_METADATA_KEYS.aiProcessing];
+  return {
+    storageAgreedAt: shortString(metadata[OVERSEAS_SIGNUP_METADATA_KEYS.storageAgreedAt]),
+    aiProcessing: OVERSEAS_AI_CHOICES.find((choice) => choice === ai) ?? null,
+    documentVersion: shortString(metadata[OVERSEAS_SIGNUP_METADATA_KEYS.documentVersion]),
+  };
+}
+
+/** 가입 때 AI 처리를 거부했는지(`overseas_ai_processing === "decline"`). */
+export function isSignupAiDeclined(metadata: unknown): boolean {
+  return overseasSignupChoiceOf(metadata).aiProcessing === "decline";
+}

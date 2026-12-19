@@ -186,7 +186,7 @@ describe("SignupConsentGate — 최초 동의(initial, AUTH-G1)", () => {
     ]);
   });
 
-  it("12/30 00:00 KST부터 연 게이트는 개정본(v1.2·v1.1) 링크를 보여주고 2026-12-30을 기록한다", async () => {
+  it("12/30 00:00 KST부터 연 게이트는 개정본(약관 v1.2·수집이용·국외 이전) 행을 보여주고 2026-12-30과 S02를 기록한다", async () => {
     vi.setSystemTime(CUTOVER);
     vi.mocked(supabase.auth.updateUser).mockResolvedValue(consentedUserResult());
     const onConsented = renderGate();
@@ -196,13 +196,77 @@ describe("SignupConsentGate — 최초 동의(initial, AUTH-G1)", () => {
       "href",
       "/privacy-v1.1.html",
     );
+    // 처리방침 전체 동의 행은 없다(방침 v1.1).
+    expect(screen.queryByRole("checkbox", { name: /개인정보처리방침에 동의합니다/ })).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: AGE_14_PLUS }));
     fireEvent.click(screen.getByRole("checkbox", { name: `${TERMS} (v1.2)` }));
-    fireEvent.click(screen.getByRole("checkbox", { name: `${PRIVACY} (v1.1)` }));
-    fireEvent.click(screen.getByRole("button", { name: INITIAL_SUBMIT }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보 수집·이용에 동의합니다" }));
+    const submit = screen.getByRole("button", { name: INITIAL_SUBMIT });
+    // 해외 서버 저장(필수)이 남아 있어 아직 비활성 — 안내도 개정본 문구다.
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription("나이를 고르고 필수 항목 세 개에 모두 동의하면 시작할 수 있어요");
+    fireEvent.click(screen.getByRole("checkbox", { name: /^\(필수\) 계정·학습 기록 저장과 서버 운영/ }));
+    // AI 처리(선택)는 고르지 않아도 시작할 수 있다.
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
 
     await waitFor(() => expect(onConsented).toHaveBeenCalled());
     expect(updateUserData()["consent_policy_version"]).toBe("2026-12-30");
+    expect(updateUserData()["overseas_ai_processing"]).toBe("decline");
+    expect(updateUserData()["overseas_storage_agreed_at"]).toBe(CUTOVER.toISOString());
+    expect(updateUserData()["overseas_document_version"]).toBe("overseas-transfer-2026-12");
+  });
+
+  it("구버전 게이트 제출에는 S02 키가 없다", async () => {
+    vi.mocked(supabase.auth.updateUser).mockResolvedValue(consentedUserResult());
+    const onConsented = renderGate();
+    fillAll();
+    fireEvent.click(screen.getByRole("button", { name: INITIAL_SUBMIT }));
+    await waitFor(() => expect(onConsented).toHaveBeenCalled());
+    expect(updateUserData()).not.toHaveProperty("overseas_ai_processing");
+    expect(updateUserData()).not.toHaveProperty("overseas_storage_agreed_at");
+  });
+
+  it("개정본 '동의하지 않고 나가기' → 확인 팝업(처음 초점 돌아가기) → 돌아가기는 닫기만, 삭제하고 나가기는 계정 삭제 뒤 /login", async () => {
+    vi.setSystemTime(CUTOVER);
+    vi.mocked(deleteUnconsentedAccount).mockResolvedValue("deleted");
+    const router = renderGateWithRouter();
+
+    fireEvent.click(screen.getByRole("button", { name: INITIAL_DECLINE }));
+    const dialog = screen.getByRole("alertdialog", { name: "동의하지 않고 나갈까요?" });
+    expect(screen.getByRole("button", { name: "돌아가기" })).toHaveFocus();
+    expect(dialog).toHaveTextContent("지금 만들어진 계정은 삭제돼요.");
+    fireEvent.click(screen.getByRole("button", { name: "돌아가기" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(deleteUnconsentedAccount).not.toHaveBeenCalled();
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: INITIAL_DECLINE }));
+    fireEvent.click(screen.getByRole("button", { name: "삭제하고 나가기" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(deleteUnconsentedAccount).toHaveBeenCalledTimes(1);
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("개정본 나가기 삭제가 실패하면 팝업 없이 오류를 보이고 게이트에 남는다", async () => {
+    vi.setSystemTime(CUTOVER);
+    vi.mocked(deleteUnconsentedAccount).mockRejectedValue(new Error("boom"));
+    renderGate();
+
+    fireEvent.click(screen.getByRole("button", { name: INITIAL_DECLINE }));
+    fireEvent.click(screen.getByRole("button", { name: "삭제하고 나가기" }));
+    expect(await screen.findByText("계정 정보를 삭제하지 못했어요. 잠시 후 다시 시도해 주세요")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it("구버전 게이트의 '동의하지 않고 나가기'는 확인 없이 로그아웃한다(X-8)", () => {
+    renderGate();
+    fireEvent.click(screen.getByRole("button", { name: INITIAL_DECLINE }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(supabase.auth.signOut).toHaveBeenCalledTimes(1);
+    expect(deleteUnconsentedAccount).not.toHaveBeenCalled();
   });
 
   it("전환 전에 연 게이트는 화면을 연 채 12/30 00:00이 지나도 보여 준 현행본 버전(2026-10-29)을 기록한다", async () => {

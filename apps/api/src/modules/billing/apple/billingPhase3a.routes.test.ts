@@ -194,6 +194,22 @@ describe("구매 자격 확인·결제 전 고지(§4.1·§4.2)", () => {
     expect(await h.store.repo.getLatestConsent(A)).toBeNull();
   });
 
+  it("purchase-start(P1b): IP·UA를 보내도 저장하지 않고, paid_subscription(provider apple) 1건", async () => {
+    await declare("tok-a");
+    const start = await request(h.app)
+      .post("/api/billing/apple/purchase-start")
+      .set(auth("tok-a"))
+      .set("User-Agent", "SecretBrowser/9.9")
+      .set("X-Forwarded-For", "198.51.100.77")
+      .send({ productId: TEST_PRODUCT_ID, shownAmount: 27000, displayPrice: "₩27,000", agreements: { terms: true, autoRenew: true, refund: true } });
+    expect(start.status).toBe(200);
+    const consent = h.store.consents().find((c) => c.id === start.body.consentId);
+    expect(consent).toMatchObject({ ip: null, userAgent: null });
+    expect(h.consent.events.map((e) => [e.consentType, e.subjectUserId, e.idempotencyKey, e.scope])).toEqual([
+      ["paid_subscription", A, `paid:${String(start.body.consentId)}`, { subscriptionConsentId: start.body.consentId, shownAmount: 27000, interval: "month", provider: "apple" }],
+    ]);
+  });
+
   it("purchase-start: 다른 productId 400, 동의 누락 400", async () => {
     await declare("tok-a");
     const wrong = await request(h.app)

@@ -25,6 +25,9 @@ vi.mock("../../shared/lib/supabase/client", () => ({
 const BEFORE_CUTOVER = new Date("2026-12-23T09:00:00+09:00");
 const TERMS = "(필수) 이용약관에 동의합니다";
 const PRIVACY = "(필수) 개인정보처리방침에 동의합니다";
+const REVISED_COLLECTION = "(필수) 개인정보 수집·이용에 동의합니다";
+const REVISED_STORAGE = /^\(필수\) 계정·학습 기록 저장과 서버 운영/;
+const REVISED_AI = /^\(선택\) AI 풀이 요청 처리/;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -96,15 +99,32 @@ describe("RegisterPage", () => {
     expect(screen.getByText("가입하면 이메일·닉네임·학년과 동의 기록만 수집해요")).toBeInTheDocument();
   });
 
-  it("가입 동의 체크리스트가 비밀번호 카드와 제출 버튼 사이에 있다", () => {
-    renderRegisterPage();
+  it("가입 동의 블록이 소셜 버튼과 이메일 입력보다 앞에 있다(A안), 루트는 min-h-dvh", () => {
+    const { container } = renderRegisterPage();
+    const age = screen.getByRole("radio", { name: /^만 14세 이상이에요/ });
+    const kakao = screen.getByRole("button", { name: "카카오로 가입하기" });
     const password = screen.getByLabelText("비밀번호");
-    const firstCheckbox = screen.getByRole("radio", { name: /^만 14세 이상이에요/ });
     const submit = screen.getByRole("button", { name: "이메일로 가입하기" });
 
-    expect(password.compareDocumentPosition(firstCheckbox) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(firstCheckbox.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(age.compareDocumentPosition(kakao) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(kakao.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(password.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("group", { name: "가입 동의 (모두 필수)" })).toBeInTheDocument();
+    expect(container.querySelector(".min-h-dvh")).not.toBeNull();
+    expect(container.querySelector(".min-h-screen")).toBeNull();
+  });
+
+  it("구버전 기간에는 동의 전에도 소셜 버튼이 활성이고, 사전 동의를 저장하지 않는다(복귀 뒤 게이트)", async () => {
+    vi.mocked(supabase.auth.signInWithOAuth).mockResolvedValue({
+      data: { provider: "kakao", url: "https://kauth.kakao.com" },
+      error: null,
+    });
+    renderRegisterPage();
+    const kakao = screen.getByRole("button", { name: "카카오로 가입하기" });
+    expect(kakao).toBeEnabled();
+    fireEvent.click(kakao);
+    await waitFor(() => expect(supabase.auth.signInWithOAuth).toHaveBeenCalledTimes(1));
+    expect(window.sessionStorage.getItem("pocketq.pendingSignupConsent")).toBeNull();
   });
 
   it("만 14세 미만을 고르면 '준비 중' 안내가 뜨고(배경 inert), 확인하면 연령 선택이 비워지고 포커스가 돌아오며 가입 요청은 없다", async () => {
@@ -213,7 +233,12 @@ describe("RegisterPage", () => {
       fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "password123" } });
       fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
       fireEvent.click(screen.getByRole("checkbox", { name: `${TERMS} (v1.2)` }));
-      fireEvent.click(screen.getByRole("checkbox", { name: `${PRIVACY} (v1.1)` }));
+      fireEvent.click(screen.getByRole("checkbox", { name: REVISED_COLLECTION }));
+      // 해외 서버 저장(필수) 전에는 이메일·소셜 가입 모두 비활성이다.
+      expect(screen.getByRole("button", { name: "이메일로 가입하기" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "카카오로 가입하기" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("checkbox", { name: REVISED_STORAGE }));
+      fireEvent.click(screen.getByRole("checkbox", { name: REVISED_AI }));
       fireEvent.click(screen.getByRole("button", { name: "이메일로 가입하기" }));
 
       await screen.findByText("이메일 인증 대기중");
@@ -222,6 +247,36 @@ describe("RegisterPage", () => {
       expect(data["consent_history"]).toEqual([
         { version: "2026-12-30", agreed_at: "2026-12-29T15:00:00.000Z", age_band: "14_plus", source: "register" },
       ]);
+      // S02 메타데이터(서버 signup-sync가 consent_events로 옮긴다).
+      expect(data["overseas_storage_agreed_at"]).toBe("2026-12-29T15:00:00.000Z");
+      expect(data["overseas_ai_processing"]).toBe("agree");
+      expect(data["overseas_document_version"]).toBe("overseas-transfer-2026-12");
+      // 개정본에는 사실과 다른 하단 수집 안내 문장이 없다.
+      expect(screen.queryByText("가입하면 이메일·닉네임·학년과 동의 기록만 수집해요")).toBeNull();
+    });
+
+    it("12/30 00:00:00 KST 소셜 가입: 동의 전에는 비활성(안내 연결), 동의하면 사전 동의를 이 탭에 두고 OAuth를 시작한다", async () => {
+      vi.setSystemTime(new Date("2026-12-30T00:00:00+09:00"));
+      vi.mocked(supabase.auth.signInWithOAuth).mockResolvedValue({
+        data: { provider: "google", url: "https://accounts.google.com" },
+        error: null,
+      });
+      renderRegisterPage();
+      const google = screen.getByRole("button", { name: "Google로 가입하기" });
+      expect(google).toBeDisabled();
+      expect(google).toHaveAccessibleDescription("나이를 고르고 필수 항목 세 개에 모두 동의하면 시작할 수 있어요");
+
+      fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: `${TERMS} (v1.2)` }));
+      fireEvent.click(screen.getByRole("checkbox", { name: REVISED_COLLECTION }));
+      fireEvent.click(screen.getByRole("checkbox", { name: REVISED_STORAGE }));
+      expect(google).toBeEnabled();
+      fireEvent.click(google);
+
+      await waitFor(() => expect(supabase.auth.signInWithOAuth).toHaveBeenCalledTimes(1));
+      const stored: unknown = JSON.parse(window.sessionStorage.getItem("pocketq.pendingSignupConsent") ?? "null");
+      expect(stored).toEqual({ policyVersion: "2026-12-30", agreedAt: "2026-12-29T15:00:00.000Z", overseasAi: "decline" });
+      window.sessionStorage.clear();
     });
   });
 

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { recognizeRequestSchema, recognizeResponseSchema, type RecognizeRequestDto } from "validation";
 import { authenticate } from "../../middleware/authenticate";
+import { requireOverseasConsent } from "../../middleware/require-overseas-consent";
 import { requireEntitlement } from "../../middleware/require-entitlement";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
@@ -167,6 +168,8 @@ export function createRecognitionRouter(adapter: LLMAdapter = resolveAdapter()):
     "/problems/recognize",
     attachTimings,
     timeMiddleware("authMs", authenticate),
+    // 국외 이전 동의 게이트(P1b): 이용 권한·크레딧·업로드보다 앞.
+    requireOverseasConsent,
     requireEntitlement,
     rateLimiter,
     timeMiddleware("uploadMs", uploadProblemImage),

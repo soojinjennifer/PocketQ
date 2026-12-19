@@ -5,7 +5,6 @@ import { authenticate } from "../../middleware/authenticate";
 import { rateLimiter } from "../../middleware/rate-limiter";
 import { createRequireBillingOpen } from "../../middleware/require-billing-open";
 import { validateRequest } from "../../middleware/validate-request";
-import { requestMeta } from "./billingContext";
 import type { BillingPhase2Deps } from "./billingDeps";
 import { ageDeclarationSchema, checkoutConfirmSchema, checkoutRetrySchema, checkoutStartSchema } from "./billing.schemas";
 import { asyncHandler, requireGate, requireUser } from "./routeHelpers";
@@ -55,7 +54,6 @@ export function createCheckoutRouter(deps: BillingPhase2Deps): Router {
         requireUser(req),
         requireGate(req),
         { planId: body.planId, shownNextBillingDate: body.shownNextBillingDate },
-        requestMeta(req),
       );
       res.status(200).json(result);
     }),
@@ -82,7 +80,7 @@ export function createCheckoutRouter(deps: BillingPhase2Deps): Router {
     asyncHandler(async (req, res) => {
       const body = req.body as z.infer<typeof checkoutRetrySchema>;
       const agreed = body.agreeRecurring === true && body.agreeTermsRefund === true;
-      res.status(200).json(await deps.checkout.retry(requireUser(req), requireGate(req), requestMeta(req), agreed));
+      res.status(200).json(await deps.checkout.retry(requireUser(req), requireGate(req), agreed));
     }),
   );
 

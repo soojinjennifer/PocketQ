@@ -6,7 +6,7 @@ import { resolveAdapter } from "./infrastructure/ai/resolve-adapter";
 import type { CasClient } from "./infrastructure/cas/casClient";
 import { resolveCasClient } from "./infrastructure/cas/resolveCasClient";
 import { errorHandler } from "./middleware/error-handler";
-import { createAccountRouter } from "./modules/account/account.router";
+import { createAccountRouter, type AccountRouterDeps } from "./modules/account/account.router";
 import { env } from "./config/env";
 import { createBillingRouter } from "./modules/billing/billing.router";
 import { createDefaultBillingDeps, type BillingPhase2Deps } from "./modules/billing/billingDeps";
@@ -50,6 +50,8 @@ export interface CreateAppOptions {
   consent?: ConsentDeps;
   /** 법정 고지 메일 내부 엔드포인트(`/internal/legal-notice/*`). 생략하면 env 기본 구성(발송 기본 off). */
   legalNotice?: LegalNoticeRouterDeps;
+  /** 계정 관리(`/api/account/*`, 해외 서버 저장 동의 철회 포함). 생략하면 결제 저장소·Supabase 기본 구성. */
+  account?: AccountRouterDeps;
 }
 
 export function createApp(
@@ -75,7 +77,7 @@ export function createApp(
   app.use("/api", createChatRouter(adapter));
   app.use("/api", createSuggestionsRouter(adapter));
   app.use("/api", createProblemsRouter());
-  app.use("/api", createAccountRouter());
+  app.use("/api", createAccountRouter(options.account));
   app.use("/api", createWorkRouter(adapter));
   app.use("/api", createDiagnosisRouter(adapter, casClient));
   app.use("/api", createResumeRouter(adapter, casClient));

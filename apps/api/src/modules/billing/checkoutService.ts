@@ -26,7 +26,8 @@ import {
 } from "../../infrastructure/payments/toss/tossClient";
 import { AppError } from "../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../shared/types/auth-user";
-import type { OpenCheckoutGate, RequestMeta } from "./billingContext";
+import type { OpenCheckoutGate } from "./billingContext";
+import { NOOP_BILLING_CONSENT_RECORDER, paidSubscriptionConsentEvent, type BillingConsentRecorder } from "./billingConsentEvents";
 import { billingDateForPeriodEnd as billingDateForPeriodEndLocal, computeFirstPeriod, formatKstDate } from "./billingPeriod";
 import type { EntitlementService } from "./getEntitlement";
 import { formatKstMonthDay } from "./kstTime";
@@ -81,6 +82,8 @@ export interface CheckoutServiceDeps {
   sleep?: (ms: number) => Promise<void>;
   confirmWaitMs?: number;
   confirmPollMs?: number;
+  /** 정책 2026-12 P1b: 결제 동의의 `consent_events` 기록(12/30부터). 생략하면 남기지 않는다. */
+  consentEvents?: BillingConsentRecorder;
 }
 
 export interface CheckoutStartInput {
@@ -96,10 +99,10 @@ export interface CheckoutConfirmInput {
 
 export interface CheckoutService {
   preview(user: AuthenticatedUser, gate: OpenCheckoutGate): Promise<CheckoutPreviewOpen>;
-  start(user: AuthenticatedUser, gate: OpenCheckoutGate, input: CheckoutStartInput, meta: RequestMeta): Promise<CheckoutStartResponse>;
+  start(user: AuthenticatedUser, gate: OpenCheckoutGate, input: CheckoutStartInput): Promise<CheckoutStartResponse>;
   confirm(user: AuthenticatedUser, gate: OpenCheckoutGate, input: CheckoutConfirmInput): Promise<CheckoutResult>;
   /** agreed: 이번 요청에 정기결제·약관 동의 두 개를 함께 보냈는지. 없으면 24시간 안의 같은 조건 동의를 재사용한다(Q-O7). */
-  retry(user: AuthenticatedUser, gate: OpenCheckoutGate, meta: RequestMeta, agreed: boolean): Promise<CheckoutResult>;
+  retry(user: AuthenticatedUser, gate: OpenCheckoutGate, agreed: boolean): Promise<CheckoutResult>;
 }
 
 function cardSummary(method: BillingMethodRecord | null): BillingCardSummary {
@@ -120,6 +123,15 @@ const REISSUE_FAILED_MESSAGE = "카드 등록이 완료되지 않았어요. 카�
 export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutService {
   const { repo, guardianRepo, entitlement, tossFactory, clock, ops } = deps;
   const settlement = createPaymentSettlement({ repo, ops, clock });
+  const consentEvents = deps.consentEvents ?? NOOP_BILLING_CONSENT_RECORDER;
+
+  /** 결제 동의 1건을 `consent_events`에도 남긴다(실패해도 결제는 진행 — `billingConsentEvents` 참고). */
+  async function recordPaidConsent(userId: string, subscriptionConsentId: string, plan: PlanRecord, step: string): Promise<void> {
+    await consentEvents.record(
+      paidSubscriptionConsentEvent({ userId, subscriptionConsentId, shownAmount: plan.amount, interval: plan.interval, provider: "toss" }),
+      { userId, step },
+    );
+  }
 
   async function lazyExpire(userId: string): Promise<void> {
     if (!deps.beforeUserAction) return;
@@ -595,7 +607,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
    * 주문: kind retry, 기간 [current_period_end, 다음 period_end), orderId 무작위(pq_r_ — 실패한 갱신 주문과 겹치지 않게).
    * 같은 기간의 실패한 갱신 주문은 G2 부분 고유 인덱스가 막지 않는다. 저장된 카드로 청구한다(카드를 바꾸려면 카드 변경 먼저).
    */
-  async function retryPastDue(user: AuthenticatedUser, gate: OpenCheckoutGate, meta: RequestMeta, agreed: boolean, plan: PlanRecord): Promise<CheckoutResult> {
+  async function retryPastDue(user: AuthenticatedUser, gate: OpenCheckoutGate, agreed: boolean, plan: PlanRecord): Promise<CheckoutResult> {
     const toss = tossFactory(gate.config);
     const settled = await settleInflight(toss, user.id);
     if (settled && settled.outcome !== "payment_failed") return settled;
@@ -627,7 +639,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
       throw new AppError("validation_error", "결제 조건에 다시 동의해 주세요.", 400, { consentRequired: true });
     }
     if (agreed) {
-      await repo.insertConsent({
+      const consentId = await repo.insertConsent({
         userId: user.id,
         consentedAt: now,
         termsVersion: gate.settings.paidTermsVersion,
@@ -635,12 +647,11 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
         shownAmount: plan.amount,
         shownInterval: plan.interval,
         shownNextBillingDate: formatKstDate(billingDateForPeriodEndLocal(periodEnd)),
-        ip: meta.ip,
-        userAgent: meta.userAgent,
         ageDeclaration: profile.ageDeclaration,
         ageDeclaredAt: profile.ageDeclaredAt,
         guardianConsentId,
       });
+      await recordPaidConsent(user.id, consentId, plan, "retry_past_due");
     }
     const billingKey = createSecretBox(gate.config.encryptionKey).open(method.billingKeyEncrypted, billingKeyAad(user.id));
     const card = cardSummary(method);
@@ -729,7 +740,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
       };
     },
 
-    async start(user, gate, input, meta) {
+    async start(user, gate, input) {
       if (input.planId !== PLAN_ID) throw new AppError("validation_error", "요청 형식이 올바르지 않습니다.", 400);
       await lazyExpire(user.id);
       const plan = await requirePlan();
@@ -754,12 +765,11 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
         shownAmount: plan.amount,
         shownInterval: plan.interval,
         shownNextBillingDate: input.shownNextBillingDate,
-        ip: meta.ip,
-        userAgent: meta.userAgent,
         ageDeclaration: profile.ageDeclaration,
         ageDeclaredAt: profile.ageDeclaredAt,
         guardianConsentId: eligibility.guardianConsentId,
       });
+      await recordPaidConsent(user.id, consentId, plan, "checkout_start");
       const customerKey = await repo.ensureCustomerKey(user.id);
       const kind = eligibility.subscription?.status === "incomplete" ? "retry_new_card" : "initial";
 
@@ -827,11 +837,11 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
       return runClaimed(toss, gate, user.id, claimed, input.authKey, ctx, session.authKeyHash === authKeyHash);
     },
 
-    async retry(user, gate, meta, agreed) {
+    async retry(user, gate, agreed) {
       await lazyExpire(user.id);
       const plan = await requirePlan();
       const current = await repo.getInProgressSubscription(user.id);
-      if (current?.provider === "toss" && current.status === "past_due") return retryPastDue(user, gate, meta, agreed, plan);
+      if (current?.provider === "toss" && current.status === "past_due") return retryPastDue(user, gate, agreed, plan);
       const eligibility = await assertEligible(user.id, plan, true);
       const subscription = eligibility.subscription;
       if (subscription?.provider !== "toss" || subscription.status !== "incomplete" || !subscription.billingMethodId) {
@@ -854,7 +864,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
         throw new AppError("validation_error", "결제 조건에 다시 동의해 주세요.", 400, { consentRequired: true });
       }
       if (agreed) {
-        await repo.insertConsent({
+        const consentId = await repo.insertConsent({
           userId: user.id,
           consentedAt: now,
           termsVersion: gate.settings.paidTermsVersion,
@@ -862,12 +872,11 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
           shownAmount: plan.amount,
           shownInterval: plan.interval,
           shownNextBillingDate: formatKstDate(period.nextBillingDate),
-          ip: meta.ip,
-          userAgent: meta.userAgent,
           ageDeclaration: profile.ageDeclaration,
           ageDeclaredAt: profile.ageDeclaredAt,
           guardianConsentId: eligibility.guardianConsentId,
         });
+        await recordPaidConsent(user.id, consentId, plan, "retry_incomplete");
       }
       const billingKey = createSecretBox(gate.config.encryptionKey).open(method.billingKeyEncrypted, billingKeyAad(user.id));
       const createdOrder = await createOrderGuarded({

@@ -4,6 +4,7 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "../../shared/lib/supabase/client";
 import { getUserNickname } from "./getUserNickname";
 import type { SignupConsentMetadata } from "./signupConsent";
+import type { PendingSignupConsent } from "./pendingSignupConsent";
 import { startOAuthSignIn, type AuthActionResult, type OAuthProvider } from "./startOAuthSignIn";
 
 export type { AuthActionResult, OAuthProvider };
@@ -116,8 +117,10 @@ export function useAuthActions() {
   );
 
   // 실제 호출은 라우터 비의존 순수 함수 `startOAuthSignIn`에 위임한다(랜딩 `/home.html`과 공유).
+  // `pendingConsent`는 개정본 `/register`의 소셜 가입(A안)만 넘긴다 — 복귀 뒤 게이트가 새 계정에 저장한다.
   const signInWithOAuth = useCallback(
-    (provider: OAuthProvider): Promise<AuthActionResult> => startOAuthSignIn(provider),
+    (provider: OAuthProvider, pendingConsent?: PendingSignupConsent): Promise<AuthActionResult> =>
+      startOAuthSignIn(provider, pendingConsent ? { pendingConsent } : {}),
     [],
   );
 

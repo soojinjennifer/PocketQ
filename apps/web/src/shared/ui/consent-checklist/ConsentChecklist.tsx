@@ -10,8 +10,9 @@ export interface ConsentChecklistRow<K extends string> {
   link?: { href: string; documentName: string };
   /**
    * 라벨 앞 표기. 기본 `"required"`("(필수)" — 기존 DOM 그대로). `"none"`은 표기 없이 문구만 쓴다(국외 이전 묶음처럼 각각 고르는 동의).
+   * `"optional"`은 "(선택)"(secondary, 같은 굵기) — 필수 행 사이의 선택 동의(개정본 가입의 AI 처리 국외 이전, D-12). 결정 필요: Figma 표기 없음.
    */
-  requirement?: "required" | "none";
+  requirement?: "required" | "optional" | "none";
   /** 행 아래 보조 설명(Footnote secondary, 예: 거부 시 효과). 체크박스의 `aria-describedby`로 연결한다. */
   description?: string;
 }
@@ -85,6 +86,10 @@ export function ConsentChecklist<K extends string>({
                   <span className="text-label-primary text-[16px] leading-[21px]">
                     {row.requirement === "none" ? (
                       row.label
+                    ) : row.requirement === "optional" ? (
+                      <>
+                        <span className="text-label-secondary font-[590]">(선택)</span> {row.label}
+                      </>
                     ) : (
                       <>
                         <span className="text-brand font-[590]">(필수)</span> {row.label}

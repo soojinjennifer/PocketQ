@@ -589,8 +589,9 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         shownAmount: input.shownAmount,
         shownInterval: input.shownInterval,
         shownNextBillingDate: input.shownNextBillingDate,
-        ip: input.ip,
-        userAgent: input.userAgent,
+        // 운영 저장소와 같이 IP·브라우저 정보는 null로 넣는다(정책 2026-12 P1b).
+        ip: null,
+        userAgent: null,
         ageDeclaration: input.ageDeclaration,
         guardianConsentId: input.guardianConsentId,
       };
@@ -794,7 +795,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       }
       row.status = input.decision === "approve" ? "approved" : "declined";
       row.decidedAt = clock();
-      row.decidedIp = input.ip;
+      row.decidedIp = null;
       row.revokeTokenHash = input.decision === "approve" ? input.revokeHash : null;
       return { applied: true, status: row.status };
     },
@@ -1792,8 +1793,9 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         shownAmount: input.shownAmount,
         shownInterval: input.shownInterval,
         shownNextBillingDate: null,
-        ip: input.ip,
-        userAgent: input.userAgent,
+        // 운영 저장소와 같이 IP·브라우저 정보는 null로 넣는다(정책 2026-12 P1b).
+        ip: null,
+        userAgent: null,
         ageDeclaration: input.ageDeclaration,
         guardianConsentId: input.guardianConsentId,
         provider: "apple",

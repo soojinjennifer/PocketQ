@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Spinner } from "../../shared/ui/spinner/Spinner";
+import { clearPendingSignupConsent } from "./pendingSignupConsent";
 import { sanitizeReturnTo } from "./returnTo";
 import { needsConsentGate } from "./signupConsent";
 import { SignupConsentGate } from "./SignupConsentGate";
@@ -27,7 +28,13 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
   const { pathname, search } = useLocation();
   const [consentedUserId, setConsentedUserId] = useState<string | null>(null);
   // 개정본 가입 동의를 서버 동의 이력에 남긴다(12/30부터, 보호 화면이 열릴 때 한 번).
-  useSignupConsentEventSync(user, status === "authenticated" && !needsConsentGate(user));
+  const consentCurrent = status === "authenticated" && !needsConsentGate(user);
+  useSignupConsentEventSync(user, consentCurrent);
+
+  // 소셜 버튼 앞 사전 동의(A안)는 동의 기록이 없는 새 계정에만 쓴다 — 이미 동의한 기존 회원으로 들어왔으면 버린다(X-16).
+  useEffect(() => {
+    if (consentCurrent) clearPendingSignupConsent();
+  }, [consentCurrent]);
 
   useEffect(() => {
     if (status === "unauthenticated") {
