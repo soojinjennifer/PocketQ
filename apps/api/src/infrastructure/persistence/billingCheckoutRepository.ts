@@ -46,7 +46,8 @@ export interface BillingProfile {
 
 export interface SubscriptionRecord {
   id: string;
-  userId: string;
+  /** 회원 id. 회원이 탈퇴하면(auth.users 삭제, FK set null) null — 결제·환불 기록은 법정 보관으로 남는다(정책 2026-12 P1b). */
+  userId: string | null;
   planId: string;
   provider: BillingProvider;
   status: SubscriptionStatus;
@@ -56,7 +57,8 @@ export interface SubscriptionRecord {
 
 export interface BillingMethodRecord {
   id: string;
-  userId: string;
+  /** 회원 id. 탈퇴하면(FK set null) null. */
+  userId: string | null;
   billingKeyEncrypted: string;
   cardCompany: string | null;
   cardNumberMasked: string | null;
@@ -67,7 +69,8 @@ export interface BillingMethodRecord {
 export interface PaymentOrderRecord {
   id: string;
   orderId: string;
-  userId: string;
+  /** 회원 id. 회원이 탈퇴하면(auth.users 삭제, FK set null) null — 결제·환불 기록은 법정 보관으로 남는다(정책 2026-12 P1b). */
+  userId: string | null;
   subscriptionId: string;
   kind: PaymentOrderKind;
   periodStart: Date;
@@ -80,7 +83,8 @@ export interface PaymentOrderRecord {
 
 export interface CheckoutSessionRecord {
   id: string;
-  userId: string;
+  /** 회원 id. 탈퇴하면(FK set null) null. */
+  userId: string | null;
   /** 카드 변경 세션(3단계)은 결제 동의가 아니므로 null. */
   consentId: string | null;
   kind: CheckoutSessionKind;
@@ -339,7 +343,8 @@ export function mapSessionRow(row: Record<string, unknown>): CheckoutSessionReco
 function mapSubscription(row: Record<string, unknown>): SubscriptionRecord {
   return {
     id: requireStr(row["id"], "subscriptions.id"),
-    userId: requireStr(row["user_id"], "subscriptions.user_id"),
+    // 탈퇴 회원은 null(FK set null). 값을 지어내지 않는다.
+    userId: str(row["user_id"]),
     planId: requireStr(row["plan_id"], "subscriptions.plan_id"),
     provider: oneOf<BillingProvider>(row["provider"], ["toss", "apple"], "subscriptions.provider"),
     status: oneOf(row["status"], SUBSCRIPTION_STATUSES, "subscriptions.status"),
@@ -352,7 +357,8 @@ function mapOrder(row: Record<string, unknown>): PaymentOrderRecord {
   return {
     id: requireStr(row["id"], "payment_orders.id"),
     orderId: requireStr(row["order_id"], "payment_orders.order_id"),
-    userId: requireStr(row["user_id"], "payment_orders.user_id"),
+    // 탈퇴 회원은 null(FK set null). 환불 재전송·대사·관리자 환불이 이 주문을 계속 읽을 수 있어야 한다.
+    userId: str(row["user_id"]),
     subscriptionId: requireStr(row["subscription_id"], "payment_orders.subscription_id"),
     kind: oneOf<PaymentOrderKind>(row["kind"], ["initial", "renewal", "retry"], "payment_orders.kind"),
     periodStart: requireDate(row["period_start"], "payment_orders.period_start"),
@@ -368,7 +374,8 @@ function mapSession(row: Record<string, unknown>): CheckoutSessionRecord {
   const result = row["result"];
   return {
     id: requireStr(row["id"], "billing_checkout_sessions.id"),
-    userId: requireStr(row["user_id"], "billing_checkout_sessions.user_id"),
+    // 탈퇴 회원은 null(FK set null) — 대사의 세션 고착 정리가 멈추지 않게 한다.
+    userId: str(row["user_id"]),
     consentId: str(row["consent_id"]),
     kind: oneOf(row["kind"], SESSION_KINDS, "billing_checkout_sessions.kind"),
     targetSubscriptionId: str(row["target_subscription_id"]),
@@ -387,7 +394,7 @@ function mapSession(row: Record<string, unknown>): CheckoutSessionRecord {
 function mapMethod(row: Record<string, unknown>): BillingMethodRecord {
   return {
     id: requireStr(row["id"], "billing_methods.id"),
-    userId: requireStr(row["user_id"], "billing_methods.user_id"),
+    userId: str(row["user_id"]),
     billingKeyEncrypted: requireStr(row["billing_key_encrypted"], "billing_methods.billing_key_encrypted"),
     cardCompany: str(row["card_company"]),
     cardNumberMasked: str(row["card_number_masked"]),

@@ -132,20 +132,35 @@ export type ErrorCode =
    * `details: { reason: "withdrawn" | "declined", bundle: "storage" | "ai_processing" }`. 어댑터·크레딧 호출 전에 막는다.
    */
   | "overseas_consent_required"
-  /** 해외 서버 저장 동의 철회(=계정 삭제)를 지금 할 수 없다(409, D-4 환불 먼저). `details: { reason: OverseasStorageWithdrawalBlocker }`. */
+  /** 해외 서버 저장 동의 철회(=계정 삭제)를 지금 할 수 없다(409 — 구독 기간·첫 결제 처리 중). `details: { reason: OverseasStorageWithdrawalBlocker }`. */
   | "withdrawal_blocked"
   | "internal_error";
 
-/** 해외 서버 저장(storage) 동의 철회를 막는 이유(정책 2026-12 P1b, D-4). 서버가 자동 해지·환불하지 않는다. */
+/**
+ * 해외 서버 저장(storage) 동의 철회(=계정 삭제)를 막는 이유(정책 2026-12 P1b). 서버가 자동 해지·환불하지 않는다.
+ * 환불 진행·남은 크레딧은 막지 않는다(약관 v1.2 제11조 3항: 환불을 신청한 뒤 탈퇴할 수 있고 환불을 받으려고 계정을 유지할 필요가 없다) —
+ * `notices`로만 알린다.
+ */
 export type OverseasStorageWithdrawalBlocker =
-  /** 토스 Basic 구독의 이미 결제한 기간이 남아 있다(active·cancel_scheduled·past_due). */
+  /** 토스 Basic 구독의 이미 결제한 기간이 남아 있다(active·cancel_scheduled·past_due). 구독 관리에서 해지·환불을 먼저 한다. */
   | "toss_paid_period"
-  /** 진행 중이거나 확인이 필요한 환불이 있다(requested·unknown·failed). */
-  | "refund_in_progress"
   /** App Store 구독 기간이 남아 있다(App Store에서 해지 후 기간 종료까지, D-3). */
   | "apple_subscription"
-  /** 유상 크레딧 잔액이 남아 있다. */
-  | "credits_remaining";
+  /** 첫 결제가 처리 중이다(incomplete 구독 + pending·unknown 주문). 결과가 나온 뒤 다시 시도한다. */
+  | "payment_in_progress";
+
+/** 철회 전에 알릴 것(막지 않음). */
+export type OverseasStorageWithdrawalNoticeCode =
+  /** 이 회원 주문의 환불이 아직 끝나지 않았다(requested·unknown·failed). 탈퇴해도 환불은 계속 처리된다. */
+  | "refund_in_progress"
+  /** 유상 크레딧 잔액이 남아 있다. 개인정보처리방침의 개인정보 보호책임자 이메일로 환불을 요청할 수 있다. */
+  | "paid_credits_remaining";
+
+export interface OverseasStorageWithdrawalNotice {
+  code: OverseasStorageWithdrawalNoticeCode;
+  /** 서버 문구(그대로 표시). */
+  message: string;
+}
 
 /**
  * 철회(=계정 삭제) 전에 알려야 하는 남은 이용(약관 v1.2 제11조 3항). 막힘 여부와 관계없이 항상 채운다.
@@ -158,11 +173,15 @@ export interface OverseasStorageWithdrawalRemaining {
   basicPeriodEnd: string | null;
 }
 
-/** `GET /api/account/overseas-storage-withdrawal/preview` 응답. `allowed`이면 `blocker`는 null. `message`는 서버 문구(그대로 표시). */
+/**
+ * `GET /api/account/overseas-storage-withdrawal/preview` 응답. `allowed`이면 `blocker`는 null. `message`는 서버 문구(그대로 표시).
+ * `notices`는 막힘과 관계없이 채운다(없으면 빈 배열).
+ */
 export interface OverseasStorageWithdrawalPreview {
   allowed: boolean;
   blocker: OverseasStorageWithdrawalBlocker | null;
   message: string;
+  notices: OverseasStorageWithdrawalNotice[];
   remaining: OverseasStorageWithdrawalRemaining;
 }
 

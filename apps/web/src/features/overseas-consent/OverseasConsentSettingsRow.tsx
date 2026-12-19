@@ -13,5 +13,11 @@ export const OVERSEAS_CONSENT_MANAGE_PATH = "/settings/overseas-consent";
 export function OverseasConsentSettingsRow() {
   const { state } = useOverseasConsentStatus();
   const value = state.kind === "ready" ? overseasSettingsValue(state.status) : undefined;
-  return <MenuRow label={OVERSEAS_MANAGE_COPY.settingsLabel} value={value} to={OVERSEAS_CONSENT_MANAGE_PATH} />;
+  return (
+    <MenuRow
+      label={OVERSEAS_MANAGE_COPY.settingsLabel}
+      value={value}
+      to={OVERSEAS_CONSENT_MANAGE_PATH}
+    />
+  );
 }

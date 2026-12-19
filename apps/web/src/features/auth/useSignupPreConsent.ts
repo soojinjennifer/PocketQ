@@ -1,5 +1,11 @@
 import { useCallback, useRef, useState } from "react";
-import { EMPTY_CONSENT_STATE, isConsentComplete, isRevisedConsentVersion, overseasAiChoiceOf, type ConsentState } from "./signupConsent";
+import {
+  EMPTY_CONSENT_STATE,
+  isConsentComplete,
+  isRevisedConsentVersion,
+  overseasAiChoiceOf,
+  type ConsentState,
+} from "./signupConsent";
 import { startOAuthSignIn, type AuthActionResult, type OAuthProvider } from "./startOAuthSignIn";
 import { useConsentPolicyVersion } from "./useConsentPolicyVersion";
 
@@ -59,7 +65,11 @@ export function useSignupPreConsent({ now = () => new Date() }: UseSignupPreCons
     setIsStarting(true);
     setErrorMessage(null);
     const result = await startOAuthSignIn(provider, {
-      pendingConsent: { policyVersion, agreedAt: now().toISOString(), overseasAi: overseasAiChoiceOf(consent) },
+      pendingConsent: {
+        policyVersion,
+        agreedAt: now().toISOString(),
+        overseasAi: overseasAiChoiceOf(consent),
+      },
     });
     inFlightRef.current = false;
     setIsStarting(false);

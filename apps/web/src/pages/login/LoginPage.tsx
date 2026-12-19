@@ -1,11 +1,12 @@
 import type { User } from "@supabase/supabase-js";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useAuthActions, type OAuthProvider } from "../../features/auth/useAuthActions";
 import { PasswordResetModal } from "../../features/auth/PasswordResetModal";
 import { getPostAuthDestination } from "../../features/auth/postAuthDestination";
 import { readReturnToState } from "../../features/auth/returnTo";
 import { useAuth } from "../../features/auth/useAuth";
+import { clearLoginNotice, readLoginNotice } from "../../shared/lib/navigation/loginNotice";
 import { Button } from "../../shared/ui/button/Button";
 import { InputGroup } from "../../shared/ui/input/Input";
 import { Logo } from "../../shared/ui/logo/Logo";
@@ -26,7 +27,8 @@ type LoginModalState =
   | { kind: "email-found"; nickname: string | null; email: string }
   | { kind: "email-not-found" }
   | { kind: "otp-code" }
-  | { kind: "password-updated"; email: string };
+  | { kind: "password-updated"; email: string }
+  | { kind: "account-deleted" };
 
 /**
  * 최소 기술 로그인 UI (Figma 최종 디자인 아님).
@@ -59,6 +61,24 @@ export function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingProvider, setPendingProvider] = useState<OAuthProvider | null>(null);
   const [modalState, setModalState] = useState<LoginModalState>({ kind: "none" });
+
+  // 계정 삭제 뒤 이동(state `notice: "account-deleted"`)이면 완료 안내를 한 번 보인다(정책 2026-12 P1b, 디자인 P2-2).
+  // 로그아웃으로 보호 라우트가 state 없이 `/login`을 열 수 있어 한 번짜리 표시도 본다(`readLoginNotice`). 마운트 때가 아니라
+  // 위치마다 본다(렌더 중 state 조정 — 같은 위치 key는 한 번만).
+  const loginNotice = readLoginNotice(location.state);
+  const hasLoginNotice = loginNotice !== null;
+  const [noticeLocationKey, setNoticeLocationKey] = useState<string | null>(null);
+  if (loginNotice === "account-deleted" && noticeLocationKey !== location.key) {
+    setNoticeLocationKey(location.key);
+    setModalState({ kind: "account-deleted" });
+  }
+
+  // 한 번만 — 표시와 state를 바로 지워 새로고침·뒤로 가기로 다시 뜨지 않게 한다.
+  useEffect(() => {
+    if (!hasLoginNotice) return;
+    clearLoginNotice();
+    if (location.state !== null) void navigate(location.pathname, { replace: true, state: null });
+  }, [hasLoginNotice, location.pathname, location.state, navigate]);
   const [passwordResetEmail, setPasswordResetEmail] = useState<string | null>(null);
 
   const isBusy =
@@ -279,6 +299,16 @@ export function LoginPage() {
             // 결제 Phase 2 F7: 보호 라우트가 넘긴 `/billing/` 복귀 경로가 있으면 그쪽으로(허용 목록 검사), 없으면 기존 목적지.
             void navigate(readReturnToState(location.state) ?? getPostAuthDestination(modalState.user), { replace: true });
           }}
+        />
+      ) : null}
+
+      {modalState.kind === "account-deleted" ? (
+        <Modal
+          icon="check"
+          title="계정이 삭제됐어요"
+          description="계정과 학습 기록을 삭제했어요. 결제·동의 기록은 법령에 따라 정해진 기간 동안 보관돼요."
+          actionLabel="확인"
+          onAction={() => setModalState({ kind: "none" })}
         />
       ) : null}
 

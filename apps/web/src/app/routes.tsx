@@ -84,7 +84,7 @@ const appRoutes: RouteObject[] = [
       </ProtectedRoute>
     ),
   },
-  // 해외 서버 이용 동의 관리·철회(정책 2026-12 P1b). AI 처리 철회 / 서버 저장 철회(= 계정 삭제, 환불 먼저).
+  // 해외 서버 이용 동의 관리·철회(정책 2026-12 P1b). AI 처리 철회 / 서버 저장 철회(= 계정 삭제, 막힘은 결제 기간·App Store 구독·첫 결제 처리 중만).
   {
     path: "/settings/overseas-consent",
     element: (

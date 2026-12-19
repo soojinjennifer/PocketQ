@@ -1,5 +1,7 @@
 import type {
   OverseasStorageWithdrawalBlocker,
+  OverseasStorageWithdrawalNotice,
+  OverseasStorageWithdrawalNoticeCode,
   OverseasStorageWithdrawalPreview,
   OverseasStorageWithdrawalRemaining,
 } from "shared-types";
@@ -9,28 +11,36 @@ import type { ConsentRepository, NewConsentEvent } from "../../infrastructure/pe
 import { AppError } from "../../shared/errors/AppError";
 
 /**
- * 해외 서버 저장(국외 이전 storage) 동의 철회 = 계정 삭제(정책 2026-12 P1b, 오너 결정 D-4 "환불 먼저, 그다음 삭제").
+ * 해외 서버 저장(국외 이전 storage) 동의 철회 = 계정 삭제(정책 2026-12 P1b).
  *
- * - preview: 막힘(아래 4종)이 있는지, 서버 문구, 삭제 전에 알려야 하는 남은 이용(`remaining`: 유상·무상 크레딧, Basic 기간 끝 —
- *   약관 v1.2 제11조 3항). 막혀 있으면 웹은 결제 관리 화면으로 안내한다.
+ * - preview: 막힘(아래 3종), 서버 문구, 막지 않는 안내(`notices`: 환불 진행·유상 크레딧), 삭제 전에 알려야 하는 남은 이용
+ *   (`remaining`: 유상·무상 크레딧, Basic 기간 끝). 막혀 있으면 웹은 구독 관리 화면으로 안내한다.
  * - withdraw: 막힘을 **다시** 검사 → `consent_events`에 storage·ai_processing withdraw 두 행(한 번에, 멱등) → 계정 삭제(`auth.admin.deleteUser`).
- *   서버는 자동 해지·환불·빌링키 삭제를 하지 않는다(D-4·D-5). 삭제가 실패하면 500 — 같은 키로 다시 부르면 기록은 duplicate로 건너뛰고
- *   삭제만 다시 시도한다. 계정 삭제 뒤 결제·크레딧 기록은 FK set null로 법정 보관, 동의 기록(membership)은 파기 함수 대상이다.
+ *   서버는 자동 해지·환불·빌링키 삭제를 하지 않는다(D-5). 삭제가 실패하면 500 — 같은 키로 다시 부르면 기록은 duplicate로 건너뛰고
+ *   삭제만 다시 시도한다. 계정 삭제 뒤 결제·환불·크레딧 기록은 FK set null로 법정 보관되고, 진행 중인 환불은 정기 작업·관리자 환불이
+ *   주문 id로 계속 처리한다(주문·구독 매퍼가 null user_id를 받는다).
  *
- * 막힘 판정 순서: 환불 진행 → 토스 이용 기간 → App Store 구독 기간 → 유상 크레딧(가장 구체적인 안내가 먼저).
- * 환불 진행(requested·unknown·failed)을 안내만으로 두지 않고 막는 이유: 계정을 지우면 주문·구독의 user_id가 null이 되고, 주문·구독 매퍼가
- * null user_id를 거부해 환불 재전송(`refundService.resolveOpen`)·즉시 해지 환불 실행·관리자 환불이 그 주문을 읽지 못한다.
+ * 오너 결정 2026-12-20(약관 v1.2 제11조 3항 "환불을 신청한 뒤 탈퇴할 수 있고, 환불을 받으려고 계정을 유지할 필요는 없다"):
+ * 환불 진행·남은 크레딧은 막지 않고 안내만 한다. 막힘은 결제한 구독 기간(토스·App Store)과 처리 중인 첫 결제뿐이다.
+ * 막힘 판정 순서: 첫 결제 처리 중 → 토스 이용 기간 → App Store 구독 기간.
  * 결제 상태를 읽지 못하면 지울 수 없다(되돌릴 수 없는 작업이라 fail-closed, 503).
  *
- * 문구는 초안이다(D-8, 오너·법률 검토 대기).
+ * 문구는 초안이다(D-8, 오너·법률 검토 대기). 크레딧 환불 안내의 이메일은 개인정보처리방침 v1.1 11번(개인정보 보호책임자) 값이다.
  */
 
+/** 개인정보처리방침 v1.1(`apps/web/public/privacy-v1.1.html`) 11번 개인정보 보호책임자 이메일. 방침이 바뀌면 함께 고친다. */
+export const PRIVACY_OFFICER_EMAIL = "soojin.jennifer@gmail.com";
+
 export const WITHDRAWAL_MESSAGES: Record<OverseasStorageWithdrawalBlocker | "allowed", string> = {
-  refund_in_progress: "진행 중인 환불이 있어요. 환불이 끝난 뒤 다시 시도해 주세요.",
-  toss_paid_period: "Basic 이용 기간이 남아 있어요. 결제 관리에서 해지·환불을 먼저 마친 뒤 다시 시도해 주세요.",
+  toss_paid_period: "Basic 이용 기간이 남아 있어요. 구독 관리에서 해지·환불을 먼저 마친 뒤 다시 시도해 주세요.",
   apple_subscription: "App Store 구독 기간이 남아 있어요. App Store에서 구독을 해지하고 이용 기간이 끝난 뒤 다시 시도해 주세요.",
-  credits_remaining: "남은 유료 크레딧이 있어요. 크레딧 환불을 먼저 요청한 뒤 다시 시도해 주세요.",
+  payment_in_progress: "결제를 처리하고 있어요. 결제 결과가 나온 뒤 다시 시도해 주세요.",
   allowed: "해외 서버 저장 동의를 철회하면 계정과 학습 기록이 모두 삭제되고 되돌릴 수 없어요.",
+};
+
+export const WITHDRAWAL_NOTICE_MESSAGES: Record<OverseasStorageWithdrawalNoticeCode, string> = {
+  refund_in_progress: "진행 중인 환불이 있어요. 계정을 삭제해도 환불은 계속 처리돼요.",
+  paid_credits_remaining: `남은 유상 크레딧이 있어요. 계정을 삭제한 뒤에도 개인정보 보호책임자 이메일(${PRIVACY_OFFICER_EMAIL})로 환불을 요청할 수 있어요.`,
 };
 
 const UNAVAILABLE_MESSAGE = "지금은 철회를 처리할 수 없어요. 잠시 후 다시 시도해 주세요.";
@@ -65,6 +75,7 @@ export function createOverseasStorageWithdrawalService(deps: OverseasStorageWith
 
   interface WithdrawalState {
     blocker: OverseasStorageWithdrawalBlocker | null;
+    notices: OverseasStorageWithdrawalNotice[];
     remaining: OverseasStorageWithdrawalRemaining;
   }
 
@@ -72,21 +83,23 @@ export function createOverseasStorageWithdrawalService(deps: OverseasStorageWith
     try {
       const unsettledRefund = await deps.reader.hasUnsettledRefund(userId);
       const sub = await deps.reader.latestSubscription(userId);
+      const inflightSubscriptionId = await deps.reader.inflightOrderSubscriptionId(userId);
       const credits = await deps.reader.creditBalances(userId);
       const now = clock();
       const tossPeriod = sub?.provider === "toss" && hasPeriodLeft(sub, now, TOSS_PAID_STATUSES);
       const applePeriod = sub?.provider === "apple" && hasPeriodLeft(sub, now, APPLE_PAID_STATUSES);
-      const blocker: OverseasStorageWithdrawalBlocker | null = unsettledRefund
-        ? "refund_in_progress"
-        : tossPeriod
-          ? "toss_paid_period"
-          : applePeriod
-            ? "apple_subscription"
-            : credits.paid > 0
-              ? "credits_remaining"
-              : null;
+      // QA LOW 1a: 첫 결제가 토스에서 처리 중이면(incomplete 구독 + 그 구독의 pending·unknown 주문) 결과가 나오기 전에 지우지 않는다.
+      const firstPaymentInflight = sub?.status === "incomplete" && inflightSubscriptionId !== null && inflightSubscriptionId === sub.id;
+      let blocker: OverseasStorageWithdrawalBlocker | null = null;
+      if (firstPaymentInflight) blocker = "payment_in_progress";
+      else if (tossPeriod) blocker = "toss_paid_period";
+      else if (applePeriod) blocker = "apple_subscription";
+      const noticeCodes: OverseasStorageWithdrawalNoticeCode[] = [];
+      if (unsettledRefund) noticeCodes.push("refund_in_progress");
+      if (credits.paid > 0) noticeCodes.push("paid_credits_remaining");
       return {
         blocker,
+        notices: noticeCodes.map((code) => ({ code, message: WITHDRAWAL_NOTICE_MESSAGES[code] })),
         remaining: {
           paidCredits: credits.paid,
           bonusCredits: credits.bonus,
@@ -101,8 +114,8 @@ export function createOverseasStorageWithdrawalService(deps: OverseasStorageWith
 
   return {
     async preview(userId) {
-      const { blocker, remaining } = await readState(userId);
-      return { allowed: blocker === null, blocker, message: WITHDRAWAL_MESSAGES[blocker ?? "allowed"], remaining };
+      const { blocker, notices, remaining } = await readState(userId);
+      return { allowed: blocker === null, blocker, message: WITHDRAWAL_MESSAGES[blocker ?? "allowed"], notices, remaining };
     },
 
     async withdraw(userId, idempotencyKey) {

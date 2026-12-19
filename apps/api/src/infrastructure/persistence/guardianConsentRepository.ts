@@ -188,7 +188,11 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
   async function findOne(column: string, value: string): Promise<GuardianConsentRecord | null> {
     const { data, error } = await getClient().from("guardian_consents").select(CONSENT_COLUMNS).eq(column, value).maybeSingle();
     if (error) throw error;
-    return data ? mapConsent(asRow(data)) : null;
+    if (!data) return null;
+    const row = asRow(data);
+    // 학생이 탈퇴해 user_id가 null이 된 동의(FK set null)는 공개 링크에서 "없는 링크"로 본다 — 결정·철회할 대상 회원이 없다(정책 2026-12 P1b).
+    if (str(row["user_id"]) === null) return null;
+    return mapConsent(row);
   }
 
   return {

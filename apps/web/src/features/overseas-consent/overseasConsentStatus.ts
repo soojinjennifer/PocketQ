@@ -1,4 +1,8 @@
-import { overseasSignupChoiceOf, type ConsentStatusResponseDto, type OverseasTransferBundle } from "validation";
+import {
+  overseasSignupChoiceOf,
+  type ConsentStatusResponseDto,
+  type OverseasTransferBundle,
+} from "validation";
 import { OVERSEAS_SETTINGS_VALUE } from "./overseasConsentManageCopy";
 
 /**
@@ -21,13 +25,19 @@ export function deriveOverseasConsentStatus(
 ): OverseasConsentStatus {
   const signup = overseasSignupChoiceOf(userMetadata);
   const fromEvents = (bundle: OverseasTransferBundle): OverseasBundleState | null => {
-    const item = items.find((entry) => entry.consentType === "overseas_transfer" && entry.bundle === bundle);
+    const item = items.find(
+      (entry) => entry.consentType === "overseas_transfer" && entry.bundle === bundle,
+    );
     if (!item) return null;
     return item.action === "agree" ? "agreed" : "not_agreed";
   };
   const storageFromSignup: OverseasBundleState = signup.storageAgreedAt ? "agreed" : "none";
   const aiFromSignup: OverseasBundleState =
-    signup.aiProcessing === "agree" ? "agreed" : signup.aiProcessing === "decline" ? "not_agreed" : "none";
+    signup.aiProcessing === "agree"
+      ? "agreed"
+      : signup.aiProcessing === "decline"
+        ? "not_agreed"
+        : "none";
   return {
     storage: fromEvents("storage") ?? storageFromSignup,
     ai_processing: fromEvents("ai_processing") ?? aiFromSignup,
@@ -37,6 +47,7 @@ export function deriveOverseasConsentStatus(
 /** 설정 행 오른쪽 값. AI 미동의가 가장 먼저 알려야 할 상태다(AI 기능이 막힌다). */
 export function overseasSettingsValue(status: OverseasConsentStatus): string {
   if (status.ai_processing === "not_agreed") return OVERSEAS_SETTINGS_VALUE.aiNotAgreed;
-  if (status.storage === "agreed" && status.ai_processing === "agreed") return OVERSEAS_SETTINGS_VALUE.allAgreed;
+  if (status.storage === "agreed" && status.ai_processing === "agreed")
+    return OVERSEAS_SETTINGS_VALUE.allAgreed;
   return OVERSEAS_SETTINGS_VALUE.needed;
 }

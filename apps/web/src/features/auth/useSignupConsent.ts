@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
+import { ACCOUNT_DELETED_LOGIN_STATE, markLoginNotice } from "../../shared/lib/navigation/loginNotice";
 import { deleteUnconsentedAccount } from "../../shared/api/deleteUnconsentedAccount";
 import { supabase } from "../../shared/lib/supabase/client";
 import { clearPendingSignupConsent, readPendingSignupConsent, type PendingSignupConsent } from "./pendingSignupConsent";
@@ -169,8 +170,10 @@ export function useSignupConsent({
     // 계정은 이미 지워졌다. `scope: "local"`은 다른 기기의 세션은 건드리지 않고 이 기기의 세션을 정리한다.
     // supabase-js는 이때도 `POST /logout?scope=local`을 보낸다. 404·401·403은 오류로 보지 않고, 그 밖의 오류여도
     // 로컬 세션은 지운다(auth-js `_signOut`). 그래서 삭제된 계정의 토큰이라 서버가 거부해도 이 기기는 로그아웃된다.
+    markLoginNotice("account-deleted");
     await supabase.auth.signOut({ scope: "local" });
-    void navigate("/login", { replace: true });
+    // 로그인 화면이 "계정이 삭제됐어요"를 한 번 보인다(P2-2 — 개정본 "동의하지 않고 나가기"·만 14세 미만 삭제 모두).
+    void navigate("/login", { replace: true, state: ACCOUNT_DELETED_LOGIN_STATE });
   }, [navigate]);
 
   /** "동의하지 않고 나가기". 개정본이면 확인 팝업을 열고 `true`, 구버전이면 아무것도 하지 않고 `false`(화면이 로그아웃한다). */

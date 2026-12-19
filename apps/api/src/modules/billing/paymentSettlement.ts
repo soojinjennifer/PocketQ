@@ -93,6 +93,11 @@ export function createPaymentSettlement({ repo, ops, clock }: PaymentSettlementD
   async function usesFirstPaymentRule(order: PaymentOrderRecord): Promise<boolean> {
     if (order.kind === "initial") return true;
     if (order.kind === "renewal") return false;
+    // 탈퇴 회원(user_id null)의 주문은 회원으로 찾을 수 없으므로 구독 id로 읽는다.
+    if (order.userId === null) {
+      const byId = await ops.getSubscription(order.subscriptionId);
+      return byId?.status === "incomplete";
+    }
     const subscription = await repo.getInProgressSubscription(order.userId);
     return subscription?.id === order.subscriptionId && subscription.status === "incomplete";
   }
@@ -243,6 +248,8 @@ export function createPaymentSettlement({ repo, ops, clock }: PaymentSettlementD
     },
 
     async resultForPaidOrder(order) {
+      // 탈퇴 회원에게 돌려줄 결제 화면 결과는 없다(세션은 그대로 둔다).
+      if (order.userId === null) return null;
       const subscription = await repo.getInProgressSubscription(order.userId);
       if (!subscription || subscription.status === "incomplete" || !subscription.currentPeriodEnd) return null;
       const period = subscription.currentPeriodEnd;

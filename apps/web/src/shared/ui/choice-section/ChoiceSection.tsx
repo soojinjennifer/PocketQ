@@ -19,6 +19,8 @@ interface ChoiceSectionProps {
   action?: ReactNode;
   /** 제목 ref — 주면 제목이 프로그램 초점 대상(`tabIndex=-1`)이 된다(동작 뒤 버튼이 사라질 때 초점 복귀용). */
   headingRef?: Ref<HTMLHeadingElement>;
+  /** 버튼 ref — 실패 뒤 같은 버튼으로 초점을 되돌릴 때. */
+  actionRef?: Ref<HTMLButtonElement>;
 }
 
 /**
@@ -27,9 +29,24 @@ interface ChoiceSectionProps {
  * 구독 해지 두 선택지(BILL-8C, `features/billing` `CancelChoice`에서 승격)와 해외 서버 이용 동의 관리(정책 2026-12 P1b)가 함께 쓴다.
  * `status`·`action`·`headingRef`·`disabled`를 넘기지 않으면 승격 전 DOM 그대로다.
  */
-export function ChoiceSection({ title, lines, status, actionLabel, onSelect, busy = false, disabled = false, action, headingRef }: ChoiceSectionProps) {
+export function ChoiceSection({
+  title,
+  lines,
+  status,
+  actionLabel,
+  onSelect,
+  busy = false,
+  disabled = false,
+  action,
+  headingRef,
+  actionRef,
+}: ChoiceSectionProps) {
   const heading = (
-    <h3 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={headingRef ? `${HEADLINE} outline-none` : HEADLINE}>
+    <h3
+      ref={headingRef}
+      tabIndex={headingRef ? -1 : undefined}
+      className={headingRef ? `${HEADLINE} outline-none` : HEADLINE}
+    >
       {title}
     </h3>
   );
@@ -51,6 +68,7 @@ export function ChoiceSection({ title, lines, status, actionLabel, onSelect, bus
       {action ??
         (actionLabel && onSelect ? (
           <Button
+            ref={actionRef}
             variant="pill-glass"
             className={`${PILL_TOUCH} self-start`}
             disabled={busy || disabled}

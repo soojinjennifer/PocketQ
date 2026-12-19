@@ -113,6 +113,11 @@ export function createRenewalService(deps: RenewalServiceDeps): RenewalService {
   }
 
   async function renewOne(runtime: CheckoutRuntimeConfig, toss: TossClient, sub: ManagedSubscription): Promise<RenewalOutcome> {
+    // 탈퇴 회원(user_id null)의 구독은 청구하지 않는다(정책 2026-12 P1b). 주문도 만들지 않는다 — 운영자가 구독을 정리한다.
+    if (sub.userId === null) {
+      billingAlert("job_failed", { subscriptionId: sub.id, step: "renewal_withdrawn_member", detail: "renewal_withdrawn_member: 탈퇴 회원의 구독이 갱신 대상 — 청구하지 않음(구독 정리 필요)" });
+      return "skipped";
+    }
     if (!sub.currentPeriodEnd || !sub.billingAnchorDay) {
       billingAlert("period_mismatch", { subscriptionId: sub.id, detail: "갱신 대상인데 기간·기준일이 없음" });
       return "skipped";
@@ -247,7 +252,8 @@ export function createRenewalService(deps: RenewalServiceDeps): RenewalService {
         summary,
         items: rows.map((row) => ({
           subscription: maskForLog(row.subscriptionId),
-          user: maskForLog(row.userId),
+          // 탈퇴 회원은 회원 id가 없다(FK set null).
+          user: row.userId ? maskForLog(row.userId) : "withdrawn",
           nextBillingAt: row.nextBillingAt ? row.nextBillingAt.toISOString() : null,
           attemptAt: row.attemptAt ? row.attemptAt.toISOString() : null,
           currentPeriodEnd: row.currentPeriodEnd ? row.currentPeriodEnd.toISOString() : null,

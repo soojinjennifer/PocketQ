@@ -750,42 +750,52 @@ AI 라우트 7개(위 "이용 권한 게이트" 표)는 `authenticate` 바로 �
 
 ### GET `/api/account/overseas-storage-withdrawal/preview`
 
-로그인 필요. 해외 서버 저장(storage) 동의 철회 = 계정 삭제가 지금 가능한지와 삭제 전에 알려야 하는 남은 이용(약관 v1.2 제11조 3항). 타입 `OverseasStorageWithdrawalPreview`(`packages/shared-types`).
+로그인 필요, 요청 제한(`rateLimiter`). 해외 서버 저장(storage) 동의 철회 = 계정 삭제가 지금 가능한지, 막지 않는 안내, 삭제 전에 알려야 하는 남은 이용. 타입 `OverseasStorageWithdrawalPreview`(`packages/shared-types`).
 
 ```json
 {
-  "allowed": false,
-  "blocker": "credits_remaining",
-  "message": "남은 유료 크레딧이 있어요. 크레딧 환불을 먼저 요청한 뒤 다시 시도해 주세요.",
+  "allowed": true,
+  "blocker": null,
+  "message": "해외 서버 저장 동의를 철회하면 계정과 학습 기록이 모두 삭제되고 되돌릴 수 없어요.",
+  "notices": [
+    { "code": "refund_in_progress", "message": "진행 중인 환불이 있어요. 계정을 삭제해도 환불은 계속 처리돼요." },
+    { "code": "paid_credits_remaining", "message": "남은 유상 크레딧이 있어요. 계정을 삭제한 뒤에도 개인정보 보호책임자 이메일(soojin.jennifer@gmail.com)로 환불을 요청할 수 있어요." }
+  ],
   "remaining": { "paidCredits": 30, "bonusCredits": 5, "basicPeriodEnd": null }
 }
 ```
 
+오너 결정 2026-12-20(약관 v1.2 제11조 3항 "환불을 신청한 뒤 탈퇴할 수 있고, 환불을 받으려고 계정을 유지할 필요는 없다"): 환불 진행·남은 크레딧은 막지 않는다.
+
 | `blocker` | 조건(위에서부터 먼저 맞는 것) |
 |---|---|
-| `refund_in_progress` | 이 회원 주문의 `payment_refunds`가 `requested`·`unknown`·`failed` |
-| `toss_paid_period` | 토스 구독 `active`·`cancel_scheduled`·`past_due`이고 `current_period_end > now` |
+| `payment_in_progress` | `incomplete` 구독 + 그 구독의 `pending`·`unknown` 주문(첫 결제 처리 중) |
+| `toss_paid_period` | 토스 구독 `active`·`cancel_scheduled`·`past_due`이고 `current_period_end > now` → 구독 관리에서 해지·환불 먼저 |
 | `apple_subscription` | Apple 구독 `active`·`cancel_scheduled`이고 기간 남음(App Store 해지 후 기간 종료까지, D-3) |
-| `credits_remaining` | 유상(paid) 크레딧 잔액 > 0(무상·보너스는 막지 않고 `remaining`에만 표시) |
 | `null` | 허용(`allowed: true`) |
 
-- `remaining.paidCredits`·`bonusCredits`: 지금 쓸 수 있는 잔액(만료분 제외). `basicPeriodEnd`: 토스·Apple 이용 기간이 남아 있으면 그 끝(ISO), 없으면 null.
-- `refund_in_progress`를 막힘으로 두는 이유: 계정을 지우면 `payment_orders.user_id`·`subscriptions.user_id`가 null이 되는데(FK set null) 서버의 주문·구독 매퍼가 null `user_id`를 거부해 환불 재전송·대사·관리자 환불이 그 주문을 읽지 못한다.
-- 서버는 자동 해지·환불·빌링키 삭제를 하지 않는다(D-4 "환불 먼저, 그다음 삭제", D-5). 결제 상태를 읽지 못하면 `503 internal_unavailable`(fail-closed).
+| `notices[].code` | 조건 | 비고 |
+|---|---|---|
+| `refund_in_progress` | 이 회원 주문의 `payment_refunds`가 `requested`·`unknown`·`failed` | 탈퇴 뒤에도 정기 작업(재전송)·관리자 환불이 주문 id로 처리한다 |
+| `paid_credits_remaining` | 유상(paid) 크레딧 잔액 > 0 | 환불 요청 창구는 개인정보처리방침 v1.1 11번 보호책임자 이메일(크레딧 판매는 꺼져 있어 안내만) |
+
+- `notices`는 막힘과 관계없이 채운다(없으면 `[]`). `remaining.paidCredits`·`bonusCredits`: 지금 쓸 수 있는 잔액(만료분 제외). `basicPeriodEnd`: 토스·Apple 이용 기간이 남아 있으면 그 끝(ISO), 없으면 null.
+- 탈퇴 회원 행: 계정을 지우면 주문·구독·카드·결제 세션의 `user_id`가 null이 된다(FK set null). 서버 매퍼는 `userId: string | null`로 읽고, 환불 재전송·즉시 해지 환불 확인·관리자 환불·대사(세션 고착 정리 포함)·일일 토스 대사가 그대로 동작한다. 갱신은 탈퇴 회원 구독을 청구하지 않고 건너뛴다(`[billing-alert] job_failed` step `renewal_withdrawn_member`). 갱신 미리보기의 `user`는 `"withdrawn"`. 학생이 탈퇴한 보호자 동의 링크는 404.
+- 서버는 자동 해지·환불·빌링키 삭제를 하지 않는다(D-5). 결제 상태를 읽지 못하면 `503 internal_unavailable`(fail-closed).
 
 ### POST `/api/account/overseas-storage-withdrawal`
 
-로그인 필요. 본문 `{ "idempotencyKey": "<8~128자 [A-Za-z0-9_.:-]>" }`(`OverseasStorageWithdrawalRequest`).
+로그인 필요, 요청 제한. 본문 `{ "idempotencyKey": "<8~128자 [A-Za-z0-9_.:-]>" }`(`OverseasStorageWithdrawalRequest`).
 
-1. 막힘을 다시 검사 → 있으면 `409 withdrawal_blocked`, `details: { reason: <blocker> }`, `message`는 미리보기와 같은 문구. 아무것도 기록·삭제하지 않는다.
+1. 막힘을 다시 검사 → 있으면 `409 withdrawal_blocked`, `details: { reason: <blocker> }`, `message`는 미리보기와 같은 문구. 아무것도 기록·삭제하지 않는다. 환불 진행·남은 크레딧은 막지 않는다.
 2. `consent_events`에 storage·ai_processing `withdraw` 두 행(한 번에, 키 `storage-withdrawal:{uid}:{idempotencyKey}:{bundle}`, membership).
-3. `auth.admin.deleteUser` → `204`(본문 없음). 학습 기록은 cascade, 결제·크레딧 기록은 set null(법정 보관).
+3. `auth.admin.deleteUser` → `204`(본문 없음). 학습 기록은 cascade, 결제·환불·크레딧 기록은 set null(법정 보관).
 
 | 상태 | 코드 | 의미 |
 |---|---|---|
 | 204 | — | 철회 기록 + 계정 삭제 완료. 웹은 로컬 세션을 지우고 `/login`으로 |
 | 400 | `validation_error` | 키 형식 오류 |
-| 409 | `withdrawal_blocked` | 막힘(`details.reason`) |
+| 409 | `withdrawal_blocked` | 막힘(`details.reason`: `payment_in_progress`·`toss_paid_period`·`apple_subscription`) |
 | 503 | `internal_unavailable` | `consent_events` 테이블 없음 또는 결제 상태 확인 불가 — 지우지 않음 |
 | 500 | `internal_error` | 삭제 실패. 같은 키로 다시 보내면 기록은 건너뛰고 삭제만 다시 시도 |
 

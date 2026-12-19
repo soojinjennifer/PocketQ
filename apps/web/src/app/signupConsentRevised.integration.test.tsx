@@ -81,9 +81,10 @@ function emitAuthChange(event: AuthChangeEvent, session: Session | null) {
 }
 
 function startWith(session: Session | null) {
-  vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session }, error: null } as Awaited<
-    ReturnType<typeof supabase.auth.getSession>
-  >);
+  vi.mocked(supabase.auth.getSession).mockResolvedValue({
+    data: { session },
+    error: null,
+  } as Awaited<ReturnType<typeof supabase.auth.getSession>>);
 }
 
 function renderApp(initialEntries: string[]) {
@@ -99,7 +100,10 @@ function renderApp(initialEntries: string[]) {
 /** `updateUser`가 저장한 메타데이터를 세션에 합쳐 USER_UPDATED를 보낸다. */
 function saveMetadataInto(session: Session) {
   vi.mocked(supabase.auth.updateUser).mockImplementation((attributes) => {
-    const user = { ...session.user, user_metadata: { ...session.user.user_metadata, ...attributes.data } };
+    const user = {
+      ...session.user,
+      user_metadata: { ...session.user.user_metadata, ...attributes.data },
+    };
     const updated = { ...session, user };
     startWith(updated);
     emitAuthChange("USER_UPDATED", updated);
@@ -118,8 +122,23 @@ async function writeProblem(container: HTMLElement): Promise<void> {
     if (!found) throw new Error("canvas");
     return found;
   });
-  fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: "pen", clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 });
-  fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: "pen", clientX: 30, clientY: 40, pressure: 0.5, buttons: 1 });
+  fireEvent.pointerDown(canvas, {
+    pointerId: 1,
+    pointerType: "pen",
+    clientX: 10,
+    clientY: 10,
+    pressure: 0.5,
+    button: 0,
+    buttons: 1,
+  });
+  fireEvent.pointerMove(canvas, {
+    pointerId: 1,
+    pointerType: "pen",
+    clientX: 30,
+    clientY: 40,
+    pressure: 0.5,
+    buttons: 1,
+  });
   fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: "pen", clientX: 30, clientY: 40 });
 }
 
@@ -141,16 +160,33 @@ beforeEach(() => {
     data: { provider: "kakao", url: "https://kauth.kakao.com" },
     error: null,
   });
-  const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), translate: vi.fn(), drawImage: vi.fn(), fill: vi.fn(), fillStyle: "", globalCompositeOperation: "source-over" };
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ctx as unknown as CanvasRenderingContext2D);
-  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function toBlob(this: HTMLCanvasElement, callback: BlobCallback) {
+  const ctx = {
+    setTransform: vi.fn(),
+    clearRect: vi.fn(),
+    fillRect: vi.fn(),
+    translate: vi.fn(),
+    drawImage: vi.fn(),
+    fill: vi.fn(),
+    fillStyle: "",
+    globalCompositeOperation: "source-over",
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+    () => ctx as unknown as CanvasRenderingContext2D,
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function toBlob(
+    this: HTMLCanvasElement,
+    callback: BlobCallback,
+  ) {
     callback(new Blob(["x"], { type: "image/jpeg" }));
   });
-  vi.stubGlobal("ResizeObserver", class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
   Element.prototype.scrollIntoView = vi.fn();
 });
 
@@ -163,11 +199,17 @@ afterEach(() => {
 
 describe("개정본 가입 동의 — 라우터 통합", () => {
   it("OAuth 신규(개정본) → 게이트 S02 → AI 처리 거부로 시작 → 풀이 화면 인식 403 → 동의 팝업", async () => {
-    const session = createUnconsentedSession({ id: "new-kakao-user", user_metadata: { grade: "M2", nickname: "새싹" } });
+    const session = createUnconsentedSession({
+      id: "new-kakao-user",
+      user_metadata: { grade: "M2", nickname: "새싹" },
+    });
     startWith(session);
     saveMetadataInto(session);
     vi.mocked(recognizeProblem).mockRejectedValue(
-      new ApiError("overseas_consent_required", "동의가 필요해요", 403, { reason: "declined", bundle: "ai_processing" }),
+      new ApiError("overseas_consent_required", "동의가 필요해요", 403, {
+        reason: "declined",
+        bundle: "ai_processing",
+      }),
     );
 
     const { router, container } = renderApp(["/solve/pencilcanvas"]);
@@ -194,7 +236,9 @@ describe("개정본 가입 동의 — 라우터 통합", () => {
 
     await writeProblem(container);
     fireEvent.click(screen.getByRole("button", { name: "문제 인식하기" }));
-    expect(await screen.findByRole("alertdialog", { name: "해외 서버 이용 동의가 필요해요" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("alertdialog", { name: "해외 서버 이용 동의가 필요해요" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("문제를 인식하지 못했습니다")).toBeNull();
   });
 
@@ -220,12 +264,20 @@ describe("개정본 가입 동의 — 라우터 통합", () => {
     expect(deleteUnconsentedAccount).toHaveBeenCalledTimes(1);
     expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
     expect(supabase.auth.updateUser).not.toHaveBeenCalled();
+    // P2-2: 로그인 화면이 삭제 완료를 한 번 알린다.
+    const notice = await screen.findByRole("dialog", { name: "계정이 삭제됐어요" });
+    fireEvent.click(within(notice).getByRole("button", { name: "확인" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "계정이 삭제됐어요" })).toBeNull(),
+    );
   });
 
   it("/register 사전 동의 → 소셜 가입 → 복귀(새 계정) → 게이트 없이 사전 동의를 저장하고 학년 설정으로", async () => {
     startWith(null);
     const first = renderApp(["/register"]);
-    await waitFor(() => expect(screen.getByRole("button", { name: "카카오로 가입하기" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "카카오로 가입하기" })).toBeInTheDocument(),
+    );
     expect(screen.getByRole("button", { name: "카카오로 가입하기" })).toBeDisabled();
 
     fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
@@ -241,12 +293,17 @@ describe("개정본 가입 동의 — 라우터 통합", () => {
     // OAuth 왕복은 페이지를 새로 연다 — 같은 탭(sessionStorage 유지), 새 계정 세션, 서비스 루트.
     cleanup();
     vi.setSystemTime(new Date(CUTOVER.getTime() + 60_000));
-    const session = createUnconsentedSession({ id: "kakao-new", user_metadata: { nickname: "새싹" } });
+    const session = createUnconsentedSession({
+      id: "kakao-new",
+      user_metadata: { nickname: "새싹" },
+    });
     startWith(session);
     saveMetadataInto(session);
     const { router } = renderApp(["/"]);
 
-    expect(await screen.findByRole("heading", { name: "학년을 선택해 주세요" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "학년을 선택해 주세요" }),
+    ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/grade-setup");
     expect(screen.queryByRole("heading", { name: GATE_HEADING })).toBeNull();
     expect(supabase.auth.updateUser).toHaveBeenCalledTimes(1);
@@ -263,9 +320,18 @@ describe("개정본 가입 동의 — 라우터 통합", () => {
   it("사전 동의가 남아 있어도 이미 동의한 기존 회원(구버전)은 게이트도 저장도 없고, 사전 동의는 버린다", async () => {
     window.sessionStorage.setItem(
       PENDING_KEY,
-      JSON.stringify({ policyVersion: "2026-12-30", agreedAt: CUTOVER.toISOString(), overseasAi: "decline" }),
+      JSON.stringify({
+        policyVersion: "2026-12-30",
+        agreedAt: CUTOVER.toISOString(),
+        overseasAi: "decline",
+      }),
     );
-    startWith(createPreRevisionSession({ id: "old-user", user_metadata: { grade: "M2", nickname: "새싹" } }));
+    startWith(
+      createPreRevisionSession({
+        id: "old-user",
+        user_metadata: { grade: "M2", nickname: "새싹" },
+      }),
+    );
 
     renderApp(["/solve/pencilcanvas"]);
     expect(await screen.findByRole("button", { name: "문제 인식하기" })).toBeInTheDocument();
@@ -277,7 +343,11 @@ describe("개정본 가입 동의 — 라우터 통합", () => {
   it("개정본 동의 회원(S02 메타 있음)도 게이트가 없다", async () => {
     startWith(
       createFakeSession({
-        user_metadata: { grade: "M2", overseas_storage_agreed_at: CUTOVER.toISOString(), overseas_ai_processing: "agree" },
+        user_metadata: {
+          grade: "M2",
+          overseas_storage_agreed_at: CUTOVER.toISOString(),
+          overseas_ai_processing: "agree",
+        },
       }),
     );
     renderApp(["/solve/pencilcanvas"]);
@@ -293,7 +363,9 @@ describe("시행 경계 — 라우터 통합", () => {
 
     const { router } = renderApp(["/mypage"]);
     await screen.findByRole("heading", { name: GATE_HEADING });
-    expect(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "개인정보 국외 이전 동의" })).toBeNull();
     expect(screen.getAllByRole("checkbox")).toHaveLength(2);
 

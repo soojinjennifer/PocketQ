@@ -423,3 +423,58 @@ describe("회차별 첫 유료 이용 기록(정책 §2.1)", () => {
     expect(order().firstPaidUseAt).toEqual(kst("2027-01-16T10:00"));
   });
 });
+
+describe("정책 2026-12 P1b — 환불 신청 뒤 탈퇴(약관 v1.2 제11조 3항)", () => {
+  it("미확정 환불이 있어도 철회(=계정 삭제)할 수 있고, 다음 tick이 회원 없이 환불을 끝낸다", async () => {
+    const { createApp } = await import("../../app");
+    const { FakeLLMAdapter } = await import("../../infrastructure/ai/fake-adapter");
+    const { FakeConsentRepository } = await import("../../test-support/fakeConsentRepository");
+    const { createOverseasStorageWithdrawalService } = await import("../account/overseasStorageWithdrawalService");
+
+    await subscribe();
+    h.setNow(kst("2027-01-17T09:00"));
+    h.toss.queueCancel({ type: "server_error" });
+    expect((await cancelImmediate("ir-key-withdraw1")).body).toMatchObject({ refundStatus: "processing" });
+    const [refund] = h.store.refunds();
+    expect(refund?.status).toBe("unknown");
+
+    // 결제 상태는 메모리 저장소에서 읽는다(운영 리더와 같은 규칙: 회원 주문의 requested·unknown·failed 환불).
+    const unsettled = (userId: string) => {
+      const mine = new Set(h.store.orders().filter((o) => o.userId === userId).map((o) => o.id));
+      return h.store.refunds().some((r) => mine.has(r.paymentOrderId) && ["requested", "unknown", "failed"].includes(r.status));
+    };
+    const deleteUser = vi.fn((userId: string) => {
+      h.store.deleteUser(userId);
+      return Promise.resolve();
+    });
+    const storageWithdrawal = createOverseasStorageWithdrawalService({
+      reader: {
+        hasUnsettledRefund: (userId) => Promise.resolve(unsettled(userId)),
+        latestSubscription: async (userId) => {
+          const s = await h.store.opsRepo.getLatestSubscription(userId);
+          return s ? { id: s.id, provider: s.provider, status: s.status, currentPeriodEnd: s.currentPeriodEnd } : null;
+        },
+        inflightOrderSubscriptionId: async (userId) => (await h.store.repo.findInflightOrder(userId))?.subscriptionId ?? null,
+        creditBalances: () => Promise.resolve({ paid: 0, bonus: 0 }),
+      },
+      consent: new FakeConsentRepository(h.now),
+      deleteUser,
+      clock: h.now,
+    });
+    const app = createApp(new FakeLLMAdapter(), undefined, { billing: h.deps, account: { storageWithdrawal } });
+
+    const preview = await request(app).get("/api/account/overseas-storage-withdrawal/preview").set(auth());
+    expect(preview.body).toMatchObject({ allowed: true, blocker: null, notices: [{ code: "refund_in_progress" }] });
+    const withdrawn = await request(app).post("/api/account/overseas-storage-withdrawal").set(auth()).send({ idempotencyKey: "withdraw-ir-0001" });
+    expect(withdrawn.status).toBe(204);
+    expect(deleteUser).toHaveBeenCalledWith(ADULT);
+    expect(h.store.orders().every((o) => o.userId === null)).toBe(true);
+
+    h.setNow(kst("2027-01-17T09:15"));
+    const tick = await request(h.app).post("/internal/billing/tick").set("Authorization", `Bearer ${TEST_CRON_SECRET}`);
+    expect(tick.status).toBe(200);
+    expect(h.store.refunds()[0]).toMatchObject({ status: "done", amount: 27000, idempotencyKey: refund?.idempotencyKey });
+    expect(h.store.orders()[0]).toMatchObject({ status: "canceled", canceledAmount: 27000, userId: null });
+    expect(consoleOutput.join("\n")).not.toContain("job_failed");
+  });
+});

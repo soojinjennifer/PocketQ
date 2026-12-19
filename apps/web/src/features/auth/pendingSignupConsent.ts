@@ -68,7 +68,9 @@ export function readPendingSignupConsent(now: Date = new Date()): PendingSignupC
   }
   const policyVersion = isRecord(parsed) ? parsed["policyVersion"] : undefined;
   const agreedAt = isRecord(parsed) ? parsed["agreedAt"] : undefined;
-  const overseasAi = OVERSEAS_AI_CHOICES.find((choice) => isRecord(parsed) && choice === parsed["overseasAi"]);
+  const overseasAi = OVERSEAS_AI_CHOICES.find(
+    (choice) => isRecord(parsed) && choice === parsed["overseasAi"],
+  );
   const agreedMs = typeof agreedAt === "string" ? Date.parse(agreedAt) : Number.NaN;
   const valid =
     typeof policyVersion === "string" &&

@@ -7,6 +7,12 @@ import { supabase } from "../shared/lib/supabase/client";
 import { createFakeSession, type AuthStateListener } from "../test/supabaseTestUtils";
 import { routeConfig } from "./routes";
 
+// 동의 API는 네트워크 없이 — `/consent/overseas`는 기록 없음(두 묶음 모두 고를 수 있음).
+vi.mock("../shared/api/consents", () => ({
+  fetchMyConsents: vi.fn(() => Promise.resolve({ items: [] })),
+  recordConsents: vi.fn(),
+  requestSignupConsentSync: vi.fn(() => Promise.resolve()),
+}));
 vi.mock("../shared/lib/supabase/client", () => ({
   supabase: {
     auth: {
@@ -290,7 +296,8 @@ describe("라우팅", () => {
     });
     renderApp(["/consent/overseas"]);
     expect(await screen.findByRole("heading", { level: 1, name: "해외 서버 이용 동의" })).toBeInTheDocument();
-    for (const checkbox of screen.getAllByRole("checkbox")) expect(checkbox).not.toBeChecked();
+    // 동의 상태를 읽은 뒤(Spinner 다음) 고를 묶음이 나온다.
+    for (const checkbox of await screen.findAllByRole("checkbox")) expect(checkbox).not.toBeChecked();
   });
 
   it("존재하지 않는 URL은 NotFoundPage를 표시한다", () => {

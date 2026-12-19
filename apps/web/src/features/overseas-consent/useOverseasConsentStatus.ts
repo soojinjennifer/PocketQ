@@ -4,9 +4,7 @@ import { supabase } from "../../shared/lib/supabase/client";
 import { deriveOverseasConsentStatus, type OverseasConsentStatus } from "./overseasConsentStatus";
 
 export type OverseasConsentStatusState =
-  | { kind: "loading" }
-  | { kind: "error" }
-  | { kind: "ready"; status: OverseasConsentStatus };
+  { kind: "loading" } | { kind: "error" } | { kind: "ready"; status: OverseasConsentStatus };
 
 /**
  * 해외 서버 이용 동의 상태(설정 행·관리 화면). 마운트 시 `GET /api/consents/me`와 이 기기 세션의 가입 메타데이터를 읽는다.
@@ -18,9 +16,15 @@ export function useOverseasConsentStatus() {
 
   const load = useCallback(async (request: number) => {
     try {
-      const [{ items }, { data }] = await Promise.all([fetchMyConsents(), supabase.auth.getSession()]);
+      const [{ items }, { data }] = await Promise.all([
+        fetchMyConsents(),
+        supabase.auth.getSession(),
+      ]);
       if (request === requestRef.current) {
-        setState({ kind: "ready", status: deriveOverseasConsentStatus(items, data.session?.user.user_metadata) });
+        setState({
+          kind: "ready",
+          status: deriveOverseasConsentStatus(items, data.session?.user.user_metadata),
+        });
       }
     } catch {
       if (request === requestRef.current) setState({ kind: "error" });

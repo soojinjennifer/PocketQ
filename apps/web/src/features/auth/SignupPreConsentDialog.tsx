@@ -9,7 +9,6 @@ import { ConsentChecklist } from "./ConsentChecklist";
 import { REGISTER_UNDER_AGE_DIALOG_COPY, SIGNUP_PRE_CONSENT_COPY } from "./consentGateCopy";
 import type { SignupPreConsent } from "./useSignupPreConsent";
 
-
 /** 이메일 로그인·가입 화면(랜딩은 라우터가 없어 일반 링크). */
 const LOGIN_HREF = "/login";
 
@@ -41,7 +40,12 @@ export function SignupPreConsentDialog({ preConsent }: { preConsent: SignupPreCo
 
   const busy = preConsent.isStarting;
   return (
-    <PanelDialog title={copy.title} describedBy={descriptionId} onClose={preConsent.close} closeDisabled={busy}>
+    <PanelDialog
+      title={copy.title}
+      describedBy={descriptionId}
+      onClose={preConsent.close}
+      closeDisabled={busy}
+    >
       <p id={descriptionId} className={SCREEN_DESCRIPTION_STYLE}>
         {copy.description}
       </p>

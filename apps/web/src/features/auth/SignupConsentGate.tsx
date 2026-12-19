@@ -64,11 +64,31 @@ export function SignupConsentGate({ currentMetadata, onConsented }: SignupConsen
   const copy = CONSENT_GATE_COPY;
   const hintId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const declineRef = useRef<HTMLButtonElement>(null);
+  const deletingRef = useRef<HTMLDivElement>(null);
+  const wasDeletingRef = useRef(false);
 
   // A-1: 경로 이동 없이 내용이 바뀌므로, 스크린리더가 화면 전환을 알 수 있게 제목으로 포커스를 옮긴다.
   useEffect(() => {
     headingRef.current?.focus();
   }, [applyingPending]);
+
+  // P3-1: 삭제가 시작되면 버튼이 모두 비활성이 되어 초점을 잃는다 — 진행 표시(`tabIndex=-1`)로 옮기고,
+  // 실패해 다시 고를 수 있게 되면 "동의하지 않고 나가기"로 되돌린다(오류 문구는 `role=alert`가 읽는다).
+  // 확인 팝업이 닫힌 같은 커밋에는 배경이 아직 `inert`라(ModalScope가 다음 렌더에서 푼다) 한 틱 뒤에 옮긴다.
+  // 만 14세 미만 삭제는 팝업이 열린 채 진행되고 실패하면 팝업이 닫히며 ModalScope가 선택지로 초점을 돌려준다 — 그 경로는 건드리지 않는다.
+  const deletingWithoutDialog = isDeleting && dialog === "none";
+  useEffect(() => {
+    const target = deletingWithoutDialog
+      ? deletingRef.current
+      : wasDeletingRef.current && !isDeleting
+        ? declineRef.current
+        : null;
+    wasDeletingRef.current = deletingWithoutDialog || (wasDeletingRef.current && isDeleting);
+    if (!target) return;
+    const timer = window.setTimeout(() => target.focus());
+    return () => window.clearTimeout(timer);
+  }, [deletingWithoutDialog, isDeleting]);
 
   const overlay =
     dialog === "under-age" ? (
@@ -141,6 +161,7 @@ export function SignupConsentGate({ currentMetadata, onConsented }: SignupConsen
 
           <div className="flex justify-center">
             <button
+              ref={declineRef}
               type="button"
               className={SECONDARY_LINK_STYLE}
               disabled={isBusy}
@@ -152,8 +173,8 @@ export function SignupConsentGate({ currentMetadata, onConsented }: SignupConsen
             </button>
           </div>
 
-          {isDeleting && dialog === "none" ? (
-            <div className="flex justify-center">
+          {deletingWithoutDialog ? (
+            <div ref={deletingRef} tabIndex={-1} className="flex justify-center outline-none">
               <Spinner label={DECLINE_CONFIRM_DIALOG_COPY.deleting} />
             </div>
           ) : null}

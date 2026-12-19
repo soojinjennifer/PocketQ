@@ -18,7 +18,13 @@ export interface OverseasTransferTableRow {
 
 export const OVERSEAS_TRANSFER_TABLE_CAPTION = "개인정보 국외 이전 내용";
 
-export const OVERSEAS_TRANSFER_TABLE_HEADERS = ["이전받는 자 (연락처)", "국가", "이전 항목", "시기·방법", "목적·보유 기간"] as const;
+export const OVERSEAS_TRANSFER_TABLE_HEADERS = [
+  "이전받는 자 (연락처)",
+  "국가",
+  "이전 항목",
+  "시기·방법",
+  "목적·보유 기간",
+] as const;
 
 export const OVERSEAS_TRANSFER_TABLE_ROWS: readonly OverseasTransferTableRow[] = [
   {
@@ -51,17 +57,22 @@ export interface OverseasConsentRowCopy {
   refusal: string;
 }
 
-
-export const OVERSEAS_CONSENT_ROW_BY_BUNDLE: Record<OverseasTransferBundle, OverseasConsentRowCopy> = {
+export const OVERSEAS_CONSENT_ROW_BY_BUNDLE: Record<
+  OverseasTransferBundle,
+  OverseasConsentRowCopy
+> = {
   storage: {
     key: "storage",
     label: "계정·학습 기록 저장과 서버 운영(Supabase, Render)을 위한 국외 이전에 동의합니다",
-    refusal: "동의하지 않으면 계정을 만들거나 학습 기능을 이용할 수 없어요. 로그인하지 않고 볼 수 있는 안내 화면은 계속 볼 수 있어요.",
+    refusal:
+      "동의하지 않으면 계정을 만들거나 학습 기능을 이용할 수 없어요. 로그인하지 않고 볼 수 있는 안내 화면은 계속 볼 수 있어요.",
   },
   ai_processing: {
     key: "ai_processing",
-    label: "AI 풀이 요청 처리(Mondrian AI(Runyour)를 통해 OpenAI가 처리)를 위한 국외 이전에 동의합니다",
-    refusal: "동의하지 않으면 문제 인식과 AI 풀이·진단·질문 기능을 이용할 수 없어요. 저장된 학습 기록은 볼 수 있어요.",
+    label:
+      "AI 풀이 요청 처리(Mondrian AI(Runyour)를 통해 OpenAI가 처리)를 위한 국외 이전에 동의합니다",
+    refusal:
+      "동의하지 않으면 문제 인식과 AI 풀이·진단·질문 기능을 이용할 수 없어요. 저장된 학습 기록은 볼 수 있어요.",
   },
 };
 

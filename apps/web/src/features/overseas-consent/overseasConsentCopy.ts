@@ -23,5 +23,11 @@ export const OVERSEAS_CONSENT_COPY = {
   saveFailed: "동의 내용을 저장하지 못했어요. 다시 시도해 주세요.",
   savedTitle: "동의 내용을 저장했어요",
   savedDescription: "선택한 항목의 동의가 기록됐어요.",
-  backToMyPage: "마이페이지로",
+  /** 결과 버튼·"나중에"가 돌아가는 화면 이름(`readOverseasConsentReturn`). */
+  backTo: (label: string) => `${label} 화면으로`,
+  loading: "동의 상태를 확인하는 중",
+  alreadyAgreedHeading: "이미 동의한 항목",
+  alreadyAgreedBadge: "동의함",
+  allAgreedTitle: "모든 항목에 이미 동의했어요",
+  allAgreedDescription: "동의를 바꾸려면 마이페이지 › 설정 › 해외 서버 이용 동의에서 철회할 수 있어요.",
 } as const;

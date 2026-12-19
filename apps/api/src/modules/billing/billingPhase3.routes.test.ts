@@ -118,6 +118,28 @@ async function status(token = "tok-adult") {
   return request(h.app).get("/api/billing/status").set(auth(token));
 }
 
+describe("정책 2026-12 P1b — 탈퇴 회원(user_id null) 행이 정기 작업을 멈추지 않는다", () => {
+  it("갱신 대상이어도 청구하지 않고 건너뜀 + 운영 알림, tick 200 / 갱신 미리보기는 user withdrawn", async () => {
+    await subscribe();
+    // 결제 세션 고착 정리 대상도 함께 남긴다(세션 user_id도 null이 된다).
+    const session = h.store.sessions()[0];
+    if (session) h.store.patchSession(session.id, { status: "confirming", updatedAt: kst("2027-01-15T14:00") });
+    h.store.deleteUser(ADULT);
+    h.setNow(kst("2027-02-15T03:00"));
+    const due = await tick();
+    expect(due.status).toBe(200);
+    expect(due.body.renewals).toMatchObject({ due: 1, charged: 0, skipped: 1 });
+    expect(h.toss.actualCharges).toBe(1);
+    expect(h.store.orders()).toHaveLength(1);
+    expect(consoleOutput.some((line) => line.includes("renewal_withdrawn_member"))).toBe(true);
+    const preview = await request(h.app)
+      .get("/internal/billing/renewal-preview?from=2027-02-14&to=2027-02-16")
+      .set("Authorization", `Bearer ${TEST_CRON_SECRET}`);
+    expect(preview.status).toBe(200);
+    expect(JSON.stringify(preview.body)).toContain('"user":"withdrawn"');
+  });
+});
+
 describe("① 다음 달 갱신 — 03:00 전 청구 0, 03:00 청구 1, 기간 연속", () => {
   it("1/15 14:00 구독 → 2/15 02:59 tick 0회 → 03:00 tick 1회 → 같은 날 재실행 0회", async () => {
     await subscribe();
@@ -288,6 +310,40 @@ describe("⑤ past_due 재결제 성공 → 기준일 유지·기간 연속(G2 �
     expect(samePeriod.map((o) => `${o.kind}:${o.status}`).sort()).toEqual(["renewal:failed", "retry:paid"]);
     expect(h.toss.actualCharges).toBe(2);
     // 기간이 끝난 뒤 past_due 재결제는 409(새로 구독)
+  });
+
+  it("정책 2026-12 P1b(QA LOW 6): 동의와 함께 보낸 past_due 재결제는 consent_events paid_subscription 1건(step retry_past_due), IP·UA 저장 0", async () => {
+    await subscribe();
+    expect(h.consent.events).toHaveLength(1);
+    h.setNow(kst("2027-02-15T03:00"));
+    h.toss.queueCharge({ type: "decline" });
+    await tick();
+    expect(sub().status).toBe("past_due");
+    h.setNow(kst("2027-02-15T10:00"));
+    const retried = await request(h.app)
+      .post("/api/billing/retry")
+      .set(auth("tok-adult"))
+      .set("User-Agent", "SecretBrowser/9.9")
+      .send({ agreeRecurring: true, agreeTermsRefund: true });
+    expect(retried.body.outcome).toBe("succeeded");
+    const consents = h.store.consents();
+    expect(consents).toHaveLength(2);
+    expect(consents.every((c) => c.ip === null && c.userAgent === null)).toBe(true);
+    const last = consents[consents.length - 1];
+    expect(h.consent.events.map((e) => [e.consentType, e.subjectUserId, e.idempotencyKey])).toEqual(
+      consents.map((c) => ["paid_subscription", ADULT, `paid:${c.id}`]),
+    );
+    expect(h.consent.events[1]?.scope).toEqual({ subscriptionConsentId: last?.id, shownAmount: 27000, interval: "month", provider: "toss" });
+
+    // 기록 실패해도 재결제는 진행하고 step으로 경로를 남긴다.
+    h.setNow(kst("2027-03-15T03:00"));
+    h.toss.queueCharge({ type: "decline" });
+    await tick();
+    h.setNow(kst("2027-03-15T10:00"));
+    vi.spyOn(h.consent, "insertEvents").mockRejectedValueOnce(new Error("db down"));
+    const again = await request(h.app).post("/api/billing/retry").set(auth("tok-adult")).send({ agreeRecurring: true, agreeTermsRefund: true });
+    expect(again.body.outcome).toBe("succeeded");
+    expect(consoleOutput.some((line) => line.includes("consent_record_failed") && line.includes("retry_past_due"))).toBe(true);
   });
 
   it("past_due인데 기간이 끝났으면 재결제 대신 만료(지연 만료) → 409 conflict", async () => {
@@ -758,6 +814,30 @@ describe("⑫ 관리자 수동 환불(DQ-6)", () => {
     const payments = await request(h.app).get("/api/billing/payments").set(auth("tok-adult"));
     expect(payments.body.items[0]).toMatchObject({ status: "refunded", statusLabel: "환불" });
     expect(consoleOutput.join("\n")).toContain("[billing-admin]");
+  });
+
+  it("정책 2026-12 P1b: 회원 탈퇴(user_id null) 뒤에도 관리자 환불이 주문을 찾아 끝까지 처리한다", async () => {
+    await subscribe();
+    const orderId = h.store.orders()[0]?.orderId ?? "";
+    h.store.deleteUser(ADULT);
+    expect(h.store.orders()[0]?.userId).toBeNull();
+    expect(h.store.subscriptions()[0]?.userId).toBeNull();
+    const res = await refund({ orderId, reason: "탈퇴 후 환불 요청", entitlementAction: "revoke_now", idempotencyKey: "refund-key-del1" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "done", canceledAmount: 27000, orderStatus: "canceled", subscriptionStatus: "refunded" });
+    expect(h.toss.actualCancels).toBe(1);
+
+    // 응답 유실 → 다음 tick이 같은 키로 확정(재전송 경로도 회원 없이 동작)
+    await subscribe("tok-apple");
+    const otherOrder = h.store.orders().find((o) => o.userId === USERS["tok-apple"]);
+    h.store.deleteUser(USERS["tok-apple"] ?? "");
+    h.toss.queueCancel({ type: "timeout_before_cancel" });
+    const lost = await refund({ orderId: otherOrder?.orderId ?? "", reason: "탈퇴 후 환불", entitlementAction: "revoke_now", idempotencyKey: "refund-key-del2" });
+    expect(lost.body.status).toBe("unknown");
+    h.setNow(new Date(h.now().getTime() + 15 * 60_000));
+    expect((await tick()).status).toBe(200);
+    expect(h.store.refunds().find((r) => r.idempotencyKey === "refund-key-del2")).toMatchObject({ status: "done" });
+    expect(consoleOutput.join("\n")).not.toMatch(/payment_orders\.user_id|subscriptions\.user_id/);
   });
 
   it("부분 환불 → keep_until_period_end(해지 예약), 초과 409, 진행 중 409", async () => {

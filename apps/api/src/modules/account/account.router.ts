@@ -107,6 +107,7 @@ function handle(work: (req: Request, res: Response) => Promise<void>) {
  * - `GET /api/account/overseas-storage-withdrawal/preview`: 해외 서버 저장 동의 철회 가능 여부 `200 OverseasStorageWithdrawalPreview`
  * - `POST /api/account/overseas-storage-withdrawal` `{ idempotencyKey }`: 철회 기록 후 계정 삭제 `204` /
  *   막힘 `409 withdrawal_blocked { reason }` / 동의 저장소·결제 상태 확인 불가 `503` / 삭제 실패 `500`
+ *   (두 경로 모두 요청 제한 `rateLimiter`)
  */
 export function createAccountRouter(deps: AccountRouterDeps = createDefaultAccountDeps()): Router {
   const router = Router();
@@ -118,6 +119,7 @@ export function createAccountRouter(deps: AccountRouterDeps = createDefaultAccou
   router.get(
     "/account/overseas-storage-withdrawal/preview",
     authenticate,
+    rateLimiter,
     handle(async (req, res) => {
       res.status(200).json(await deps.storageWithdrawal.preview(requireUserId(req)));
     }),

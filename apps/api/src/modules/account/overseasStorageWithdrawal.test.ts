@@ -16,9 +16,11 @@ vi.mock("@supabase/supabase-js", () => ({
 const { createApp } = await import("../../app");
 const { FakeLLMAdapter } = await import("../../infrastructure/ai/fake-adapter");
 const { createAccountWithdrawalReader } = await import("../../infrastructure/persistence/accountWithdrawalRepository");
-const { createOverseasStorageWithdrawalService, WITHDRAWAL_MESSAGES } = await import("./overseasStorageWithdrawalService");
+const { createOverseasStorageWithdrawalService, PRIVACY_OFFICER_EMAIL, WITHDRAWAL_MESSAGES, WITHDRAWAL_NOTICE_MESSAGES } = await import("./overseasStorageWithdrawalService");
 
-const USER = "withdraw-user-1";
+// 요청 제한(rateLimiter)은 사용자별 전역 카운터라 테스트마다 다른 회원으로 부른다.
+let userSeq = 0;
+let USER = "withdraw-user-0";
 const AUTH = { Authorization: "Bearer valid-token" };
 const NOW = new Date("2027-01-10T03:00:00.000Z");
 const LATER = new Date("2027-02-01T00:00:00.000Z");
@@ -27,6 +29,8 @@ const EARLIER = new Date("2027-01-01T00:00:00.000Z");
 interface ReaderState {
   refund: boolean;
   sub: WithdrawalSubscriptionSnapshot | null;
+  /** 처리 중 주문이 걸린 구독 id. */
+  inflight: string | null;
   paid: number;
   bonus: number;
   fail: boolean;
@@ -37,12 +41,13 @@ function fakeReader(state: ReaderState): AccountWithdrawalReader {
   return {
     hasUnsettledRefund: () => guard(state.refund),
     latestSubscription: () => guard(state.sub),
+    inflightOrderSubscriptionId: () => guard(state.inflight),
     creditBalances: () => guard({ paid: state.paid, bonus: state.bonus }),
   };
 }
 
 function world(overrides: Partial<ReaderState> = {}) {
-  const state: ReaderState = { refund: false, sub: null, paid: 0, bonus: 0, fail: false, ...overrides };
+  const state: ReaderState = { refund: false, sub: null, inflight: null, paid: 0, bonus: 0, fail: false, ...overrides };
   const consent = new FakeConsentRepository(() => NOW);
   const deleteUser = vi.fn<(userId: string) => Promise<void>>(() => Promise.resolve());
   const service = createOverseasStorageWithdrawalService({ reader: fakeReader(state), consent, deleteUser, clock: () => NOW });
@@ -50,10 +55,18 @@ function world(overrides: Partial<ReaderState> = {}) {
   return { state, consent, deleteUser, service, app };
 }
 
-const toss = (status: WithdrawalSubscriptionSnapshot["status"], end: Date | null): WithdrawalSubscriptionSnapshot => ({ provider: "toss", status, currentPeriodEnd: end });
-const apple = (status: WithdrawalSubscriptionSnapshot["status"], end: Date | null): WithdrawalSubscriptionSnapshot => ({ provider: "apple", status, currentPeriodEnd: end });
+const toss = (status: WithdrawalSubscriptionSnapshot["status"], end: Date | null): WithdrawalSubscriptionSnapshot => ({ id: "sub-toss", provider: "toss", status, currentPeriodEnd: end });
+const apple = (status: WithdrawalSubscriptionSnapshot["status"], end: Date | null): WithdrawalSubscriptionSnapshot => ({ id: "sub-apple", provider: "apple", status, currentPeriodEnd: end });
+const NOTICE = {
+  refund: { code: "refund_in_progress", message: WITHDRAWAL_NOTICE_MESSAGES.refund_in_progress },
+  credits: { code: "paid_credits_remaining", message: WITHDRAWAL_NOTICE_MESSAGES.paid_credits_remaining },
+} as const;
+type Expected = { paidCredits: number; bonusCredits: number; basicPeriodEnd: string | null };
+const NONE: Expected = { paidCredits: 0, bonusCredits: 0, basicPeriodEnd: null };
 
 beforeEach(() => {
+  userSeq += 1;
+  USER = `withdraw-user-${userSeq}`;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   getUserMock.mockReset();
   getUserMock.mockResolvedValue({ data: { user: { id: USER, user_metadata: { grade: "M2" } } }, error: null });
@@ -63,22 +76,28 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("preview — 막힘 4종·허용·남은 이용", () => {
-  const cases: [string, Partial<ReaderState>, string | null, { paidCredits: number; bonusCredits: number; basicPeriodEnd: string | null }][] = [
-    ["환불 진행(requested·unknown·failed)", { refund: true, sub: toss("active", LATER) }, "refund_in_progress", { paidCredits: 0, bonusCredits: 0, basicPeriodEnd: LATER.toISOString() }],
-    ["토스 active 기간 남음", { sub: toss("active", LATER) }, "toss_paid_period", { paidCredits: 0, bonusCredits: 0, basicPeriodEnd: LATER.toISOString() }],
-    ["토스 cancel_scheduled 기간 남음", { sub: toss("cancel_scheduled", LATER) }, "toss_paid_period", { paidCredits: 0, bonusCredits: 0, basicPeriodEnd: LATER.toISOString() }],
-    ["토스 past_due 기간 남음", { sub: toss("past_due", LATER) }, "toss_paid_period", { paidCredits: 0, bonusCredits: 0, basicPeriodEnd: LATER.toISOString() }],
-    ["Apple active 기간 남음", { sub: apple("active", LATER) }, "apple_subscription", { paidCredits: 0, bonusCredits: 0, basicPeriodEnd: LATER.toISOString() }],
-    ["Apple cancel_scheduled 기간 남음", { sub: apple("cancel_scheduled", LATER) }, "apple_subscription", { paidCredits: 0, bonusCredits: 0, basicPeriodEnd: LATER.toISOString() }],
-    ["유상 크레딧 남음", { paid: 30, bonus: 5 }, "credits_remaining", { paidCredits: 30, bonusCredits: 5, basicPeriodEnd: null }],
-    ["무상(보너스) 크레딧만 → 허용(안내만)", { bonus: 7 }, null, { paidCredits: 0, bonusCredits: 7, basicPeriodEnd: null }],
-    ["토스 기간 끝남 → 허용", { sub: toss("active", EARLIER) }, null, { paidCredits: 0, bonusCredits: 0, basicPeriodEnd: null }],
-    ["토스 expired·refunded → 허용", { sub: toss("refunded", LATER) }, null, { paidCredits: 0, bonusCredits: 0, basicPeriodEnd: null }],
-    ["Apple past_due → 허용", { sub: apple("past_due", LATER) }, null, { paidCredits: 0, bonusCredits: 0, basicPeriodEnd: null }],
-    ["결제 기록 없음 → 허용", {}, null, { paidCredits: 0, bonusCredits: 0, basicPeriodEnd: null }],
+describe("preview — 막힘 3종·안내·남은 이용(약관 v1.2 제11조 3항)", () => {
+  const LATER_ISO = LATER.toISOString();
+  const cases: [string, Partial<ReaderState>, string | null, readonly { code: string; message: string }[], Expected][] = [
+    ["토스 active 기간 남음", { sub: toss("active", LATER) }, "toss_paid_period", [], { ...NONE, basicPeriodEnd: LATER_ISO }],
+    ["토스 cancel_scheduled 기간 남음", { sub: toss("cancel_scheduled", LATER) }, "toss_paid_period", [], { ...NONE, basicPeriodEnd: LATER_ISO }],
+    ["토스 past_due 기간 남음", { sub: toss("past_due", LATER) }, "toss_paid_period", [], { ...NONE, basicPeriodEnd: LATER_ISO }],
+    ["Apple active 기간 남음", { sub: apple("active", LATER) }, "apple_subscription", [], { ...NONE, basicPeriodEnd: LATER_ISO }],
+    ["Apple cancel_scheduled 기간 남음", { sub: apple("cancel_scheduled", LATER) }, "apple_subscription", [], { ...NONE, basicPeriodEnd: LATER_ISO }],
+    ["첫 결제 처리 중(incomplete + 그 구독의 pending·unknown 주문)", { sub: toss("incomplete", null), inflight: "sub-toss" }, "payment_in_progress", [], NONE],
+    ["incomplete지만 처리 중 주문 없음 → 허용", { sub: toss("incomplete", null) }, null, [], NONE],
+    ["다른 구독의 처리 중 주문 → 첫 결제 막힘 아님", { sub: toss("incomplete", null), inflight: "sub-other" }, null, [], NONE],
+    ["환불 진행 → 허용 + 안내", { refund: true }, null, [NOTICE.refund], NONE],
+    ["환불 진행 + 토스 기간 남음 → 기간이 막힘, 환불은 안내", { refund: true, sub: toss("active", LATER) }, "toss_paid_period", [NOTICE.refund], { ...NONE, basicPeriodEnd: LATER_ISO }],
+    ["유상 크레딧 남음 → 허용 + 안내", { paid: 30, bonus: 5 }, null, [NOTICE.credits], { paidCredits: 30, bonusCredits: 5, basicPeriodEnd: null }],
+    ["환불 진행 + 유상 크레딧 → 안내 두 개", { refund: true, paid: 1 }, null, [NOTICE.refund, NOTICE.credits], { ...NONE, paidCredits: 1 }],
+    ["무상(보너스) 크레딧만 → 허용, 안내 없음", { bonus: 7 }, null, [], { ...NONE, bonusCredits: 7 }],
+    ["토스 기간 끝남 → 허용", { sub: toss("active", EARLIER) }, null, [], NONE],
+    ["토스 refunded → 허용", { sub: toss("refunded", LATER) }, null, [], NONE],
+    ["Apple past_due → 허용", { sub: apple("past_due", LATER) }, null, [], NONE],
+    ["결제 기록 없음 → 허용", {}, null, [], NONE],
   ];
-  it.each(cases)("%s", async (_label, state, blocker, remaining) => {
+  it.each(cases)("%s", async (_label, state, blocker, notices, remaining) => {
     const w = world(state);
     const res = await request(w.app).get("/api/account/overseas-storage-withdrawal/preview").set(AUTH);
     expect(res.status).toBe(200);
@@ -86,10 +105,24 @@ describe("preview — 막힘 4종·허용·남은 이용", () => {
       allowed: blocker === null,
       blocker,
       message: WITHDRAWAL_MESSAGES[(blocker ?? "allowed") as keyof typeof WITHDRAWAL_MESSAGES],
+      notices,
       remaining,
     });
     expect(w.deleteUser).not.toHaveBeenCalled();
     expect(w.consent.events).toHaveLength(0);
+  });
+
+  it("문구: '구독 관리'·'유상 크레딧', 크레딧 환불은 개인정보처리방침의 보호책임자 이메일", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { fileURLToPath } = await import("node:url");
+    const policy = readFileSync(fileURLToPath(new URL("../../../../web/public/privacy-v1.1.html", import.meta.url)), "utf8");
+    expect(policy).toContain(`이메일: ${PRIVACY_OFFICER_EMAIL}`);
+    expect(WITHDRAWAL_NOTICE_MESSAGES.paid_credits_remaining).toContain(PRIVACY_OFFICER_EMAIL);
+    expect(WITHDRAWAL_NOTICE_MESSAGES.paid_credits_remaining).toContain("유상 크레딧");
+    expect(WITHDRAWAL_MESSAGES.toss_paid_period).toContain("구독 관리");
+    const all = [...Object.values(WITHDRAWAL_MESSAGES), ...Object.values(WITHDRAWAL_NOTICE_MESSAGES)].join("\n");
+    expect(all).not.toContain("결제 관리");
+    expect(all).not.toContain("유료 크레딧");
   });
 
   it("결제 상태를 읽지 못하면 503(fail-closed)", async () => {
@@ -110,10 +143,9 @@ describe("POST /api/account/overseas-storage-withdrawal", () => {
     request(app).post("/api/account/overseas-storage-withdrawal").set(AUTH).send({ idempotencyKey: key });
 
   it.each([
-    ["refund_in_progress", { refund: true }],
     ["toss_paid_period", { sub: toss("active", LATER) }],
     ["apple_subscription", { sub: apple("active", LATER) }],
-    ["credits_remaining", { paid: 1 }],
+    ["payment_in_progress", { sub: toss("incomplete", null), inflight: "sub-toss" }],
   ] as const)("막힘 %s → 409 withdrawal_blocked, 기록 0·삭제 0", async (reason, state) => {
     const w = world(state);
     const res = await post(w.app);
@@ -121,6 +153,15 @@ describe("POST /api/account/overseas-storage-withdrawal", () => {
     expect(res.body.error).toEqual({ code: "withdrawal_blocked", message: WITHDRAWAL_MESSAGES[reason], details: { reason } });
     expect(w.deleteUser).not.toHaveBeenCalled();
     expect(w.consent.events).toHaveLength(0);
+  });
+
+  it.each([
+    ["환불 진행", { refund: true }],
+    ["유상 크레딧 남음", { paid: 30 }],
+  ] as const)("%s는 막지 않는다 → 204", async (_label, state) => {
+    const w = world(state);
+    expect((await post(w.app)).status).toBe(204);
+    expect(w.deleteUser).toHaveBeenCalledTimes(1);
   });
 
   it("허용 → 204, storage·ai_processing withdraw 2행 + deleteUser 1회", async () => {
@@ -184,10 +225,12 @@ describe("createAccountWithdrawalReader(기본 결제 상태 읽기)", () => {
     const reader = createAccountWithdrawalReader({
       client: () => ({ from }) as unknown as SupabaseClient,
       ops,
+      checkout: { findInflightOrder: vi.fn() },
       credits: { getBalanceDetail: () => Promise.resolve({ hasAccount: false, balance: 0, paid: 0, bonus: 0 }) },
       databaseActive: () => false,
     });
     expect(await reader.hasUnsettledRefund(USER)).toBe(false);
+    expect(await reader.inflightOrderSubscriptionId(USER)).toBeNull();
     expect(await reader.latestSubscription(USER)).toBeNull();
     expect(from).not.toHaveBeenCalled();
     expect(ops.getLatestSubscription).not.toHaveBeenCalled();
@@ -206,9 +249,26 @@ describe("createAccountWithdrawalReader(기본 결제 상태 읽기)", () => {
     const reader = createAccountWithdrawalReader({
       client: () => ({ from }) as unknown as SupabaseClient,
       ops: { getLatestSubscription: () => Promise.resolve(null) },
+      checkout: {
+        findInflightOrder: () =>
+          Promise.resolve({
+            id: "o1",
+            orderId: "pq_test_0001",
+            userId: USER,
+            subscriptionId: "sub-1",
+            kind: "initial",
+            periodStart: NOW,
+            periodEnd: LATER,
+            amount: 27000,
+            orderName: null,
+            status: "pending",
+            createdAt: NOW,
+          }),
+      },
       credits: { getBalanceDetail: () => Promise.resolve({ hasAccount: true, balance: 12, paid: 10, bonus: 2 }) },
       databaseActive: () => true,
     });
+    expect(await reader.inflightOrderSubscriptionId(USER)).toBe("sub-1");
     expect(await reader.hasUnsettledRefund(USER)).toBe(true);
     expect(from).toHaveBeenCalledWith("payment_refunds");
     expect(calls).toEqual([
@@ -222,5 +282,29 @@ describe("createAccountWithdrawalReader(기본 결제 상태 읽기)", () => {
     result = { data: null, error: { code: "XX000" } };
     await expect(reader.hasUnsettledRefund(USER)).rejects.toThrow("payment_refunds select 실패(XX000)");
     expect(await reader.creditBalances(USER)).toEqual({ paid: 10, bonus: 2 });
+  });
+});
+
+describe("요청 제한(QA LOW 2)", () => {
+  interface Layer {
+    handle?: { stack?: Layer[] };
+    route?: { path: string; methods: Record<string, boolean>; stack: { name?: string }[] };
+  }
+  function names(stack: readonly Layer[], method: string, path: string): string[] | null {
+    for (const layer of stack) {
+      if (layer.route?.path === path && layer.route.methods[method]) return layer.route.stack.map((l) => l.name ?? "");
+      const nested = layer.handle?.stack ? names(layer.handle.stack, method, path) : null;
+      if (nested) return nested;
+    }
+    return null;
+  }
+
+  it.each([
+    ["get", "/account/overseas-storage-withdrawal/preview"],
+    ["post", "/account/overseas-storage-withdrawal"],
+  ])("%s %s: authenticate 뒤에 rateLimiter", (method, path) => {
+    const app = world().app as unknown as { router?: { stack?: Layer[] } };
+    const chain = names(app.router?.stack ?? [], method, path) ?? [];
+    expect(chain.slice(0, 2)).toEqual(["authenticate", "rateLimiter"]);
   });
 });

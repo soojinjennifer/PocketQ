@@ -249,16 +249,27 @@ describe("SignupConsentGate — 최초 동의(initial, AUTH-G1)", () => {
     expect(router.state.historyAction).toBe("REPLACE");
   });
 
-  it("개정본 나가기 삭제가 실패하면 팝업 없이 오류를 보이고 게이트에 남는다", async () => {
+  it("개정본 나가기 삭제가 실패하면 팝업 없이 오류를 보이고 게이트에 남는다 — 삭제 중·실패 뒤 초점을 잃지 않는다(P3-1)", async () => {
     vi.setSystemTime(CUTOVER);
-    vi.mocked(deleteUnconsentedAccount).mockRejectedValue(new Error("boom"));
+    const pending = deferred<"deleted">();
+    vi.mocked(deleteUnconsentedAccount).mockReturnValue(pending.promise);
     renderGate();
 
     fireEvent.click(screen.getByRole("button", { name: INITIAL_DECLINE }));
     fireEvent.click(screen.getByRole("button", { name: "삭제하고 나가기" }));
+    // 삭제 중: 버튼이 모두 비활성 — 초점은 진행 표시에 있다.
+    const progress = (await screen.findByText("계정을 삭제하는 중")).closest('[tabindex="-1"]');
+    expect(progress).not.toBeNull();
+    await waitFor(() => expect(progress).toHaveFocus());
+
+    await act(async () => {
+      pending.reject(new Error("boom"));
+      await pending.promise.catch(() => undefined);
+    });
     expect(await screen.findByText("계정 정보를 삭제하지 못했어요. 잠시 후 다시 시도해 주세요")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole("button", { name: INITIAL_DECLINE })).toHaveFocus());
   });
 
   it("구버전 게이트의 '동의하지 않고 나가기'는 확인 없이 로그아웃한다(X-8)", () => {

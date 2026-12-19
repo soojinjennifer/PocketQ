@@ -311,6 +311,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
   const consents: ConsentRow[] = [];
   const sessions: CheckoutSessionRecord[] = [];
   const guardians: GuardianRow[] = [];
+  /** `deleteUser`로 지운 회원(가짜 auth.users 삭제). 보호자 동의는 행을 남기고 공개 링크에서만 없는 것으로 본다. */
+  const deletedUsers = new Set<string>();
   let checkoutSettings = options.checkoutSettings;
   /** 다음 1회 호출을 실패시키는 장애 주입(테스트용). */
   const failNext = { createIncompleteSubscription: false, applyInitialPayment: false, updateSession: false };
@@ -770,12 +772,12 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     },
     async findByTokenHash(tokenHash) {
       await tick();
-      const row = guardians.find((g) => g.tokenHash === tokenHash);
+      const row = guardians.find((g) => g.tokenHash === tokenHash && !deletedUsers.has(g.userId));
       return row ? clone(row) : null;
     },
     async findByRevokeHash(revokeHash) {
       await tick();
-      const row = guardians.find((g) => g.revokeTokenHash === revokeHash);
+      const row = guardians.find((g) => g.revokeTokenHash === revokeHash && !deletedUsers.has(g.userId));
       return row ? clone(row) : null;
     },
     async recordNameMismatch(id, maxAttempts) {
@@ -801,7 +803,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     },
     async revoke(revokeHash) {
       await tick();
-      const row = guardians.find((g) => g.revokeTokenHash === revokeHash);
+      const row = guardians.find((g) => g.revokeTokenHash === revokeHash && !deletedUsers.has(g.userId));
       if (!row || row.status !== "approved") {
         return { applied: false, status: row?.status ?? null, provider: null, subscriptionStatus: null, currentPeriodEnd: null };
       }
@@ -899,7 +901,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         sub.lastRenewalFailedAt = input.now;
         return { outcome: "no_card", orderUuid: null };
       }
-      if (profiles.get(sub.userId)?.ageDeclaration === "minor_under_19" && !guardianApproved(sub.userId, sub.planId, input.amount)) {
+      if (sub.userId !== null && profiles.get(sub.userId)?.ageDeclaration === "minor_under_19" && !guardianApproved(sub.userId, sub.planId, input.amount)) {
         sub.status = "past_due";
         sub.lastRenewalFailedAt = input.now;
         return { outcome: "guardian_missing", orderUuid: null };
@@ -1485,7 +1487,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         let predicted: RenewalPrediction = "ok";
         if (sub.currentPeriodEnd && effectiveForPeriod(sub.id, sub.currentPeriodEnd)) predicted = "already_ordered";
         else if (method?.status !== "active") predicted = "no_card";
-        else if (profiles.get(sub.userId)?.ageDeclaration === "minor_under_19" && !guardianApproved(sub.userId, sub.planId, plan?.amount ?? -1)) predicted = "guardian_missing";
+        else if (sub.userId !== null && profiles.get(sub.userId)?.ageDeclaration === "minor_under_19" && !guardianApproved(sub.userId, sub.planId, plan?.amount ?? -1)) predicted = "guardian_missing";
         else if (orders.some((o) => o.userId === sub.userId && (o.status === "pending" || o.status === "unknown"))) predicted = "inflight";
         return {
           subscriptionId: sub.id,
@@ -2044,7 +2046,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       students.set(userId, { nickname: init.nickname ?? null, email: init.email ?? null });
     },
     addSubscription(row: Partial<SubscriptionRow> & Pick<SubscriptionRow, "userId" | "provider" | "status">): SubscriptionRow {
-      if (OPEN_SUB.includes(row.status) && openSubOf(row.userId)) throw new UniqueViolation("subscriptions_one_open_per_user");
+      if (OPEN_SUB.includes(row.status) && row.userId !== null && openSubOf(row.userId)) throw new UniqueViolation("subscriptions_one_open_per_user");
       const full: SubscriptionRow = {
         id: nextId("sub"),
         planId: "basic_monthly",
@@ -2078,6 +2080,19 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     consents: () => clone(consents),
     sessions: () => clone(sessions),
     guardians: () => clone(guardians),
+    /**
+     * 회원 탈퇴(auth.users 삭제) 흉내: FK `on delete set null`처럼 구독·주문·카드·결제 세션의 userId를 null로, profiles는 cascade로 지운다.
+     * 환불·주문 기록은 그대로 남는다(법정 보관). 보호자 동의는 공개 링크에서 없는 것으로 본다(운영 저장소 findOne과 같다).
+     */
+    deleteUser(userId: string): void {
+      deletedUsers.add(userId);
+      for (const row of subscriptions) if (row.userId === userId) row.userId = null;
+      for (const row of orders) if (row.userId === userId) row.userId = null;
+      for (const row of methods) if (row.userId === userId) row.userId = null;
+      for (const row of sessions) if (row.userId === userId) row.userId = null;
+      profiles.delete(userId);
+      students.delete(userId);
+    },
     /** 행을 직접 바꾼다(시나리오 준비용, 제약 검사 없음). */
     patchOrder(id: string, patch: Partial<OrderRow>): void {
       const row = orders.find((o) => o.id === id);

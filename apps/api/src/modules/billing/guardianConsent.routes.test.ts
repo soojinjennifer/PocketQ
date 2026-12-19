@@ -200,6 +200,17 @@ describe("⑫ 보호자 공개 링크", () => {
     expect(res.body).not.toHaveProperty("relation");
   });
 
+  it("탈퇴한 학생의 철회 링크는 없는 링크(404) — 동의 상태를 바꾸지 않는다(stage QA 2026-12-20)", async () => {
+    const token = await minorRequested();
+    await decide(token, "approve", "김보호");
+    const revokeToken = h.notifier.lastRevokeToken();
+    h.store.deleteUser(MINOR);
+    const res = await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe("guardian_token_invalid");
+    expect(h.store.guardians()[0]?.status).toBe("approved");
+  });
+
   it("조회: approved·declined는 decidedAt, revoked는 revokedAt도 — 이메일·토큰·IP 없음", async () => {
     const token = await minorRequested();
     await decide(token, "approve", "김보호", "203.0.113.55");

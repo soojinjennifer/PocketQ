@@ -30,7 +30,8 @@ export interface OpsSettings {
 
 export interface ManagedSubscription {
   id: string;
-  userId: string;
+  /** 회원 id. 탈퇴하면(FK set null) null. */
+  userId: string | null;
   planId: string;
   provider: BillingProvider;
   status: SubscriptionStatus;
@@ -328,7 +329,8 @@ export interface RefundLedgerRow {
 export type RenewalPrediction = "ok" | "no_card" | "guardian_missing" | "inflight" | "already_ordered";
 export interface RenewalPreviewRow {
   subscriptionId: string;
-  userId: string;
+  /** 탈퇴 회원은 null. */
+  userId: string | null;
   nextBillingAt: Date | null;
   attemptAt: Date | null;
   currentPeriodEnd: Date | null;
@@ -484,7 +486,8 @@ export function mapManagedSubscription(row: Record<string, unknown>): ManagedSub
   const created = toDate(row["created_at"]);
   return {
     id: requireStr(row["id"], "subscriptions.id"),
-    userId: requireStr(row["user_id"], "subscriptions.user_id"),
+    // 탈퇴 회원은 null(FK set null). 값을 지어내지 않는다.
+    userId: str(row["user_id"]),
     planId: requireStr(row["plan_id"], "subscriptions.plan_id"),
     provider: oneOf<BillingProvider>(row["provider"], ["toss", "apple"], "subscriptions.provider"),
     status: oneOf(row["status"], SUBSCRIPTION_STATUSES, "subscriptions.status"),
@@ -1158,7 +1161,7 @@ export function createBillingOpsRepository(
         const row = asRow(item);
         return {
           subscriptionId: requireStr(row["subscription_id"], "preview.subscription_id"),
-          userId: requireStr(row["user_id"], "preview.user_id"),
+          userId: str(row["user_id"]),
           nextBillingAt: toDate(row["next_billing_at"]),
           attemptAt: toDate(row["attempt_at"]),
           currentPeriodEnd: toDate(row["current_period_end"]),

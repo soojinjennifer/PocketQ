@@ -341,6 +341,9 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
 
     async revoke(token) {
       if (!isLinkTokenShape(token)) throw TOKEN_INVALID();
+      // 학생이 탈퇴한 동의(user_id null)는 철회 링크도 "없는 링크"(404) — view·decide와 같다. 철회 RPC는 user_id를 보지 않으므로 먼저 확인한다.
+      const linked = await guardianRepo.findByRevokeHash(sha256Hex(token));
+      if (!linked) throw TOKEN_INVALID();
       const result = await guardianRepo.revoke(sha256Hex(token));
       if (!result.applied) {
         if (result.status === null) throw TOKEN_INVALID();
