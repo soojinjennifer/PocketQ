@@ -218,6 +218,24 @@ Figma 텍스트 스타일을 그대로 옮겼다. 줄높이 100은 `normal`, 1.6
   - **2026-11-11 Figma 갱신(눌리지 않는 요소의 effect 제거)**: Status Chip 3개는 그림자 없이 `border/edge` 테두리만 둔다. Action Chip 배경은 `brand/green`(실제 CTA의 `brand/deep`과 구분). 같은 규칙으로 How Step 3 `봐 주세요`, Demo `Choice` 버튼 2개, Demo `Diagnosis` 박스(그림자 대신 `border/edge`)도 평평하게 바꿨다. 구현은 `LandingButton`의 `as="span"`(일러스트)일 때 그림자를 빼는 한 가지 규칙이다. 눌리는 버튼(`a`·`button`)은 그대로 입체다.
   - Action Chip만 배경 `brand/deep`, 글자 흰색, `px 16`, `py 11`
 
+### 3.2b 랜딩 v2 (2026-12-14, Figma `550:141` `Supuling Landing · Desktop 1440 · v2`)
+오너 와이어프레임(`548:1467`)과 코멘트를 반영한 Figma v2를 코드로 옮겼다. 이 절이 아래 §3.2~§3.8의 이전 명세보다 우선한다.
+- 순서: GNB → Hero 슬라이더 → 설명 영상 → Why → How it works(단계 슬라이더) → 진단 결과 → 시작하기 → How to use → Footer.
+- 뺀 섹션(와이어프레임에 없음): 칠판 Hero 영상, 이전 Hero(문구+이미지+Status Chip), Statement 섹션(PR #8 초안), How · 3 Touches, Install(설치 영상).
+- GNB: `수풀잉이란?` → `#how`, `왜 수풀잉?` → `#why`, `사용방법` → `#how-to-use`, 버튼 `무료 체험 시작하기` → `#start`.
+- 그림자: 새 토큰 `--shadow-landing-soft`(카드·패널·보조 버튼), `--shadow-landing-button-soft`(Primary 버튼). Figma 효과 스타일 `Landing/Shadow Soft`·`Landing/Button Soft`와 같은 값.
+- Hero 슬라이더(`HeroSlider`): 1376 폭 radius 30, 장면 2개. 배경 영상(약 5초, 음소거)이 끝나면 다음 장면(마지막 → 처음). `brand/deeper` 60% 막 위 가운데 흰 글자. 영상은 오너 제공 `Hero_Section2.mp4`(교실, 문제 인식)·`Hero_section1.mp4`(태블릿, 해결 방법) — 파일 이름이 코멘트와 반대라 내용 기준으로 배치. 1280×720 H.264 각 220~260KB. 페이지 H1은 화면 밖 `수풀잉 · 수학 풀이 진단 튜터`.
+- 2026-12-15 갱신: Hero 조작 줄(Figma `550:157`, 모바일 `581:358`)의 ←/→는 알약 48×22(`md` 미만 32×22), radius 999, 간격 20(모바일 16). ← `label/on-deep` 14% 면·35% 테두리, → `label/on-deep` 95% 면·100% 테두리·`brand/deep` 글자(그림자 없음). 멈춤 버튼도 ←와 같은 알약. 터치 영역은 `LANDING_HIT_AREA`로 44×44. 장면 번호 14 Bold.
+- 설명 영상(`ExplainVideoSection`): `supuling_설명영상.mp4`(54초) 1280×720, 1.7MB. `brand/deeper` 전체 폭, 화면 안에서만 음소거 반복 재생, 기본 컨트롤.
+- Why: 폭 1349(카드 641), 체크 항목 1024 이상 20px, 수풀잉 카드 그림자 `soft`.
+- How it works(`StepSliderSection`, Figma `551:158`·모바일 `581:390`, Step Slider `555:390`, 2026-12-15 오너 간략화): 단계 카드 목록과 조작 줄(`● 자동 재생 중`, `01 / 04`, 멈춤·←·→)을 뺐다. 위 진행 바(`StepProgress`, 4칸 높이 4·간격 8, 현재 `brand/green`·나머지 `border/edge`) → 아래 플레이어(왼쪽 설명 300: 배지 `STEP n · tag` → 제목 28 ExtraBold → 설명 15 Regular → `Now Playing` 줄, 오른쪽 화면 설명 영상 `bg/canvas` p 12(모바일 9) radius 30·안쪽 22). 1024 미만은 설명 → 영상으로 쌓는다. 진행 바 칸은 버튼(보이는 막대 4px, 터치 높이 44px, `STEP n: tag`, 현재 칸 `aria-current="step"`)이고 칸에 포커스가 있을 때 ←/→로 이동한다. 플레이어를 가로로 48px 넘게(세로보다 많이) 밀면 다음·이전 단계(`touch-action: pan-y`라 세로 스크롤은 그대로, 터치·마우스·펜 공통). 이동은 4 → 1, 1 → 4로 순환한다. 단계마다 화면 설명 영상(5초, `step-1~4.mp4` 65~340KB)이 재생되고 끝나면 다음 단계, 재생이 거부되면 5초 타이머로 넘긴다. 문구는 데스크톱 컴포넌트 변형(`555:390` Step=1..4)을 모바일에도 쓰고, 1단계 설명은 오너 지정 문구(`시험지나 문제집을 찍거나, / 사진 보관함에서 고르거나, / 태블릿 펜슬로 문제를 쓸 수 있어요.`). 마우스로 글을 끌어 선택한 경우는 넘기지 않는다. 설명 칸 300은 Figma 제목·재생 막대 폭 기준. 영상 비율은 원본 1280×850을 따른다(Figma 데스크톱 화면 780×540과 약간 다름).
+- 정지 수단(WCAG 2.2.2): Hero는 Figma에 없는 `멈춤` 버튼을 카운터와 → 사이에 ←와 같은 알약(조용한 면)으로 덧붙였다. How it works는 `Now Playing` 줄(`▶ STEP n 화면 설명 재생 중` ↔ `❚❚ … 멈춤`) 자체가 자동 넘김 멈춤/다시 시작 버튼이다(`StepPlaybackToggle`, 단계 바뀜 안내 `aria-live` 영역 밖). 모바일 Figma에는 이 줄이 없지만 정지 수단으로 문구만 남겼다(재생 막대는 1024 이상에서만). 동작 줄이기에서는 버튼 대신 정적 문구. 동작 줄이기·화면 밖에서는 재생과 자동 넘김을 하지 않는다.
+- 진단 결과: Diagnosis Card 그림자 `soft`. 시작하기(모바일 768 미만, Figma `581:418`, 2026-12-15): 큰 이미지 대신 제목 옆 작은 로고 91×69(gap 15, opacity 80%), 본문 폭 전체, 버튼은 폭을 채우고 Button Soft 그림자·Google Bold, 기기 안내는 `label/ink` 72%. 시작하기: `brand/tint` 띠가 화면 좌우 끝까지, 모서리 0, 테두리·그림자 없음(Figma 코멘트). 문구는 사이트 문구(PRD AUTH-4 동의 기록) 유지.
+- How to use(`VideoSection`, `#how-to-use`): Eyebrow `How to use`, H2 `자, 이제 직접 써보세요!`(Figma `548:1535`). YouTube 1분 영상 그대로.
+- 2026-12-14 갱신: 글꼴을 NanumSquare ac로 바꿨다(`@kfonts/nanum-square-ac@0.2.0`, jsDelivr, OFL, 굵기 300/400/700/800 각 약 180KB). 수식만 STIX Two Math 유지. SemiBold(600)는 브라우저가 Bold(700)로 맞추며 Figma도 같은 대응. Pretendard·Gaegu·SF Pro 로드와 토큰(`--font-landing-hand`, `--font-landing-system`)은 뺐다(OG 이미지 생성 스크립트는 그대로 Pretendard).
+- 2026-12-14 갱신: Hero 문구는 오너가 Figma(`550:156`·`550:170`, NanumSquare_ac Bold 31)에서 직접 고친 문구·줄바꿈(장면당 4줄)을 따른다.
+- 2026-12-14 갱신: Footer 사업자 정보 6줄(사업자등록증·통신판매업신고증 기준) — 상호, 대표자, 사업자등록번호, 통신판매업 신고번호, 주소, 전화(오너가 Figma에 입력한 번호). 주소는 Figma 줄이 `3층`에서 끊겨 있어 증서대로 `3층 311호(화양동)`까지 넣었다. OG 제목·이미지는 이전 Hero 문구(`학교에서는 알겠다는데…`) 그대로.
+
 ### 3.3 Why · Pain vs Solution (`446:54`)
 - `pt 40`, `pb 64`, 세로 `gap 34`, 가운데 정렬
 - Eyebrow: `자기주도 학습을 통해 진짜 실력을 키우려면`(16 SemiBold, `brand/green`, 자간 1.5)
@@ -587,6 +605,8 @@ Figma 텍스트 스타일을 그대로 옮겼다. 줄높이 100은 `normal`, 1.6
 ## 11. 구현 기록(development-agent, 2026-10-25)
 
 - 진입점: `apps/web/home.html` → `src/app/landing/main.tsx`(`LandingApp`). 앱(`index.html`)과 번들을 나눈 멀티 페이지 빌드다(`vite.config.ts` `BUILD_INPUT`, SW `navigateFallbackDenylist: [/^\/home\.html$/]`). `App.tsx`, `routes.tsx`, `IndexRedirect`, `ViewportGuard`, manifest `start_url`은 바꾸지 않았다(D-2, D-6 → 별도 경로 `/home.html` 채택).
+  - **2026-12-16 갱신(오너 결정)**: 위 "`IndexRedirect`는 바꾸지 않는다"를 바꾼다. 비로그인 방문자가 `/`로 오면 `IndexRedirect`가 `location.replace("/home.html")`로 랜딩에 보낸다. 단, 설치 PWA(standalone: `display-mode: standalone` 또는 iOS `navigator.standalone`)는 지금처럼 `/login`으로 보낸다. 보호 라우트 딥링크·로그아웃 후 이동은 계속 `/login`, `/login`·`/register` 직접 접근도 그대로다. manifest `start_url: "/"`는 바꾸지 않는다. 경로 상수·이동 함수·standalone 판별은 `shared/lib/navigation/landing.ts`.
+  - **2026-12-16 추가**: 풀이 화면(`SolveHeader`) 로고가 `/home.html?from=app` 링크가 됐다(작업 중이면 "홈으로 갈까요?" 확인 모달). `LandingApp`은 `?from=app`이면 세션이 있어도 `/`로 되돌려 보내지 않고 랜딩을 그리며, 로그인 사용자의 CTA는 소셜 버튼·이메일 링크 대신 "계속 풀기"(`/`) 버튼 하나만 보인다. 비로그인 CTA에는 Figma `Landing/Text Link`(`588:103`) "이메일로 로그인 · 가입하기"(`/login`)를 버튼 줄과 기기 안내 사이에 둔다. `apps/web/index.html`에 `meta description`을 추가했다(canonical 없음).
 - 로그인 상태면 `location.replace("/")`, 확인 중에는 Spinner만 보인다. `getSession`이 3000ms(`SESSION_CHECK_TIMEOUT_MS`) 안에 끝나지 않으면 랜딩을 먼저 그리고, 늦게 세션이 확인되면 그래도 `/`로 이동한다.
 - 기기 안내 문구: "iPad 가로 화면에 최적화되어 있어요"(오너 결정, 폰·세로 화면 사용자 대상).
 - 토큰: `--color-landing-*`, `--font-landing-*`, `--radius-landing-*`, `--shadow-landing-*`(`shared/styles/tokens.css`, D-3 A안·D-20 랜딩 한정).
@@ -778,7 +798,7 @@ Chromium과 WebKit(헤드리스 근사. 실제 iPad Safari 아님)에서 폭 320
 |---|---|
 | `useAuthActions` diff | PASS. `startOAuthSignIn`으로 옮긴 본문이 원본과 글자 단위로 같다(`provider`, `redirectTo: window.location.origin`, `error.message` 반환). `OAuthProvider`/`AuthActionResult` 타입은 re-export |
 | 로그인 테스트 | PASS. `auth`, `pages/login`, 랜딩, video-embed, MyPage.figures 10 파일 85 테스트 |
-| 변경 금지 파일 | PASS. `App.tsx`, `routes.tsx`, `IndexRedirect.tsx`, `ViewportGuard.tsx`는 `git status`에 없다. manifest `start_url: "/"`와 `vite.config.ts`의 삭제된 줄 0개 |
+| 변경 금지 파일 | PASS. `App.tsx`, `routes.tsx`, `IndexRedirect.tsx`, `ViewportGuard.tsx`는 `git status`에 없다. manifest `start_url: "/"`와 `vite.config.ts`의 삭제된 줄 0개(당시 기록. 2026-12-16 오너 결정으로 `IndexRedirect.tsx`는 비로그인 → `/home.html` 리다이렉트를 갖도록 바뀌었다 — §11 참고) |
 | 토큰 | PASS. `tokens.css`, `theme.css` 삭제 줄 0, 추가 선언 66개가 전부 `*-landing-*`다. 기존 값 변경 없음 |
 | 새 의존성 | 없음. `package.json`, lockfile 무변경 |
 | 코드 감사 | TODO, FIXME, console, debugger, `@ts-ignore`, `eslint-disable`, `dangerouslySetInnerHTML`, 하드코딩 비밀 0건. 랜딩 → auth는 `pages/landing`에서만 주입해 feature 간 참조 금지를 지켰다 |

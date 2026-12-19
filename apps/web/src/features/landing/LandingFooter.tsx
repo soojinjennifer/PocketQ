@@ -8,12 +8,28 @@ const LEGAL_LINKS = [
 ] as const;
 
 /**
- * Footer(`447:143`) — 상단 hairline, py 26, 양 끝 정렬. 푸터만 SF Pro(Figma 원본, D-9).
+ * 사업자 정보(전자상거래법 표시 의무, Figma v2 Footer `551:291`). 사업자등록증·통신판매업신고증(2026-07-31) 기준.
+ * 전화는 오너가 Figma에 직접 입력한 번호다(신고증의 02-450-7322는 광진구청 담당 부서 번호라 쓰지 않는다).
+ */
+const BUSINESS_INFO = [
+  ["상호", "주식회사 더그라운드모여"],
+  ["대표자", "안수진"],
+  ["사업자등록번호", "812-88-03709"],
+  ["통신판매업 신고번호", "제2026-서울광진-1298호"],
+  ["주소", "서울특별시 광진구 광나루로 382, 3층 311호(화양동)"],
+  ["전화", "010-8701-8667"],
+] as const;
+
+/** 문의 이메일 — 개인정보처리방침 §11 개인정보 보호책임자 이메일과 같은 주소다. */
+const CONTACT_EMAIL = "soojin.jennifer@gmail.com";
+
+/**
+ * Footer(`447:143`) — 상단 hairline, py 26, 양 끝 정렬. 글꼴은 본문과 같은 NanumSquare ac(랜딩 v2, Figma에서 SF Pro → NanumSquare_ac).
  * 개인정보처리방침·이용약관은 같은 탭에서 여는 정적 페이지 링크다(D-19 → Round 2 F). SW가 가로채지 않는다(vite.config).
  */
 export function LandingFooter() {
   return (
-    <footer className="border-landing-border-hairline font-landing-system border-t">
+    <footer className="border-landing-border-hairline border-t">
       <div
         className={`${LANDING_CONTAINER} text-landing-label-ink flex flex-col gap-3 py-[26px] text-[13px] leading-[18px] sm:flex-row sm:items-center sm:justify-between`}
       >
@@ -34,6 +50,26 @@ export function LandingFooter() {
           ))}
         </ul>
       </div>
+      <ul
+        aria-label="사업자 정보"
+        className={`${LANDING_CONTAINER} text-landing-label-ink m-0 flex list-none flex-col gap-1 pb-8 text-[13px] leading-[1.6]`}
+      >
+        {BUSINESS_INFO.map(([label, value]) => (
+          <li key={label}>
+            <span className="font-bold">{label}: </span>
+            {value}
+          </li>
+        ))}
+        <li>
+          <span className="font-bold">이메일: </span>
+          <a
+            href={`mailto:${CONTACT_EMAIL}`}
+            className={`text-landing-label-ink rounded-landing-icon-sm ${LANDING_FOCUS_RING}`}
+          >
+            {CONTACT_EMAIL}
+          </a>
+        </li>
+      </ul>
     </footer>
   );
 }

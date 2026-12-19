@@ -1,7 +1,7 @@
 import { CheckNegativeIcon, CheckPositiveIcon } from "./LandingIcons";
 import { SectionHeader } from "./SectionHeader";
 import { LANDING_APP_ICON_SRC, LANDING_APP_ICON_SRCSET } from "./landingAppIcon";
-import { LANDING_CONTAINER, LANDING_SCROLL_MARGIN } from "./landingStyles";
+import { LANDING_SCROLL_MARGIN } from "./landingStyles";
 
 const OLD_WAY = [
   "정답 풀이를 처음부터 그냥 보여줘요, 그리고 풀이 공식을 외우게 해요",
@@ -18,13 +18,16 @@ const SUPULING_WAY = [
 /** 비교 카드 공통(`p 28`, radius 28, 세로 gap 14). */
 const COMPARE_CARD = "rounded-landing-card flex flex-col gap-3.5 p-6 md:p-7";
 const CHECK_LIST = "m-0 flex list-none flex-col gap-3 p-0";
-const CHECK_ITEM = "flex items-start gap-2.5 text-base leading-[1.5]";
+const CHECK_ITEM = "flex items-start gap-2.5 text-base leading-[1.5] lg:text-xl";
 
-/** Why · Pain vs Solution(`446:54`). 비교 카드는 768 이상 2열, 그 아래 1열(§6.2 잠정). */
+/**
+ * Why · Pain vs Solution(`446:54`). 비교 카드는 768 이상 2열, 그 아래 1열(§6.2 잠정).
+ * 랜딩 v2: Figma 와이어프레임 폭(1349, 카드 641)과 체크 항목 20px(1024 이상)을 따르고, 수풀잉 카드 그림자를 `soft`로 줄였다.
+ */
 export function WhySection() {
   return (
     <section id="why" aria-labelledby="why-title" className={LANDING_SCROLL_MARGIN}>
-      <div className={`${LANDING_CONTAINER} flex flex-col gap-[34px] pt-10 pb-12 lg:pb-16`}>
+      <div className="mx-auto flex w-full max-w-[1349px] flex-col gap-[34px] px-6 pt-14 pb-12 lg:pt-[88px] lg:pb-16">
         <SectionHeader
           titleId="why-title"
           align="center"
@@ -41,7 +44,8 @@ export function WhySection() {
         />
         <div className="grid gap-4.5 md:grid-cols-2">
           <div className={`${COMPARE_CARD} bg-surface-well shadow-landing-well`}>
-            <h3 className="text-landing-brand-deep m-0 text-[15px] font-bold">해설지 · 인강 · 학원</h3>
+            {/* 오른쪽 카드 제목 줄(앱 아이콘 30px)과 높이를 맞춰 두 목록이 같은 줄에서 시작한다(Figma 2026-12-14). */}
+            <h3 className="text-landing-brand-deep m-0 flex min-h-[30px] items-center text-[15px] font-bold">해설지 · 인강 · 학원</h3>
             <ul className={CHECK_LIST}>
               {OLD_WAY.map((item) => (
                 <li key={item} className={`${CHECK_ITEM} text-landing-label-ink`}>
@@ -51,7 +55,7 @@ export function WhySection() {
               ))}
             </ul>
           </div>
-          <div className={`${COMPARE_CARD} bg-landing-brand-deep shadow-landing-raised`}>
+          <div className={`${COMPARE_CARD} bg-landing-brand-deep shadow-landing-soft`}>
             <h3 className="text-landing-brand-mint m-0 flex items-center gap-2.5 text-[15px] font-bold">
               <img
                 src={LANDING_APP_ICON_SRC}

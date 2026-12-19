@@ -39,7 +39,7 @@ function DiagnosisCard() {
     <div
       role="img"
       aria-label="진단 예시: 1·2번째 줄은 확인, 3번째 줄에서 막힘. a의 부호를 확인해 보도록 안내"
-      className={`${LANDING_CANVAS_SURFACE} rounded-landing-panel shadow-landing-raised w-full p-4 md:p-[22px] lg:max-w-[567px] lg:flex-1`}
+      className={`${LANDING_CANVAS_SURFACE} rounded-landing-panel shadow-landing-soft w-full p-4 md:p-[22px] lg:max-w-[567px] lg:flex-1`}
     >
       <div aria-hidden="true" className="flex flex-col gap-3">
         <p className="m-0 flex flex-wrap items-center gap-2">
@@ -86,8 +86,8 @@ export function DemoSection() {
             }
           />
           <p className={`text-landing-label-ink m-0 ${LANDING_BODY_L}`}>
-            이미 맞게 쓴 줄은 다시 설명하지 않아요. 내 방법으로 계속 풀거나, 학년 범위 안의 다른 해법을 비교해서
-            골라요. 그래도 궁금하면 “왜?”를 몇 번이든 물어보세요.
+            이미 맞게 쓴 줄은 넘어가고 틀린 부분부터 AI가 바로 체크해줘서 어디서 틀렸는지 바로 알 수 있죠. 내
+            방법으로 계속 풀거나, 학년 범위 안의 다른 해법을 비교해서 골라요. 그래도 궁금하면 “왜?”를 몇 번이든 물어보세요.
           </p>
           <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
             {HASHTAGS.map((tag) => (

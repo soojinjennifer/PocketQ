@@ -19,7 +19,9 @@ beforeEach(() => {
 
 describe("LandingApp(세션 확인)", () => {
   it("확인하는 동안 Spinner만 보이고, 세션이 있으면 서비스 루트(/)로 replace 이동한다", async () => {
-    let resolveSession: (value: Awaited<ReturnType<typeof supabase.auth.getSession>>) => void = () => {};
+    let resolveSession: (
+      value: Awaited<ReturnType<typeof supabase.auth.getSession>>,
+    ) => void = () => {};
     vi.mocked(supabase.auth.getSession).mockReturnValue(
       new Promise((resolve) => {
         resolveSession = resolve;
@@ -61,7 +63,7 @@ describe("LandingApp(세션 확인)", () => {
     const redirect = vi.fn();
     render(<LandingApp redirectToService={redirect} />);
 
-    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("학교에서는 알겠다는데");
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("수풀잉");
     expect(redirect).not.toHaveBeenCalled();
   });
 
@@ -72,6 +74,65 @@ describe("LandingApp(세션 확인)", () => {
 
     expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
     expect(redirect).not.toHaveBeenCalled();
+  });
+
+  describe("앱 로고에서 온 방문(?from=app)", () => {
+    it("세션이 있어도 서비스로 되돌려 보내지 않고 랜딩을 그리며, CTA는 '계속 풀기'(/) 하나만 보인다", async () => {
+      vi.mocked(supabase.auth.getSession).mockResolvedValue({
+        data: { session: createFakeSession() },
+        error: null,
+      });
+      const redirect = vi.fn();
+      render(<LandingApp redirectToService={redirect} search="?from=app" />);
+
+      expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("수풀잉");
+      expect(redirect).not.toHaveBeenCalled();
+      const continueLinks = screen.getAllByRole("link", { name: "계속 풀기" });
+      expect(continueLinks).toHaveLength(2); // Nav + CTA
+      for (const link of continueLinks) expect(link).toHaveAttribute("href", "/");
+      expect(screen.queryByRole("link", { name: "무료 체험 시작하기" })).toBeNull();
+      expect(screen.queryByText(/바로 가입할 수 있습니다/)).toBeNull();
+      expect(screen.getByText(/풀던 문제로 바로 돌아갈 수 있습니다/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "카카오로 시작하기" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Google로 시작하기" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "이메일로 로그인 · 가입하기" })).toBeNull();
+    });
+
+    it("세션이 없으면 소셜 시작 버튼과 이메일 링크(/login)를 보인다", async () => {
+      vi.mocked(supabase.auth.getSession).mockResolvedValue({
+        data: { session: null },
+        error: null,
+      });
+      render(<LandingApp redirectToService={vi.fn()} search="?from=app" />);
+
+      expect(await screen.findByRole("button", { name: "카카오로 시작하기" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "이메일로 로그인 · 가입하기" })).toHaveAttribute(
+        "href",
+        "/login",
+      );
+      expect(screen.queryByRole("link", { name: "계속 풀기" })).toBeNull();
+    });
+
+    it("쿼리가 없으면 세션이 있을 때 기존대로 서비스 루트(/)로 보낸다", async () => {
+      vi.mocked(supabase.auth.getSession).mockResolvedValue({
+        data: { session: createFakeSession() },
+        error: null,
+      });
+      const redirect = vi.fn();
+      render(<LandingApp redirectToService={redirect} search="" />);
+
+      await waitFor(() => expect(redirect).toHaveBeenCalledWith("/"));
+    });
+  });
+
+  it("비로그인이면 CTA에 이메일 로그인·가입 링크(/login)를 보인다", async () => {
+    vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null });
+    render(<LandingApp redirectToService={vi.fn()} />);
+
+    expect(await screen.findByRole("link", { name: "이메일로 로그인 · 가입하기" })).toHaveAttribute(
+      "href",
+      "/login",
+    );
   });
 
   describe("getSession이 늦거나 멈출 때", () => {
@@ -113,7 +174,7 @@ describe("LandingApp(세션 확인)", () => {
 
       fireTimeout();
 
-      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("학교에서는 알겠다는데");
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("수풀잉");
       expect(redirect).not.toHaveBeenCalled();
     });
 

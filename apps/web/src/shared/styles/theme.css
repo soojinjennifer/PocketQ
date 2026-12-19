@@ -74,9 +74,7 @@
   --color-landing-status-error: var(--color-landing-status-error);
   --color-landing-status-error-row: var(--color-landing-status-error-row);
   --font-landing-sans: var(--font-landing-sans);
-  --font-landing-hand: var(--font-landing-hand);
   --font-landing-math: var(--font-landing-math);
-  --font-landing-system: var(--font-landing-system);
   --radius-landing-icon-sm: var(--radius-landing-icon-sm);
   --radius-landing-icon: var(--radius-landing-icon);
   --radius-landing-well: var(--radius-landing-well);
@@ -92,4 +90,6 @@
   --shadow-landing-well: var(--shadow-landing-well);
   --shadow-landing-video-frame: var(--shadow-landing-video-frame);
   --shadow-landing-chip: var(--shadow-landing-chip);
+  --shadow-landing-soft: var(--shadow-landing-soft);
+  --shadow-landing-button-soft: var(--shadow-landing-button-soft);
 }

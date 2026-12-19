@@ -19,6 +19,7 @@ import {
   RECOGNIZE_CONNECTION_ERROR_DESCRIPTION,
   RECOGNIZE_CONNECTION_ERROR_TITLE,
 } from "../../../features/problem-recognition/connectionErrorMessage";
+import { useHasSolveWorkInProgress } from "../../../features/problem-input/useHasSolveWorkInProgress";
 import { useProblemInput } from "../../../features/problem-input/useProblemInput";
 import { ActionBar } from "../../../features/solve-session/ActionBar";
 import { EmptyStateHint } from "../../../features/solve-session/EmptyStateHint";
@@ -144,6 +145,7 @@ export function SolvePencilcanvasPage() {
     cancelRecognition,
     beginRecognitionEdit,
   } = useProblemInput();
+  const hasWorkInProgress = useHasSolveWorkInProgress();
 
   const problemCardData: ProblemCardData = capturedImage
     ? { imageUrl: capturedImage.previewUrl }
@@ -398,7 +400,7 @@ export function SolvePencilcanvasPage() {
   return (
     <div className="bg-canvas-texture solve-no-callout relative h-dvh">
       <ModalScope overlay={modal}>
-        <SolveHeader />
+        <SolveHeader hasWorkInProgress={hasWorkInProgress} />
 
         {/* 사진 보관함용 숨은 파일 input(INPUT-4) — "사진으로 문제 인식" 메뉴의 "사진 보관함"이 `openPicker()`로 연다. */}
         <input {...photoUploadInputProps} />

@@ -125,12 +125,11 @@
   --color-landing-status-error-row: #c97b6e1f;
 
   /* 랜딩 글꼴(D-4) — 웹폰트는 `apps/web/home.html`에서만 CDN `<link>`로 불러온다(font-display: swap). */
-  --font-landing-sans: "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", sans-serif;
-  --font-landing-hand: Gaegu, "Pretendard Variable", sans-serif;
-  /* 수식 줄 안의 한글은 STIX에 없어 Pretendard(고딕)로 대체한다(검수 M-6, Figma와 일치). */
-  --font-landing-math: "STIX Two Math", "STIX Two Text", "Cambria Math", "Pretendard Variable", Pretendard, serif;
-  /* 푸터 `Text/Footnote`만 SF Pro다(Figma 원본 유지, D-9). 앱 전역 글꼴 스택과 같다. */
-  --font-landing-system: "SF Pro", -apple-system, "Apple SD Gothic Neo", sans-serif;
+  /* 2026-12-14 오너 결정: 랜딩 전체 NanumSquare ac(Figma `NanumSquare_ac`). `@kfonts/nanum-square-ac`가 '나눔스퀘어_ac'로 등록한다.
+     굵기는 300/400/700/800뿐이라 SemiBold(600)는 브라우저가 Bold(700)로 맞춘다 — Figma에서도 SemiBold → Bold로 바꿨다. */
+  --font-landing-sans: "나눔스퀘어_ac", "NanumSquare_ac", -apple-system, "Apple SD Gothic Neo", sans-serif;
+  /* 수식 줄 안의 한글은 STIX에 없어 본문 글꼴(NanumSquare ac)로 대체한다(검수 M-6). */
+  --font-landing-math: "STIX Two Math", "STIX Two Text", "Cambria Math", "나눔스퀘어_ac", "NanumSquare_ac", serif;
 
   /* 랜딩 모서리(D-20) — `docs/LANDING_DESIGN.md` §2.4 Figma 실측값만 등록한다. */
   --radius-landing-icon-sm: 8px;
@@ -159,4 +158,8 @@
   --shadow-landing-video-frame: 0px 24px 60px #00000059;
   /* Status Chip / Kakao / Google — Figma에서 확인된 두 레이어만 옮겼다(세 번째 레이어는 결정 필요, §2.5). */
   --shadow-landing-chip: 0px 8px 8px #232b3824, 0px 3px 0px #232b3836;
+  /* 랜딩 v2(2026-12, Figma 효과 스타일 `Landing/Shadow Soft`·`Landing/Button Soft`) — 오너 요청 "그림자가 너무 강하지 않게".
+     기존 Rest/Raised·Button Deep의 단단한 0-blur 오프셋을 없애거나 얕게 줄였다. */
+  --shadow-landing-soft: 0px 1px 2px #232b380f, 0px 8px 24px #232b3812;
+  --shadow-landing-button-soft: 0px 2px 0px #0f1c1e47, 0px 6px 14px #2335381f;
 }

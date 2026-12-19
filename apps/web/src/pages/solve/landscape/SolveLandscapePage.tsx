@@ -27,6 +27,7 @@ import { figureSlotContent } from "../../../features/figure-visualization/LazySo
 import { ChatBubble } from "../../../features/follow-up-chat/ChatBubble";
 import { ChatFooter, type ChatFooterHandle } from "../../../features/follow-up-chat/ChatFooter";
 import { SuggestionPill } from "../../../features/follow-up-chat/SuggestionPill";
+import { useHasSolveWorkInProgress } from "../../../features/problem-input/useHasSolveWorkInProgress";
 import { useProblemInput } from "../../../features/problem-input/useProblemInput";
 import { ActionBar } from "../../../features/solve-session/ActionBar";
 import { SolveHeader } from "../../../features/solve-session/SolveHeader";
@@ -134,6 +135,7 @@ export function SolveLandscapePage() {
     resetResume,
     returnToWorkFromResult,
   } = useProblemInput();
+  const hasWorkInProgress = useHasSolveWorkInProgress();
 
   // 마이페이지 "다시 풀기"로 진입한 경우(`RecognizedProblemBar`의 "다시 풀기" → `/solve/landscape`),
   // 사진/필기 재입력 없이 저장된 인식 결과를 재수화하고 곧바로 풀이를 시작한다. 마이페이지는
@@ -354,7 +356,7 @@ export function SolveLandscapePage() {
   return (
     <div className="bg-canvas-texture solve-no-callout relative h-dvh">
       <ModalScope overlay={modal}>
-        <SolveHeader />
+        <SolveHeader hasWorkInProgress={hasWorkInProgress} />
 
         {/* 캔버스/PenRail 소스 전환(오너 승인, work-order 6단계 발견 A 수정): 진단(DIAG) 결과가
             준비된 뒤에는 이 화면이 학생이 실제로 쓴 WORK 캔버스(`workStrokes`)를 보여줘야 한다 —

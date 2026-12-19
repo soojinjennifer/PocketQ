@@ -13,7 +13,9 @@ type LandingButtonVariant =
   | "secondary-m"
   | "secondary-l"
   | "secondary-block"
-  | "kakao-m";
+  | "kakao-m"
+  /** `brand/deep` 띠 위의 밝은 버튼(만화 띠 배너). */
+  | "on-deep-s";
 
 /** 라벨 줄높이는 Figma `normal`(Landing/Label·Button 스타일). */
 const BASE = "inline-flex items-center justify-center gap-2 rounded-full leading-normal whitespace-nowrap";
@@ -30,21 +32,23 @@ const VARIANT_STYLES: Record<LandingButtonVariant, string> = {
   "secondary-block":
     "bg-bg-elevated text-landing-brand-deep border border-landing-border-edge w-full px-4 py-3 text-sm font-bold",
   "kakao-m": "bg-kakao-bg text-kakao-label px-[26px] py-[15px] text-base font-bold",
+  "on-deep-s": "bg-landing-bg-page text-landing-brand-deep px-[18px] py-2.5 text-sm font-bold",
 };
 
 /**
- * 눌리는 버튼(`a`·`button`)에만 주는 입체 그림자. 일러스트(`span`)는 눌릴 것처럼 보이지 않도록 그림자 없이 평평하게
- * 그린다(Figma 2026-11-11 갱신 — How Step 3 `봐 주세요`, Demo `Choice` 버튼의 effect 제거).
+ * 눌리는 버튼(`a`·`button`)에만 주는 그림자. 일러스트(`span`)는 눌릴 것처럼 보이지 않도록 그림자 없이 평평하게
+ * 그린다(Figma 2026-11-11). 랜딩 v2(2026-12)부터 Primary는 얕은 `button-soft`, 나머지는 퍼지는 `soft`만 쓴다.
  */
 const INTERACTIVE_SHADOW: Record<LandingButtonVariant, string> = {
-  "primary-s": "shadow-landing-rest",
-  "primary-m": "shadow-landing-button-deep",
-  "primary-l": "shadow-landing-button-deep",
-  "primary-block": "shadow-landing-button-deep",
-  "secondary-m": "shadow-landing-chip",
-  "secondary-l": "shadow-landing-rest",
-  "secondary-block": "shadow-landing-rest",
-  "kakao-m": "shadow-landing-chip",
+  "primary-s": "shadow-landing-button-soft",
+  "primary-m": "shadow-landing-button-soft",
+  "primary-l": "shadow-landing-button-soft",
+  "primary-block": "shadow-landing-button-soft",
+  "secondary-m": "shadow-landing-soft",
+  "secondary-l": "shadow-landing-soft",
+  "secondary-block": "shadow-landing-soft",
+  "kakao-m": "shadow-landing-soft",
+  "on-deep-s": "shadow-landing-button-soft",
 };
 
 interface CommonProps {
@@ -61,6 +65,7 @@ type LandingButtonProps = CommonProps &
         onClick: MouseEventHandler<HTMLButtonElement>;
         disabled?: boolean;
         "aria-busy"?: boolean;
+        "aria-haspopup"?: "dialog";
       }
     /** 일러스트(Step 카드, Demo 카드) — 상호작용하지 않는다(탭 순서에 들어가지 않음, §7). 그림자 없이 평평하다. */
     | { as: "span" }
@@ -91,6 +96,7 @@ export function LandingButton(props: LandingButtonProps) {
         onClick={props.onClick}
         disabled={props.disabled}
         aria-busy={props["aria-busy"]}
+        aria-haspopup={props["aria-haspopup"]}
         className={`${classes} ${LANDING_HIT_AREA} cursor-pointer disabled:cursor-default disabled:opacity-50 ${LANDING_FOCUS_RING}`}
       >
         {props.children}
