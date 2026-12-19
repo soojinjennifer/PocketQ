@@ -1,20 +1,26 @@
 /**
- * 약관·개인정보처리방침 개정 고지 상수(NOTICE-1, `docs/PRD_WHYMATH.md` §4.14, `.omc/plans/notice_plan.md`).
+ * 유료서비스 출시·약관·개인정보처리방침 개정 고지 상수(NOTICE-1, `docs/PRD_WHYMATH.md` §4.14, `docs/legal/POLICY_2026-12.md` §7,
+ * 공지문 `docs/legal/NOTICE_2026-12-22.md` §1).
  *
  * 서버 공지(NOTICE-2)가 생기기 전까지 고지 내용·기간은 이 상수가 유일한 기준이다. 고지 기록(BILL-12)은
  * `noticeStartsAt`·`effectiveAt`과 배포 커밋·시각을 `docs/DEPLOYMENT.md`·L1 결제 PRD §9에 남긴다.
  *
- * 문구 출처: Figma NOTICE-1A 팝업 카드 `595:1268`(Solve `595:1253`·마이페이지 `595:1310`), NOTICE-1B 배너 `595:1500`,
- * 설정 메뉴 행 `595:1571`. 시행일(`effectiveAt`) 전후로 "시행돼요"/"시행되고 있어요", "시행"/"시행 중"이 바뀐다.
+ * 일정: 12/22 18:00 게시 → 12/30 신규 유료 상품 판매(구매 계약에 새 유료조건 적용, 기존 회원 자동 청구 없음) → 2027-01-22 00:00
+ * 기존 회원의 중요한 일반 약관 변경 적용. `effectiveAt`(시행 전/후 문구 전환)은 판매 시작 12/30이다. 고지를 읽는 것은 동의가 아니다 —
+ * 읽음 처리를 "동의"로 부르지 않고, 확인 버튼은 "확인했어요"다. 일괄 재동의 게이트는 두지 않는다.
  *
- * 재동의(DN-10 변경, AUTH-12)는 `features/auth`의 재동의 게이트가 맡는다(시행 시각은 `validation`의 `CONSENT_CUTOVER_AT`).
- * 최신 버전 동의자에게는 고지 팝업을 띄우지 않는다(D16) — 판정은 page가 `useLegalNotice`의 `hasCurrentConsent`로 넘긴다.
- * 개정 요약 두 줄과 비교 페이지 주소는 재동의 게이트와 함께 쓰므로 `shared/lib/legal/legalRevision.ts`에 있다.
+ * 문구 출처: Figma NOTICE-1A 팝업 카드 `595:1268`(Solve `595:1253`·마이페이지 `595:1310`), NOTICE-1B 배너 `595:1500`,
+ * 설정 메뉴 행 `595:1571`의 구조. 문구는 새 정책에 맞춰 바꿨다 — 결정 필요: Figma 문구 갱신.
+ * 개정본(`2026-12-30`) 동의자에게는 고지 팝업을 띄우지 않는다(D16) — 판정은 page가 `useLegalNotice`의 `hasCurrentConsent`로 넘긴다.
+ * 개정 요약과 문서 주소는 가입 동의 행과 함께 쓰므로 `shared/lib/legal/legalRevision.ts`에 있다.
  */
 
 import {
   LEGAL_REVISION_SUMMARY_LINES,
+  PRIVACY_CHANGES_HREF,
+  PRIVACY_REVISED_HREF,
   TERMS_CHANGES_HREF,
+  TERMS_REVISED_HREF,
 } from "../../shared/lib/legal/legalRevision";
 
 /** 시행일 전(`upcoming`)·시행일부터(`effective`) — 팝업 부제·배너 문구가 바뀐다. */
@@ -53,12 +59,9 @@ export interface LegalNotice {
   detailsHref: string;
 }
 
-/**
- * 개정 전문 주소. 12/22 법률 검토 뒤 `terms.html`/`privacy.html`을 개정본으로 바꾸기 전까지는 초안 사본을 가리킨다.
- * 바꾼 뒤에는 `/terms.html`·`/privacy.html`로 되돌린다.
- */
-const TERMS_FULL_TEXT_HREF = "/terms-v1.2.html";
-const PRIVACY_FULL_TEXT_HREF = "/privacy-v1.1.html";
+/** 기존 회원 안내 문장 — 12/30 전후 모두 같은 문장(날짜로 두 적용일을 밝힌다). */
+const EXISTING_MEMBER_LINE =
+  "기존 회원에게 자동으로 요금이 청구되지는 않아요. 기존 회원에게는 이용약관의 중요한 변경 사항이 2027년 1월 22일부터 적용돼요.";
 
 export const TERMS_V1_2_NOTICE: LegalNotice = {
   id: "terms-v1.2",
@@ -66,23 +69,24 @@ export const TERMS_V1_2_NOTICE: LegalNotice = {
   noticeStartsAt: "2026-12-22T18:00:00+09:00",
   effectiveAt: "2026-12-30T00:00:00+09:00",
   endsAt: "2027-01-29T23:59:59+09:00",
-  title: "이용약관·개인정보처리방침이 바뀌어요",
+  title: "유료 서비스 출시와 약관 개정 안내",
   subtitle: {
-    upcoming: "2026년 12월 30일부터 새 이용약관(v1.2)과 개인정보처리방침(v1.1)이 시행돼요.",
-    effective: "2026년 12월 30일부터 새 이용약관(v1.2)과 개인정보처리방침(v1.1)이 시행되고 있어요.",
+    upcoming: `2026년 12월 30일부터 유료 상품(Basic·크레딧 충전)을 제공해요. ${EXISTING_MEMBER_LINE}`,
+    effective: `2026년 12월 30일부터 유료 상품(Basic·크레딧 충전)을 제공하고 있어요. ${EXISTING_MEMBER_LINE}`,
   },
   boxLines: LEGAL_REVISION_SUMMARY_LINES,
   links: [
-    { label: "바뀐 내용 비교 보기", href: TERMS_CHANGES_HREF },
-    { label: "이용약관 전문", href: TERMS_FULL_TEXT_HREF },
-    { label: "개인정보처리방침 전문", href: PRIVACY_FULL_TEXT_HREF },
+    { label: "이용약관 바뀐 내용 비교 보기", href: TERMS_CHANGES_HREF },
+    { label: "개인정보처리방침 바뀐 내용 보기", href: PRIVACY_CHANGES_HREF },
+    { label: "개정 이용약관 전문", href: TERMS_REVISED_HREF },
+    { label: "개정 개인정보처리방침 전문", href: PRIVACY_REVISED_HREF },
   ],
   banner: {
-    upcoming: "이용약관·개인정보처리방침 개정 안내 · 12월 30일 시행",
-    effective: "이용약관·개인정보처리방침 개정 안내 · 12월 30일부터 시행 중",
+    upcoming: "유료 서비스 출시·약관 개정 안내 · 12월 30일 판매 시작, 기존 회원 1월 22일 적용",
+    effective: "유료 서비스 출시·약관 개정 안내 · 12월 30일부터 판매 중, 기존 회원 1월 22일 적용",
   },
   settingsLabel: "약관·개인정보처리방침 개정 안내",
-  settingsValue: "12월 30일 시행",
+  settingsValue: "1월 22일 적용",
   detailsHref: TERMS_CHANGES_HREF,
 };
 

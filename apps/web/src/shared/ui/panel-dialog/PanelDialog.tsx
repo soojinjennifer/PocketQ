@@ -24,6 +24,11 @@ interface PanelDialogProps {
   align?: "start" | "center";
   /** 제목 위 장식 그림(7A 로고 76, 스크린리더에서 숨김). `align="center"`면 가운데. */
   media?: ReactNode;
+  /**
+   * `onClose`가 없을 때 첫 포커스 위치. 기본 `"firstButton"`(카드 안 첫 활성 버튼).
+   * `"heading"`은 내용이 길어 카드가 스크롤되는 팝업용 — 화면 밖 맨 아래 버튼 대신 제목에 포커스한다(WCAG 2.4.11).
+   */
+  initialFocus?: "firstButton" | "heading";
   children: ReactNode;
 }
 
@@ -44,6 +49,7 @@ export function PanelDialog({
   closeDisabled = false,
   align = "start",
   media,
+  initialFocus = "firstButton",
   children,
 }: PanelDialogProps) {
   const autoTitleId = useId();
@@ -60,10 +66,17 @@ export function PanelDialog({
       return;
     }
     const card = overlayRef.current?.querySelector<HTMLElement>('[role="dialog"]');
+    const heading =
+      initialFocus === "heading" ? card?.querySelector<HTMLElement>(`[id="${headingId}"]`) : null;
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+      return;
+    }
     const firstEnabled = card?.querySelector<HTMLButtonElement>("button:not(:disabled)");
     // 카드 아래쪽 버튼에 포커스해도 카드가 맨 아래로 스크롤된 채 열리지 않게 한다(NOTICE-1 사후 검수).
     (firstEnabled ?? card)?.focus({ preventScroll: true });
-  }, []);
+  }, [headingId, initialFocus]);
 
   useEffect(() => {
     if (closeDisabled || !onClose) return;
@@ -86,7 +99,7 @@ export function PanelDialog({
         tabIndex={closable ? undefined : -1}
         className={[
           FLOW_CARD,
-          "max-h-[calc(100dvh-2rem)] overflow-y-auto",
+          "max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain",
           closable ? null : "outline-none",
           align === "center" ? "text-center" : null,
         ]

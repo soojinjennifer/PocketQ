@@ -2,12 +2,13 @@ import type { User } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import {
   buildSignupConsentMetadata,
-  consentGateModeFor,
-  CONSENT_POLICY_VERSION,
+  consentPolicyVersionAt,
   hasAgreedToLatestConsent,
   hasSignupConsent,
   isConsentComplete,
+  isRevisedConsentVersion,
   isSignupConsentCurrent,
+  needsConsentGate,
 } from "./signupConsent";
 
 function userWith(metadata: object): User {
@@ -23,13 +24,43 @@ const OLD_METADATA = {
   privacy_agreed_at: OLD_AT,
   consent_policy_version: "2026-10-29",
 };
-/** 2026-12-30 00:00:00 KST와 그 1초 전. */
+/** 2026-12-30 00:00:00 KST와 그 1초 전, 기존 회원 적용일 2027-01-22 00:00:00 KST. */
 const CUTOVER = new Date("2026-12-30T00:00:00+09:00");
 const ONE_SECOND_BEFORE = new Date("2026-12-29T23:59:59+09:00");
+const MEMBER_EFFECTIVE = new Date("2027-01-22T00:00:00+09:00");
 
 describe("signupConsent", () => {
-  it("정책 버전은 2026-12-30이다(12/22 배포 뒤 동의자는 재동의 대상이 아니다)", () => {
-    expect(CONSENT_POLICY_VERSION).toBe("2026-12-30");
+  describe("consentPolicyVersionAt — 기록할 버전(시각 기준)", () => {
+    it("12/22 배포 직후~12/29 23:59:59.999 KST 가입은 현행본 2026-10-29를 기록한다", () => {
+      expect(consentPolicyVersionAt(new Date("2026-12-22T18:00:00+09:00"))).toBe("2026-10-29");
+      expect(consentPolicyVersionAt(ONE_SECOND_BEFORE)).toBe("2026-10-29");
+      expect(consentPolicyVersionAt(new Date(CUTOVER.getTime() - 1))).toBe("2026-10-29");
+    });
+
+    it("12/30 00:00:00 KST 정각부터는 개정본 2026-12-30을 기록한다", () => {
+      expect(consentPolicyVersionAt(CUTOVER)).toBe("2026-12-30");
+      expect(consentPolicyVersionAt(MEMBER_EFFECTIVE)).toBe("2026-12-30");
+    });
+
+    it("개정본 판정은 2026-12-30 이상이다", () => {
+      expect(isRevisedConsentVersion("2026-10-29")).toBe(false);
+      expect(isRevisedConsentVersion("2026-12-30")).toBe(true);
+      expect(isRevisedConsentVersion("2027-03-01")).toBe(true);
+    });
+  });
+
+  it("가입 경계: 12/29 23:59:59 KST 가입은 2026-10-29, 12/30 00:00:00 KST 가입은 2026-12-30을 기록한다", () => {
+    const before = buildSignupConsentMetadata(ONE_SECOND_BEFORE);
+    expect(before.consent_policy_version).toBe("2026-10-29");
+    expect(before.consent_history).toEqual([
+      { version: "2026-10-29", agreed_at: ONE_SECOND_BEFORE.toISOString(), age_band: "14_plus", source: "register" },
+    ]);
+
+    const at = buildSignupConsentMetadata(CUTOVER);
+    expect(at.consent_policy_version).toBe("2026-12-30");
+    expect(at.consent_history).toEqual([
+      { version: "2026-12-30", agreed_at: CUTOVER.toISOString(), age_band: "14_plus", source: "register" },
+    ]);
   });
 
   it("buildSignupConsentMetadata는 세 일시를 같은 ISO 시각으로, 버전·연령 구분·이력과 함께 만든다", () => {
@@ -39,25 +70,37 @@ describe("signupConsent", () => {
       age14_confirmed_at: "2026-12-22T01:02:03.000Z",
       terms_agreed_at: "2026-12-22T01:02:03.000Z",
       privacy_agreed_at: "2026-12-22T01:02:03.000Z",
-      consent_policy_version: "2026-12-30",
+      consent_policy_version: "2026-10-29",
       age_band: "14_plus",
       consent_history: [
-        { version: "2026-12-30", agreed_at: "2026-12-22T01:02:03.000Z", age_band: "14_plus", source: "register" },
+        { version: "2026-10-29", agreed_at: "2026-12-22T01:02:03.000Z", age_band: "14_plus", source: "register" },
       ],
     });
   });
 
-  it("이력이 없는 기존 사용자의 첫 재동의는 기존 필드를 migrated 첫 항목으로 옮긴 뒤 새 항목을 더한다", () => {
+  it("policyVersion을 넘기면 시각과 관계없이 그 버전(화면이 보여 준 문서)을 기록한다", () => {
+    const metadata = buildSignupConsentMetadata(CUTOVER, "register", undefined, "2026-10-29");
+    expect(metadata.consent_policy_version).toBe("2026-10-29");
+    expect(metadata.consent_history[0]?.version).toBe("2026-10-29");
+  });
+
+  it("이력 배열이 없는 기존 기록에 새 동의를 저장하면 기존 필드를 migrated 첫 항목으로 옮긴 뒤 새 항목을 더한다", () => {
     const now = new Date("2026-12-30T01:00:00.000Z");
 
-    const metadata = buildSignupConsentMetadata(now, "reconsent", OLD_METADATA);
+    const metadata = buildSignupConsentMetadata(now, "gate", OLD_METADATA);
 
     expect(metadata.consent_history).toEqual([
       { version: "2026-10-29", agreed_at: OLD_AT, age_band: "14_plus", source: "migrated" },
-      { version: "2026-12-30", agreed_at: now.toISOString(), age_band: "14_plus", source: "reconsent" },
+      { version: "2026-12-30", agreed_at: now.toISOString(), age_band: "14_plus", source: "gate" },
     ]);
     expect(metadata.age14_confirmed_at).toBe(now.toISOString());
     expect(metadata.consent_policy_version).toBe("2026-12-30");
+  });
+
+  it("폐지된 재동의 게이트가 남긴 reconsent 이력 항목도 읽어서 이어 붙인다", () => {
+    const legacy = { version: "2026-12-30", agreed_at: "2026-12-30T00:00:00.000Z", age_band: "14_plus", source: "reconsent" };
+    const metadata = buildSignupConsentMetadata(MEMBER_EFFECTIVE, "gate", { ...OLD_METADATA, consent_history: [legacy] });
+    expect(metadata.consent_history[0]).toEqual(legacy);
   });
 
   it("이력 배열이 있으면 이어 붙이고, 모양이 맞지 않는 항목은 버린다", () => {
@@ -94,37 +137,29 @@ describe("signupConsent", () => {
     expect(hasSignupConsent(userWith({ consent_policy_version: full.consent_policy_version }))).toBe(false);
   });
 
-  it("isSignupConsentCurrent·consentGateModeFor는 시행 시각을 경계로 구버전 사용자를 재동의로 보낸다", () => {
-    const oldUser = userWith(OLD_METADATA);
-    const newUser = userWith(buildSignupConsentMetadata(new Date("2026-12-22T00:00:00.000Z")));
+  it.each([
+    ["2026-10-26(초기 배포분)", "2026-10-26"],
+    ["2026-10-29(개정 전)", "2026-10-29"],
+    ["2026-12-30(개정본)", "2026-12-30"],
+  ])("완전한 동의 기록(%s)이면 시각과 관계없이 게이트가 없다(일괄 재동의 폐지)", (_label, version) => {
+    const user = userWith({ ...OLD_METADATA, consent_policy_version: version });
 
-    expect(isSignupConsentCurrent(oldUser, ONE_SECOND_BEFORE)).toBe(true);
-    expect(consentGateModeFor(oldUser, ONE_SECOND_BEFORE)).toBeNull();
-    expect(isSignupConsentCurrent(oldUser, CUTOVER)).toBe(false);
-    expect(consentGateModeFor(oldUser, CUTOVER)).toBe("reconsent");
-
-    expect(consentGateModeFor(newUser, ONE_SECOND_BEFORE)).toBeNull();
-    expect(consentGateModeFor(newUser, CUTOVER)).toBeNull();
-
-    expect(consentGateModeFor(userWith({ nickname: "새싹" }), ONE_SECOND_BEFORE)).toBe("initial");
-    expect(consentGateModeFor(userWith({ nickname: "새싹" }), CUTOVER)).toBe("initial");
-    expect(consentGateModeFor(null, CUTOVER)).toBe("initial");
+    expect(isSignupConsentCurrent(user)).toBe(true);
+    expect(needsConsentGate(user)).toBe(false);
   });
 
-  it("2026-10-26 버전 사용자는 12/29 23:59:59 KST에 게이트 없음, 12/30 00:00:00 KST부터 재동의", () => {
-    const earliest = userWith({ ...OLD_METADATA, consent_policy_version: "2026-10-26" });
-
-    expect(isSignupConsentCurrent(earliest, ONE_SECOND_BEFORE)).toBe(true);
-    expect(consentGateModeFor(earliest, ONE_SECOND_BEFORE)).toBeNull();
-    expect(isSignupConsentCurrent(earliest, CUTOVER)).toBe(false);
-    expect(consentGateModeFor(earliest, CUTOVER)).toBe("reconsent");
-    // 고지 팝업 숨김은 계속 "2026-12-30에 동의했는가"다.
-    expect(hasAgreedToLatestConsent(earliest)).toBe(false);
+  it("동의 기록이 없거나 버전을 읽을 수 없으면 최초 동의 게이트가 필요하다", () => {
+    expect(needsConsentGate(userWith({ nickname: "새싹" }))).toBe(true);
+    expect(needsConsentGate(null)).toBe(true);
+    expect(needsConsentGate(userWith({ ...OLD_METADATA, consent_policy_version: undefined }))).toBe(true);
+    expect(needsConsentGate(userWith({ ...OLD_METADATA, consent_policy_version: "latest" }))).toBe(true);
   });
 
   it("hasAgreedToLatestConsent는 시각과 무관하게 2026-12-30 버전 동의만 참이다(고지 팝업 숨김, D16)", () => {
-    expect(hasAgreedToLatestConsent(userWith(buildSignupConsentMetadata()))).toBe(true);
+    expect(hasAgreedToLatestConsent(userWith(buildSignupConsentMetadata(CUTOVER)))).toBe(true);
+    expect(hasAgreedToLatestConsent(userWith(buildSignupConsentMetadata(ONE_SECOND_BEFORE)))).toBe(false);
     expect(hasAgreedToLatestConsent(userWith(OLD_METADATA))).toBe(false);
+    expect(hasAgreedToLatestConsent(userWith({ ...OLD_METADATA, consent_policy_version: "2026-10-26" }))).toBe(false);
     expect(hasAgreedToLatestConsent(userWith({ consent_policy_version: "2026-12-30" }))).toBe(false);
     expect(hasAgreedToLatestConsent(null)).toBe(false);
   });

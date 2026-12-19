@@ -16,3 +16,4 @@
 - [Billing credits C1 QA](billing_credits_c1.md) — 2026-12-17 CONDITIONAL, 12-18 recheck PASS (doc drift Q34/Q35); no local Postgres so SQL unexecuted; FK key-share deadlock, user-insertable column trusted by billing, doc/SQL drift patterns
 - [NOTICE-1 web MVP QA](notice_1_web_mvp.md) — 2026-12-18 PASS; billingPhase2 focus flake is pre-existing (repro on base via git archive); setup.ts global notice mock; AUTH-12 follow-up
 - [AUTH-12 재동의 게이트](auth12_reconsent_gate.md) — 2026-12-18 PASS/LOW; 경계 검증 tsx 레시피(api node_modules tsx), 사전 컷오버 규칙은 PRD 문자 그대로가 아님
+- [2026-12 policy P0 QA](policy_2026_12_p0.md) — 2026-12-19 CONDITIONAL; stale HTML-comment/archive-page pattern, P0→P1 doc-vs-implementation trap, no-touch tsx paths recipe, parallel-test flake

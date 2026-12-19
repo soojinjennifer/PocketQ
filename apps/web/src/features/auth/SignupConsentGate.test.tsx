@@ -1,12 +1,11 @@
 import { AuthApiError } from "@supabase/supabase-js";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteUnconsentedAccount } from "../../shared/api/deleteUnconsentedAccount";
 import { supabase } from "../../shared/lib/supabase/client";
 import { expectBackgroundInert, expectNoInert } from "../../test/expectBackgroundInert";
 import { createFakeSession, createUnconsentedSession } from "../../test/supabaseTestUtils";
-import type { ConsentGateMode } from "./signupConsent";
 import { SignupConsentGate } from "./SignupConsentGate";
 
 vi.mock("../../shared/lib/supabase/client", () => ({
@@ -26,24 +25,16 @@ vi.mock("../../shared/api/deleteUnconsentedAccount", () => ({
 
 const AGE_14_PLUS = /^만 14세 이상이에요/;
 const AGE_UNDER_14 = /^만 14세 미만이에요/;
-const TERMS = "(필수) 이용약관에 동의합니다 (v1.2)";
-const PRIVACY = "(필수) 개인정보처리방침에 동의합니다 (v1.1)";
+/** 기본 판정 시각 — 12/22 배포 뒤·12/30 전환 전(현행본 표기·기록). 실제 시계에 기대지 않는다. */
+const BEFORE_CUTOVER = new Date("2026-12-23T09:00:00+09:00");
+const CUTOVER = new Date("2026-12-30T00:00:00+09:00");
+const TERMS = "(필수) 이용약관에 동의합니다";
+const PRIVACY = "(필수) 개인정보처리방침에 동의합니다";
 const INITIAL_SUBMIT = "동의하고 시작하기";
-const RECONSENT_SUBMIT = "동의하고 계속하기";
 const INITIAL_DECLINE = "동의하지 않고 나가기";
-const RECONSENT_DECLINE = "동의하지 않아요";
-const UNDER_AGE_TITLE = "만 14세 미만은 보호자 동의 가입을 준비하고 있어요 (1월 중 오픈)";
-const DECLINE_TITLE = "동의하지 않으면 수풀잉을 계속 이용할 수 없어요";
-
-const OLD_AT = "2026-11-01T00:00:00.000Z";
-const OLD_METADATA = {
-  nickname: "새싹",
-  grade: "M2",
-  age14_confirmed_at: OLD_AT,
-  terms_agreed_at: OLD_AT,
-  privacy_agreed_at: OLD_AT,
-  consent_policy_version: "2026-10-29",
-};
+const UNDER_AGE_TITLE = "지금은 만 14세 이상만 가입할 수 있어요";
+const UNDER_AGE_DESCRIPTION =
+  "2027년 1월 15일부터 보호자(법정대리인) 동의를 거쳐 가입할 수 있도록 준비하고 있어요.\n지금 만든 계정과 기록은 삭제할 수 있어요.";
 
 type UpdateUserResult = Awaited<ReturnType<typeof supabase.auth.updateUser>>;
 
@@ -53,15 +44,14 @@ function consentedUserResult(): UpdateUserResult {
 
 function renderGate({
   onConsented = vi.fn(),
-  mode,
   currentMetadata,
-}: { onConsented?: (userId: string) => void; mode?: ConsentGateMode; currentMetadata?: unknown } = {}) {
+}: { onConsented?: (userId: string) => void; currentMetadata?: unknown } = {}) {
   render(
     <MemoryRouter initialEntries={["/mypage"]}>
       <Routes>
         <Route
           path="/mypage"
-          element={<SignupConsentGate mode={mode} currentMetadata={currentMetadata} onConsented={onConsented} />}
+          element={<SignupConsentGate currentMetadata={currentMetadata} onConsented={onConsented} />}
         />
         <Route path="/login" element={<div>LoginPage</div>} />
       </Routes>
@@ -71,10 +61,10 @@ function renderGate({
 }
 
 /** 이동 방식(push/replace)까지 확인할 때 쓴다. 게이트만 렌더하므로 이동은 훅 하나만 일으킨다. */
-function renderGateWithRouter(mode: ConsentGateMode = "initial") {
+function renderGateWithRouter() {
   const router = createMemoryRouter(
     [
-      { path: "/mypage", element: <SignupConsentGate mode={mode} onConsented={vi.fn()} /> },
+      { path: "/mypage", element: <SignupConsentGate onConsented={vi.fn()} /> },
       { path: "/login", element: <div>LoginPage</div> },
     ],
     { initialEntries: ["/mypage"] },
@@ -107,6 +97,12 @@ function deferred<T>() {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(supabase.auth.signOut).mockResolvedValue({ error: null });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(BEFORE_CUTOVER);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("SignupConsentGate — 최초 동의(initial, AUTH-G1)", () => {
@@ -130,8 +126,9 @@ describe("SignupConsentGate — 최초 동의(initial, AUTH-G1)", () => {
     );
     expect(screen.getByRole("group", { name: "가입 동의 (모두 필수)" })).toBeInTheDocument();
     expect(screen.getByRole("main")).toHaveClass("min-h-dvh");
-    // 재동의 전용 요소는 없다.
-    expect(screen.queryByRole("link", { name: /바뀐 내용 비교 보기/ })).not.toBeInTheDocument();
+    // 재동의 게이트(개정 요약·비교 링크)는 없다(일괄 재동의 폐지).
+    expect(screen.queryByRole("link", { name: /바뀐 내용/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "이용약관과 개인정보처리방침이 바뀌었어요" })).not.toBeInTheDocument();
   });
 
   it("오류 영역은 role=alert만 쓰고(aria-live 없음), 체크리스트는 카드 안 plain 변형이다", () => {
@@ -180,13 +177,46 @@ describe("SignupConsentGate — 최초 동의(initial, AUTH-G1)", () => {
         "terms_agreed_at",
       ].sort(),
     );
-    expect(data["consent_policy_version"]).toBe("2026-12-30");
+    expect(data["consent_policy_version"]).toBe("2026-10-29");
     expect(data["age_band"]).toBe("14_plus");
     expect(data["terms_agreed_at"]).toBe(data["age14_confirmed_at"]);
     expect(data["privacy_agreed_at"]).toBe(data["age14_confirmed_at"]);
     expect(data["consent_history"]).toEqual([
-      { version: "2026-12-30", agreed_at: data["age14_confirmed_at"], age_band: "14_plus", source: "gate" },
+      { version: "2026-10-29", agreed_at: data["age14_confirmed_at"], age_band: "14_plus", source: "gate" },
     ]);
+  });
+
+  it("12/30 00:00 KST부터 연 게이트는 개정본(v1.2·v1.1) 링크를 보여주고 2026-12-30을 기록한다", async () => {
+    vi.setSystemTime(CUTOVER);
+    vi.mocked(supabase.auth.updateUser).mockResolvedValue(consentedUserResult());
+    const onConsented = renderGate();
+
+    expect(screen.getByRole("link", { name: "이용약관 보기 (새 탭)" })).toHaveAttribute("href", "/terms-v1.2.html");
+    expect(screen.getByRole("link", { name: "개인정보처리방침 보기 (새 탭)" })).toHaveAttribute(
+      "href",
+      "/privacy-v1.1.html",
+    );
+    fireEvent.click(screen.getByRole("radio", { name: AGE_14_PLUS }));
+    fireEvent.click(screen.getByRole("checkbox", { name: `${TERMS} (v1.2)` }));
+    fireEvent.click(screen.getByRole("checkbox", { name: `${PRIVACY} (v1.1)` }));
+    fireEvent.click(screen.getByRole("button", { name: INITIAL_SUBMIT }));
+
+    await waitFor(() => expect(onConsented).toHaveBeenCalled());
+    expect(updateUserData()["consent_policy_version"]).toBe("2026-12-30");
+  });
+
+  it("전환 전에 연 게이트는 화면을 연 채 12/30 00:00이 지나도 보여 준 현행본 버전(2026-10-29)을 기록한다", async () => {
+    vi.setSystemTime(new Date("2026-12-29T23:59:50+09:00"));
+    vi.mocked(supabase.auth.updateUser).mockResolvedValue(consentedUserResult());
+    const onConsented = renderGate();
+
+    vi.setSystemTime(CUTOVER);
+    fillAll();
+    fireEvent.click(screen.getByRole("button", { name: INITIAL_SUBMIT }));
+
+    await waitFor(() => expect(onConsented).toHaveBeenCalled());
+    expect(updateUserData()["consent_policy_version"]).toBe("2026-10-29");
+    expect(screen.getByRole("link", { name: "이용약관 보기 (새 탭)" })).toHaveAttribute("href", "/terms.html");
   });
 
   it("제출 중에는 모든 컨트롤이 비활성이고 스피너와 aria-busy를 표시한다", async () => {
@@ -258,22 +288,18 @@ describe("SignupConsentGate — 최초 동의(initial, AUTH-G1)", () => {
 });
 
 describe("SignupConsentGate — 만 14세 미만 '준비 중'(G2b)", () => {
-  it.each<ConsentGateMode>(["initial", "reconsent"])(
-    "%s 모드에서 만 14세 미만을 고르면 2버튼 alertdialog가 뜨고 초기 포커스는 취소다(P1)",
-    (mode) => {
-      renderGate({ mode });
+  it("만 14세 미만을 고르면 2버튼 alertdialog가 뜨고 초기 포커스는 취소다(P1) — 개시 확정 표현 없음", () => {
+    renderGate();
 
-      fireEvent.click(screen.getByRole("radio", { name: AGE_UNDER_14 }));
+    fireEvent.click(screen.getByRole("radio", { name: AGE_UNDER_14 }));
 
-      const dialog = screen.getByRole("alertdialog", { name: UNDER_AGE_TITLE });
-      expect(dialog).toHaveAccessibleDescription(
-        mode === "initial" ? "지금 만든 계정과 기록은 삭제할 수 있어요." : "계정과 학습 기록은 삭제할 수 있어요.",
-      );
-      expect(screen.getByRole("button", { name: "삭제하고 나가기" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
-      expect(supabase.auth.updateUser).not.toHaveBeenCalled();
-    },
-  );
+    const dialog = screen.getByRole("alertdialog", { name: UNDER_AGE_TITLE });
+    expect(dialog).toHaveAccessibleDescription(UNDER_AGE_DESCRIPTION);
+    expect(dialog).not.toHaveTextContent(/오픈/);
+    expect(screen.getByRole("button", { name: "삭제하고 나가기" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
+    expect(supabase.auth.updateUser).not.toHaveBeenCalled();
+  });
 
   it("만 14세 미만을 골라도 두 항목을 모두 선택한 상태로 제출할 수 없다(저장 0)", () => {
     renderGate();
@@ -384,106 +410,5 @@ describe("SignupConsentGate — 만 14세 미만 '준비 중'(G2b)", () => {
     expect(await screen.findByText("이미 동의가 완료된 계정이에요")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
-  });
-});
-
-describe("SignupConsentGate — 재동의(reconsent, AUTH-G2)", () => {
-  it("개정 안내 제목·설명·개정 요약 두 줄·비교 링크 2개(새 탭)를 보여준다", () => {
-    renderGate({ mode: "reconsent", currentMetadata: OLD_METADATA });
-
-    expect(
-      screen.getByRole("heading", { level: 1, name: "이용약관과 개인정보처리방침이 바뀌었어요" }),
-    ).toHaveFocus();
-    expect(screen.getByText("· 월정액 Basic과 선불 충전의 요금, 환불 기준을 정했어요.")).toBeInTheDocument();
-    expect(screen.getByText("· 결제 정보와 보호자 정보를 처리하는 내용을 더했어요.")).toBeInTheDocument();
-
-    expect(
-      screen.getByText(
-        "2026년 12월 30일부터 새 이용약관(v1.2)과 개인정보처리방침(v1.1)이 시행돼요. 계속 이용하려면 다시 동의해 주세요.",
-      ),
-    ).toBeInTheDocument();
-    const terms = screen.getByRole("link", { name: "이용약관 바뀐 내용 비교 보기 (새 탭)" });
-    expect(terms).toHaveAttribute("href", "/terms-v1.2-changes.html");
-    expect(terms).toHaveAttribute("target", "_blank");
-    const privacy = screen.getByRole("link", { name: "개인정보처리방침 바뀐 내용 비교 보기 (새 탭)" });
-    expect(privacy).toHaveAttribute("href", "/privacy-v1.1-changes.html");
-    expect(privacy).toHaveAttribute("target", "_blank");
-
-    // 연령을 다시 묻는다(D11) — 기본 선택 없음.
-    expect(screen.getByRole("radio", { name: AGE_14_PLUS })).not.toBeChecked();
-    expect(screen.getByRole("button", { name: RECONSENT_SUBMIT })).toBeDisabled();
-  });
-
-  it("동의하면 이전 기록을 migrated 이력으로 남기고 source reconsent 항목을 더해 저장한다", async () => {
-    vi.mocked(supabase.auth.updateUser).mockResolvedValue(consentedUserResult());
-    const onConsented = renderGate({ mode: "reconsent", currentMetadata: OLD_METADATA });
-
-    fillAll();
-    fireEvent.click(screen.getByRole("button", { name: RECONSENT_SUBMIT }));
-
-    await waitFor(() => expect(onConsented).toHaveBeenCalledWith("test-user-id"));
-    const data = updateUserData();
-    expect(data["consent_policy_version"]).toBe("2026-12-30");
-    expect(data["consent_history"]).toEqual([
-      { version: "2026-10-29", agreed_at: OLD_AT, age_band: "14_plus", source: "migrated" },
-      { version: "2026-12-30", agreed_at: data["age14_confirmed_at"], age_band: "14_plus", source: "reconsent" },
-    ]);
-    // 학년·닉네임 같은 다른 키는 보내지 않는다(Supabase가 최상위 키 단위로 합친다).
-    expect(data).not.toHaveProperty("grade");
-    expect(data).not.toHaveProperty("nickname");
-  });
-
-  it("'동의하지 않아요'는 계정 삭제 / 로그아웃 확인 팝업을 열고, 초기 포커스는 로그아웃이다", () => {
-    renderGate({ mode: "reconsent", currentMetadata: OLD_METADATA });
-
-    fireEvent.click(screen.getByRole("button", { name: RECONSENT_DECLINE }));
-
-    expect(screen.getByRole("alertdialog", { name: DECLINE_TITLE })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "계정 삭제" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "로그아웃" })).toHaveFocus();
-    expectBackgroundInert();
-    expect(deleteUnconsentedAccount).not.toHaveBeenCalled();
-    expect(supabase.auth.signOut).not.toHaveBeenCalled();
-  });
-
-  it("계정 삭제 → API → 로컬 signOut → /login(replace)", async () => {
-    vi.mocked(deleteUnconsentedAccount).mockResolvedValue("deleted");
-    const router = renderGateWithRouter("reconsent");
-
-    fireEvent.click(screen.getByRole("button", { name: RECONSENT_DECLINE }));
-    fireEvent.click(screen.getByRole("button", { name: "계정 삭제" }));
-
-    expect(await screen.findByText("LoginPage")).toBeInTheDocument();
-    expect(router.state.historyAction).toBe("REPLACE");
-    expect(deleteUnconsentedAccount).toHaveBeenCalledTimes(1);
-    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
-    expect(supabase.auth.updateUser).not.toHaveBeenCalled();
-  });
-
-  it("로그아웃 → 계정은 지우지 않고 기록도 바꾸지 않은 채 /login", async () => {
-    renderGate({ mode: "reconsent", currentMetadata: OLD_METADATA });
-
-    fireEvent.click(screen.getByRole("button", { name: RECONSENT_DECLINE }));
-    fireEvent.click(screen.getByRole("button", { name: "로그아웃" }));
-
-    expect(await screen.findByText("LoginPage")).toBeInTheDocument();
-    expect(supabase.auth.signOut).toHaveBeenCalledTimes(1);
-    expect(deleteUnconsentedAccount).not.toHaveBeenCalled();
-    expect(supabase.auth.updateUser).not.toHaveBeenCalled();
-  });
-
-  it("계정 삭제가 실패하면 팝업을 닫고 오류를 보여주며 포커스를 '동의하지 않아요'로 돌려준다", async () => {
-    vi.mocked(deleteUnconsentedAccount).mockRejectedValue(new Error("boom"));
-    renderGate({ mode: "reconsent", currentMetadata: OLD_METADATA });
-
-    fireEvent.click(screen.getByRole("button", { name: RECONSENT_DECLINE }));
-    fireEvent.click(screen.getByRole("button", { name: "계정 삭제" }));
-
-    expect(
-      await screen.findByText("계정 정보를 삭제하지 못했어요. 잠시 후 다시 시도해 주세요"),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(supabase.auth.signOut).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByRole("button", { name: RECONSENT_DECLINE })).toHaveFocus());
   });
 });

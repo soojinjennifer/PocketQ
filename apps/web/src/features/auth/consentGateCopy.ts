@@ -1,39 +1,26 @@
 import {
-  PRIVACY_CHANGES_HREF,
+  PRIVACY_REVISED_HREF,
   PRIVACY_REVISION_LABEL,
-  TERMS_CHANGES_HREF,
+  TERMS_REVISED_HREF,
   TERMS_REVISION_LABEL,
 } from "../../shared/lib/legal/legalRevision";
 import type { ChoiceOption } from "../../shared/ui/choice-group/ChoiceGroup";
-import type { AgeBand, ConsentGateMode } from "./signupConsent";
+import { isRevisedConsentVersion, type AgeBand } from "./signupConsent";
 
 /**
- * 가입 동의 게이트(AUTH-G1 `601:1545`·`601:1578`)·재동의 게이트(AUTH-G2 `601:1615`, 세로 `601:1766`)·팝업(`601:1816`·`601:1833`) 문구.
- * Figma 섹션 `601:1544`. 문구 조정은 이 파일만 고친다. 결정 필요 항목은 Figma 메모 `601:1849`와 `docs/SIGNUP_CONSENT_DESIGN.md`.
+ * 가입 동의 게이트(AUTH-G1 `601:1545`·`601:1578`)·만 14세 미만 팝업(`601:1833`) 문구. Figma 섹션 `601:1544`.
+ * 문구 조정은 이 파일만 고친다. 결정 필요 항목은 Figma 메모 `601:1849`와 `docs/SIGNUP_CONSENT_DESIGN.md`.
+ *
+ * 재동의 게이트(AUTH-G2)는 일괄 재동의 폐지(`docs/legal/POLICY_2026-12.md` §5)로 쓰지 않는다 — 그 문구도 두지 않는다.
  */
-interface GateModeCopy {
-  title: string;
+export const CONSENT_GATE_COPY = {
+  title: "시작하기 전에 확인해 주세요",
   /** 제목 아래 설명(Subheadline 15/20). */
-  description: string;
-  submitLabel: string;
+  description: "수풀잉을 이용하려면 나이를 고르고 아래 내용에 동의해 주세요.",
+  submitLabel: "동의하고 시작하기",
   /** 44px 텍스트 링크 행의 보조 동작. */
-  declineLabel: string;
-}
-
-export const CONSENT_GATE_COPY: Readonly<Record<ConsentGateMode, GateModeCopy>> = {
-  initial: {
-    title: "시작하기 전에 확인해 주세요",
-    description: "수풀잉을 이용하려면 나이를 고르고 아래 내용에 동의해 주세요.",
-    submitLabel: "동의하고 시작하기",
-    declineLabel: "동의하지 않고 나가기",
-  },
-  reconsent: {
-    title: "이용약관과 개인정보처리방침이 바뀌었어요",
-    description: `2026년 12월 30일부터 새 이용약관(${TERMS_REVISION_LABEL})과 개인정보처리방침(${PRIVACY_REVISION_LABEL})이 시행돼요. 계속 이용하려면 다시 동의해 주세요.`,
-    submitLabel: "동의하고 계속하기",
-    declineLabel: "동의하지 않아요",
-  },
-};
+  declineLabel: "동의하지 않고 나가기",
+} as const;
 
 /**
  * 연령 2택(AUTH-11, L1_AUTH §2, Figma AUTH-G1 카드 `601:1551`). 그룹 제목은 보이는 Subheadline Semibold 행이고, 그 id가
@@ -45,37 +32,47 @@ export const AGE_BAND_OPTIONS: readonly ChoiceOption<AgeBand>[] = [
   { value: "under_14", title: "만 14세 미만이에요", description: "보호자 동의가 필요해요" },
 ];
 
-/** 필수 동의 행 문구(게이트·`/register` 공용). 앞의 "(필수)"는 공용 체크리스트가 붙인다. */
-export const TERMS_CONSENT_LABEL = `이용약관에 동의합니다 (${TERMS_REVISION_LABEL})`;
-export const PRIVACY_CONSENT_LABEL = `개인정보처리방침에 동의합니다 (${PRIVACY_REVISION_LABEL})`;
+/** 동의 행이 가리키는 문서 한 건. */
+export interface ConsentDocumentCopy {
+  /** 앞의 "(필수)"는 공용 체크리스트가 붙인다. */
+  label: string;
+  href: string;
+}
 
-/** 재동의 게이트의 비교 페이지 행(`MenuRow`, 새 탭). */
-export const RECONSENT_COMPARE_LINKS = [
-  { label: "이용약관 바뀐 내용 비교 보기", href: TERMS_CHANGES_HREF },
-  { label: "개인정보처리방침 바뀐 내용 비교 보기", href: PRIVACY_CHANGES_HREF },
-] as const;
-
-/** 만 14세 미만 "준비 중" 팝업(G2b `601:1833`). AUTH-13(1/15) 전까지. 설명은 모드마다 다르다. */
-export const UNDER_AGE_DIALOG_COPY = {
-  title: "만 14세 미만은 보호자 동의 가입을 준비하고 있어요 (1월 중 오픈)",
-  description: {
-    initial: "지금 만든 계정과 기록은 삭제할 수 있어요.",
-    reconsent: "계정과 학습 기록은 삭제할 수 있어요.",
-  } satisfies Record<ConsentGateMode, string>,
-  actionLabel: "삭제하고 나가기",
-  cancelLabel: "취소",
-} as const;
+export interface ConsentDocumentsCopy {
+  terms: ConsentDocumentCopy;
+  privacy: ConsentDocumentCopy;
+}
 
 /**
- * 재동의 거부 확인 팝업(G2 `601:1816`). 설명은 약관 v1.2 제11조 제2항(유료 이용권 탈퇴 안내)을 줄여 담은 임시 문구다 —
- * 결정 필요: 법률 확인 뒤 확정.
+ * 기록할 동의 버전(`consentPolicyVersionAt`)에 맞는 필수 동의 행 문구·문서 주소(게이트·`/register` 공용). 화면이 보여 주는 문서와
+ * 기록하는 버전이 항상 같아야 한다.
+ * - 2026-10-29(현행): `/terms.html`·`/privacy.html`, 버전 표기 없음
+ * - 2026-12-30(개정): `/terms-v1.2.html`·`/privacy-v1.1.html`, "(v1.2)"·"(v1.1)" 표기
  */
-export const DECLINE_DIALOG_COPY = {
-  title: "동의하지 않으면 수풀잉을 계속 이용할 수 없어요",
-  description:
-    "계정을 삭제하면 학습 기록도 함께 지워지고 되돌릴 수 없어요. 남은 크레딧은 사라지고, App Store 구독은 따로 해지해야 해요.\n로그아웃하면 다음에 로그인할 때 다시 물어봐요.",
-  actionLabel: "계정 삭제",
-  cancelLabel: "로그아웃",
+export function consentDocumentsFor(policyVersion: string): ConsentDocumentsCopy {
+  if (isRevisedConsentVersion(policyVersion)) {
+    return {
+      terms: { label: `이용약관에 동의합니다 (${TERMS_REVISION_LABEL})`, href: TERMS_REVISED_HREF },
+      privacy: { label: `개인정보처리방침에 동의합니다 (${PRIVACY_REVISION_LABEL})`, href: PRIVACY_REVISED_HREF },
+    };
+  }
+  return {
+    terms: { label: "이용약관에 동의합니다", href: "/terms.html" },
+    privacy: { label: "개인정보처리방침에 동의합니다", href: "/privacy.html" },
+  };
+}
+
+/** 만 14세 미만 안내의 공통 제목·준비 문구(AUTH-13 1/15 전). 개시 확정 표현을 쓰지 않는다. */
+const UNDER_AGE_TITLE = "지금은 만 14세 이상만 가입할 수 있어요";
+const UNDER_AGE_PREPARING = "2027년 1월 15일부터 보호자(법정대리인) 동의를 거쳐 가입할 수 있도록 준비하고 있어요.";
+
+/** 게이트에서 만 14세 미만을 골랐을 때의 팝업(G2b `601:1833`). 이미 만든 계정이 있어 삭제 동작을 둔다. */
+export const UNDER_AGE_DIALOG_COPY = {
+  title: UNDER_AGE_TITLE,
+  description: `${UNDER_AGE_PREPARING}\n지금 만든 계정과 기록은 삭제할 수 있어요.`,
+  actionLabel: "삭제하고 나가기",
+  cancelLabel: "취소",
 } as const;
 
 /**
@@ -83,7 +80,7 @@ export const DECLINE_DIALOG_COPY = {
  * 결정 필요: Figma 프레임 없음(AUTH-G1은 게이트만 그렸다).
  */
 export const REGISTER_UNDER_AGE_DIALOG_COPY = {
-  title: UNDER_AGE_DIALOG_COPY.title,
-  description: "보호자 동의 가입이 열리면 가입할 수 있어요.",
+  title: UNDER_AGE_TITLE,
+  description: UNDER_AGE_PREPARING,
   actionLabel: "확인",
 } as const;

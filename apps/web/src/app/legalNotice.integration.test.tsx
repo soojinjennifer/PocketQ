@@ -55,8 +55,8 @@ const { fetchBillingStatus } = await import("../shared/api/billingStatus");
 const { fetchCheckoutPreview } = await import("../shared/api/billingCheckout");
 const { routeConfig } = await import("./routes");
 
-const NOTICE_TITLE = "이용약관·개인정보처리방침이 바뀌어요";
-const BANNER_TEXT = "이용약관·개인정보처리방침 개정 안내 · 12월 30일 시행";
+const NOTICE_TITLE = "유료 서비스 출시와 약관 개정 안내";
+const BANNER_TEXT = "유료 서비스 출시·약관 개정 안내 · 12월 30일 판매 시작, 기존 회원 1월 22일 적용";
 const PAYWALL_TITLE = "Basic 구독이 필요해요";
 const BILLING_MESSAGE = "무료 운영 중이에요. 12월 29일까지 무료로 이용할 수 있어요.";
 
@@ -162,7 +162,8 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
 
     const dialog = await screen.findByRole("dialog", { name: NOTICE_TITLE });
     expect(router.state.location.pathname).toBe("/solve/pencilcanvas");
-    expect(dialog).toHaveAccessibleDescription(/2026년 12월 30일부터 새 이용약관\(v1\.2\)과 개인정보처리방침\(v1\.1\)이 시행돼요\./);
+    expect(dialog).toHaveAccessibleDescription(/2026년 12월 30일부터 유료 상품\(Basic·크레딧 충전\)을 제공해요\./);
+    expect(dialog).toHaveAccessibleDescription(/2027년 1월 22일부터 적용돼요\./);
     expect(within(dialog).queryByRole("button", { name: "닫기" })).toBeNull();
     // Escape로 닫히지 않는다(DN-8).
     fireEvent.keyDown(document, { key: "Escape" });
@@ -211,7 +212,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
     ["시행 뒤(12/30)", "2026-12-30T09:00:00+09:00"],
   ])("개정 버전(2026-12-30)에 이미 동의한 사용자는 %s Solve·마이페이지 팝업 없음, 배너는 있음(D16)", async (_label, at) => {
     vi.setSystemTime(new Date(at));
-    // `createFakeSession` 기본 동의 기록은 현재 정책 버전(2026-12-30)이다.
+    // `createFakeSession` 기본 동의 기록은 개정본 버전(2026-12-30)이다.
     vi.mocked(supabase.auth.getSession).mockResolvedValue({
       data: { session: createFakeSession({ id: "user-latest", user_metadata: { grade: "M2" } }) },
       error: null,
@@ -222,7 +223,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
     await router.navigate("/mypage");
     await screen.findByText(BILLING_MESSAGE);
     expect(screen.queryByRole("dialog", { name: NOTICE_TITLE })).toBeNull();
-    expect(screen.getByText(/이용약관·개인정보처리방침 개정 안내/)).toBeInTheDocument();
+    expect(screen.getByText(/유료 서비스 출시·약관 개정 안내/)).toBeInTheDocument();
   });
 
   it("노출 시작 1초 전에는 Solve 팝업·마이페이지 배너가 없다", async () => {

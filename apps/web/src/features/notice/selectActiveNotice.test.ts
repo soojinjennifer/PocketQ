@@ -56,14 +56,15 @@ describe("TERMS_V1_2_NOTICE 상수", () => {
       endsAt: "2027-01-29T23:59:59+09:00",
       detailsHref: "/terms-v1.2-changes.html",
       settingsLabel: "약관·개인정보처리방침 개정 안내",
-      settingsValue: "12월 30일 시행",
+      settingsValue: "1월 22일 적용",
     });
     expect(TERMS_V1_2_NOTICE.banner).toEqual({
-      upcoming: "이용약관·개인정보처리방침 개정 안내 · 12월 30일 시행",
-      effective: "이용약관·개인정보처리방침 개정 안내 · 12월 30일부터 시행 중",
+      upcoming: "유료 서비스 출시·약관 개정 안내 · 12월 30일 판매 시작, 기존 회원 1월 22일 적용",
+      effective: "유료 서비스 출시·약관 개정 안내 · 12월 30일부터 판매 중, 기존 회원 1월 22일 적용",
     });
     expect(TERMS_V1_2_NOTICE.links.map((link) => link.href)).toEqual([
       "/terms-v1.2-changes.html",
+      "/privacy-v1.1-changes.html",
       "/terms-v1.2.html",
       "/privacy-v1.1.html",
     ]);

@@ -1,19 +1,33 @@
 import type { User } from "@supabase/supabase-js";
-import { hasConsentedToVersion, hasSignupConsentMetadata, isConsentCurrent } from "validation";
+import {
+  CONSENT_VERSION_FROM_CUTOVER,
+  hasConsentedToVersion,
+  hasSignupConsentMetadata,
+  isConsentCurrent,
+  requiredConsentVersion,
+} from "validation";
 
 /**
- * 가입 동의 정책 버전(D3). 지금 제출하는 동의에 기록되는 버전이다. 12/22 배포에서 `"2026-12-30"`으로 올렸다(AUTH-12,
- * `docs/prd/L1_AUTH.md` §4.1) — 이 배포 뒤 동의한 사용자는 2026-12-30 00:00 KST 시행 뒤에도 재동의 게이트를 보지 않는다.
- * 게이트가 요구하는 버전은 시각으로 정한다(`validation`의 `requiredConsentVersion`).
+ * 시각 `now`에 제출하는 가입 동의에 기록할 정책 버전(D3). 2026-12-30 00:00 KST 전에는 현행 약관 v1.1·방침 v1.0(`"2026-10-29"`),
+ * 그 시각부터 개정 약관 v1.2·방침 v1.1(`"2026-12-30"`). 12/22~12/29 가입자는 현행본에 동의하므로 `"2026-10-29"`를 기록한다.
+ * 기록할 버전만 정하고, 기존 동의의 유효 판정에는 쓰지 않는다(일괄 재동의 폐지, `docs/legal/POLICY_2026-12.md` §5).
  */
-export const CONSENT_POLICY_VERSION = "2026-12-30";
+export function consentPolicyVersionAt(now: Date): string {
+  return requiredConsentVersion(now);
+}
+
+/** 개정 약관 v1.2·방침 v1.1에 해당하는 동의 버전인지(화면의 문서 링크·버전 표기 선택용). */
+export function isRevisedConsentVersion(policyVersion: string): boolean {
+  return policyVersion >= CONSENT_VERSION_FROM_CUTOVER;
+}
 
 /** 가입 연령 구분(L1_AUTH §2). 화면은 기본 선택 없이 둘 중 하나를 고르게 한다. */
 export type AgeBand = "14_plus" | "under_14";
 
 /**
- * 동의 이력 항목의 출처(L1_AUTH §4.1). `migrated`는 이력 배열이 생기기 전의 기존 필드 값을 첫 재동의 때 옮긴 항목이다 —
- * 가입 폼에서 했는지 게이트에서 했는지 알 수 없어 따로 표시한다.
+ * 동의 이력 항목의 출처(L1_AUTH §4.1). `migrated`는 이력 배열이 생기기 전의 기존 필드 값을 새 동의 때 옮긴 항목이다 —
+ * 가입 폼에서 했는지 게이트에서 했는지 알 수 없어 따로 표시한다. `reconsent`는 폐지된 재동의 게이트가 남겼을 수 있는 기존 기록을
+ * 읽기 위해 남겨 둔다(새로 쓰지 않는다).
  */
 export type ConsentSource = "register" | "gate" | "reconsent" | "migrated";
 
@@ -55,28 +69,25 @@ export function hasSignupConsent(user: User | null): boolean {
   return hasSignupConsentMetadata(user?.user_metadata);
 }
 
-/** AUTH-12 — 판정 시각에 필요한 버전 이상으로 동의했는지(서버 `DELETE /api/account/unconsented`와 같은 규칙). */
-export function isSignupConsentCurrent(user: User | null, now: Date): boolean {
-  return isConsentCurrent(user?.user_metadata, now);
+/**
+ * 가입 동의 기록이 완전한지(세 일시 + `YYYY-MM-DD` 버전, 서버 `DELETE /api/account/unconsented`와 같은 규칙). 버전 값·시각과
+ * 관계없다 — 개정 시행 뒤에도 구버전 동의자를 게이트로 막지 않는다(일괄 재동의 폐지).
+ */
+export function isSignupConsentCurrent(user: User | null): boolean {
+  return isConsentCurrent(user?.user_metadata);
 }
 
 /**
- * 지금 받는 최신 정책 버전(`CONSENT_POLICY_VERSION`)에 이미 동의했는지. 시각과 무관하다 — 시행 전이라도 개정본에 동의한 사용자는
- * 고지 팝업을 볼 필요가 없다(NOTICE-1 D16). page가 이 값을 `useLegalNotice`에 넘긴다.
+ * 개정 약관 v1.2·방침 v1.1(`"2026-12-30"`) 이상에 이미 동의했는지. 시각과 무관하다 — 개정본에 동의하고 가입한 사용자는 개정 고지
+ * 팝업을 볼 필요가 없다(NOTICE-1 D16). page가 이 값을 `useLegalNotice`에 넘긴다.
  */
 export function hasAgreedToLatestConsent(user: User | null): boolean {
-  return hasConsentedToVersion(user?.user_metadata, CONSENT_POLICY_VERSION);
+  return hasConsentedToVersion(user?.user_metadata, CONSENT_VERSION_FROM_CUTOVER);
 }
 
-/** 게이트 모드(L1_AUTH §3): 기록 없음 → `initial`, 기록은 있으나 구버전 → `reconsent`. */
-export type ConsentGateMode = "initial" | "reconsent";
-
-/** 판정 시각에 보여줄 게이트. 동의가 유효하면 `null`(게이트 없음). */
-export function consentGateModeFor(user: User | null, now: Date): ConsentGateMode | null {
-  if (isSignupConsentCurrent(user, now)) {
-    return null;
-  }
-  return hasSignupConsent(user) ? "reconsent" : "initial";
+/** 동의 기록이 완전하지 않은 사용자에게 보호 화면 대신 최초 동의 게이트(AUTH-G1)를 보여줄지. */
+export function needsConsentGate(user: User | null): boolean {
+  return !isSignupConsentCurrent(user);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -98,7 +109,7 @@ function isConsentHistoryEntry(value: unknown): value is ConsentHistoryEntry {
 
 /**
  * 이전 메타데이터에서 이어 갈 이력. 이력 배열이 있으면 모양이 맞는 항목만 남긴다. 배열이 없고 이전 동의 기록(세 일시)이 있으면
- * 그 값을 `migrated` 첫 항목으로 옮긴다(L1_AUTH §4.1 — 기존 사용자의 첫 재동의).
+ * 그 값을 `migrated` 첫 항목으로 옮긴다(L1_AUTH §4.1).
  */
 function previousConsentHistory(previousMetadata: unknown): ConsentHistoryEntry[] {
   if (!isRecord(previousMetadata)) {
@@ -130,22 +141,25 @@ function previousConsentHistory(previousMetadata: unknown): ConsentHistoryEntry[
  * @param now 동의 시각
  * @param source 어디서 동의했는지
  * @param previousMetadata 저장 전 `user_metadata`(이력을 이어 붙이려고 읽는다). 회원가입처럼 이전 기록이 없으면 생략.
+ * @param policyVersion 기록할 정책 버전. 화면이 보여 준 문서의 버전을 넘긴다(`useConsentPolicyVersion`). 생략하면
+ *   `consentPolicyVersionAt(now)`.
  */
 export function buildSignupConsentMetadata(
   now: Date = new Date(),
-  source: Exclude<ConsentSource, "migrated"> = "register",
+  source: Exclude<ConsentSource, "migrated" | "reconsent"> = "register",
   previousMetadata?: unknown,
+  policyVersion: string = consentPolicyVersionAt(now),
 ): SignupConsentMetadata {
   const timestamp = now.toISOString();
   return {
     age14_confirmed_at: timestamp,
     terms_agreed_at: timestamp,
     privacy_agreed_at: timestamp,
-    consent_policy_version: CONSENT_POLICY_VERSION,
+    consent_policy_version: policyVersion,
     age_band: "14_plus",
     consent_history: [
       ...previousConsentHistory(previousMetadata),
-      { version: CONSENT_POLICY_VERSION, agreed_at: timestamp, age_band: "14_plus", source },
+      { version: policyVersion, agreed_at: timestamp, age_band: "14_plus", source },
     ],
   };
 }

@@ -8,12 +8,15 @@ const AGE_14_PLUS = /^만 14세 이상이에요/;
 const AGE_UNDER_14 = /^만 14세 미만이에요/;
 const TERMS = "(필수) 이용약관에 동의합니다 (v1.2)";
 const PRIVACY = "(필수) 개인정보처리방침에 동의합니다 (v1.1)";
+/** 개정본(v1.2·v1.1) 버전 — 이 파일의 기본. 현행본(2026-10-29) 표기는 따로 검증한다. */
+const REVISED = "2026-12-30";
 
 function Harness({ onChange }: { onChange?: (next: ConsentState) => void }) {
   const [value, setValue] = useState<ConsentState>(EMPTY_CONSENT_STATE);
   return (
     <ConsentChecklist
       value={value}
+      policyVersion={REVISED}
       onChange={(next) => {
         setValue(next);
         onChange?.(next);
@@ -88,17 +91,27 @@ describe("ConsentChecklist", () => {
     render(<Harness />);
 
     const terms = screen.getByRole("link", { name: "이용약관 보기 (새 탭)" });
-    expect(terms).toHaveAttribute("href", "/terms.html");
+    expect(terms).toHaveAttribute("href", "/terms-v1.2.html");
     expect(terms).toHaveAttribute("target", "_blank");
     expect(terms).toHaveAttribute("rel", "noopener noreferrer");
 
     const privacy = screen.getByRole("link", { name: "개인정보처리방침 보기 (새 탭)" });
-    expect(privacy).toHaveAttribute("href", "/privacy.html");
+    expect(privacy).toHaveAttribute("href", "/privacy-v1.1.html");
     expect(privacy).toHaveAttribute("target", "_blank");
     expect(privacy).toHaveAttribute("rel", "noopener noreferrer");
 
     // 연령 선택에는 링크가 없다.
     expect(screen.getAllByRole("link")).toHaveLength(2);
+  });
+
+  it("현행본 버전(2026-10-29)이면 버전 표기 없이 현행 약관·방침(/terms.html·/privacy.html)을 가리킨다", () => {
+    render(<ConsentChecklist value={EMPTY_CONSENT_STATE} policyVersion="2026-10-29" onChange={() => undefined} />);
+
+    expect(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다" })).toBeInTheDocument();
+    expect(screen.queryByText(/\(v1\.[12]\)/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "이용약관 보기 (새 탭)" })).toHaveAttribute("href", "/terms.html");
+    expect(screen.getByRole("link", { name: "개인정보처리방침 보기 (새 탭)" })).toHaveAttribute("href", "/privacy.html");
   });
 
   it("'보기' 링크를 눌러도 체크 상태가 바뀌지 않는다(링크는 라벨 밖 형제 요소)", () => {
@@ -124,7 +137,7 @@ describe("ConsentChecklist", () => {
   });
 
   it("disabled면 연령 라디오와 두 체크박스가 모두 비활성이다", () => {
-    render(<ConsentChecklist value={EMPTY_CONSENT_STATE} onChange={() => undefined} disabled />);
+    render(<ConsentChecklist value={EMPTY_CONSENT_STATE} policyVersion={REVISED} onChange={() => undefined} disabled />);
 
     for (const name of [TERMS, PRIVACY]) {
       expect(screen.getByRole("checkbox", { name })).toBeDisabled();
@@ -138,7 +151,7 @@ describe("ConsentChecklist", () => {
   });
 
   it("활성 상태의 행 라벨은 cursor-pointer다", () => {
-    render(<ConsentChecklist value={EMPTY_CONSENT_STATE} onChange={() => undefined} />);
+    render(<ConsentChecklist value={EMPTY_CONSENT_STATE} policyVersion={REVISED} onChange={() => undefined} />);
 
     const label = screen.getByText("이용약관에 동의합니다 (v1.2)").closest("label");
     expect(label).toHaveClass("cursor-pointer");
@@ -146,7 +159,7 @@ describe("ConsentChecklist", () => {
   });
 
   it("hintId를 넘기면 그 id로 sr-only 안내를 렌더한다", () => {
-    render(<ConsentChecklist value={EMPTY_CONSENT_STATE} onChange={() => undefined} hintId="consent-hint" />);
+    render(<ConsentChecklist value={EMPTY_CONSENT_STATE} policyVersion={REVISED} onChange={() => undefined} hintId="consent-hint" />);
 
     const hint = screen.getByText(CONSENT_INCOMPLETE_HINT);
     expect(hint).toHaveAttribute("id", "consent-hint");

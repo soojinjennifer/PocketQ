@@ -57,7 +57,7 @@ describe("PanelDialog", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).not.toHaveAttribute("tabindex");
     expect(dialog.className).toBe(
-      "flex w-full flex-col gap-4 rounded-[16px] bg-bg-elevated p-6 w-full max-w-[560px] max-h-[calc(100dvh-2rem)] overflow-y-auto",
+      "flex w-full flex-col gap-4 rounded-[16px] bg-bg-elevated p-6 w-full max-w-[560px] max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain",
     );
     expect(dialog.firstElementChild).toContainElement(screen.getByRole("heading", { level: 2 }));
   });

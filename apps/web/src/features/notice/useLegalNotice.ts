@@ -14,7 +14,7 @@ export interface LegalNoticeState {
 
 export interface UseLegalNoticeOptions {
   /**
-   * 사용자가 이미 최신 동의 버전(개정 약관·방침)에 동의했는지(NOTICE-1 D16, AUTH-12). 참이면 팝업을 띄우지 않고 배너만 둔다.
+   * 사용자가 이미 개정 약관·방침 버전(`2026-12-30`)에 동의하고 가입했는지(NOTICE-1 D16). 참이면 팝업을 띄우지 않고 배너만 둔다.
    * page가 `features/auth`의 판정을 받아 넘긴다(feature 간 직접 참조 금지). 기본 `false`(기존 동작).
    */
   hasCurrentConsent?: boolean;

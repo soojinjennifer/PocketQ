@@ -187,8 +187,9 @@ describe("라우팅", () => {
     fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "student@example.com" } });
     fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "password123" } });
     fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다 (v1.2)" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다 (v1.1)" }));
+    // 버전 표기는 가입 시각에 따라 붙는다(12/30부터 v1.2·v1.1) — 시각과 무관하게 찾는다.
+    fireEvent.click(screen.getByRole("checkbox", { name: /^\(필수\) 이용약관에 동의합니다/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /^\(필수\) 개인정보처리방침에 동의합니다/ }));
     fireEvent.click(screen.getByRole("button", { name: "이메일로 가입하기" }));
 
     // 레이스 컨디션 회귀 방지: signUp이 발급한 세션으로 인해 잠깐 authenticated 상태가 되더라도

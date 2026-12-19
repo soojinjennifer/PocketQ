@@ -14,15 +14,16 @@ export const SIGNUP_CONSENT_TIMESTAMP_KEYS = [
 export const CONSENT_POLICY_VERSION_KEY = "consent_policy_version";
 
 /**
- * 약관 v1.2·개인정보처리방침 v1.1 시행 시각(2026-12-30 00:00 KST = 2026-12-29T15:00:00Z, AUTH-12 D9).
- * 이 시각부터 필요한 동의 버전이 `CONSENT_VERSION_FROM_CUTOVER`로 바뀐다.
+ * 약관 v1.2·개인정보처리방침 v1.1 판매·기록 전환 시각(2026-12-30 00:00 KST = 2026-12-29T15:00:00Z).
+ * 이 시각은 **새로 기록할** 동의 버전만 바꾼다(`requiredConsentVersion`). 동의 유효 판정(`isConsentCurrent`)에는 쓰지 않는다 —
+ * 일괄 재동의를 두지 않는다(`docs/legal/POLICY_2026-12.md` §5, 오너 결정 2026-12-19).
  */
 export const CONSENT_CUTOVER_AT = "2026-12-29T15:00:00.000Z";
 
-/** 시행 시각 전에 필요한 동의 버전(약관 v1.1·방침 v1.0). */
+/** 전환 시각 전에 기록하는 동의 버전(약관 v1.1·방침 v1.0). */
 export const CONSENT_VERSION_BEFORE_CUTOVER = "2026-10-29";
 
-/** 시행 시각부터 필요한 동의 버전(약관 v1.2·방침 v1.1). */
+/** 전환 시각부터 기록하는 동의 버전(약관 v1.2·방침 v1.1). */
 export const CONSENT_VERSION_FROM_CUTOVER = "2026-12-30";
 
 const CONSENT_CUTOVER_MS = Date.parse(CONSENT_CUTOVER_AT);
@@ -33,7 +34,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * 세 동의 일시 키가 모두 비어 있지 않은 문자열이면 "동의 기록 있음"으로 본다. 버전은 보지 않는다 — 버전까지 따지는 판정은
+ * 세 동의 일시 키가 모두 비어 있지 않은 문자열이면 "동의 기록 있음"으로 본다. 버전은 보지 않는다 — 버전 모양까지 보는 판정은
  * `isConsentCurrent`다. 버전만 있는 메타데이터는 동의 기록 없음이다.
  */
 export function hasSignupConsentMetadata(metadata: unknown): boolean {
@@ -47,9 +48,8 @@ export function hasSignupConsentMetadata(metadata: unknown): boolean {
 }
 
 /**
- * 판정 시각에 필요한 동의 버전. 시행 시각 직전(2026-12-29 23:59:59.999 KST)까지 `"2026-10-29"`, 시행 시각부터 `"2026-12-30"`.
- * 시각을 읽을 수 없으면(Invalid Date) 더 엄격한 쪽(시행 후 버전)을 돌려준다. 시행 전 `isConsentCurrent`는 이 값과 버전을
- * 비교하지 않는다(기존 동작 유지) — 비교는 시행 시각부터다.
+ * 시각 `now`에 새로 제출하는 동의에 **기록할** 버전. 전환 시각 직전(2026-12-29 23:59:59.999 KST)까지 `"2026-10-29"`, 전환 시각부터
+ * `"2026-12-30"`. 시각을 읽을 수 없으면(Invalid Date) 전환 후 버전을 돌려준다. 기존 동의의 유효 판정에는 쓰지 않는다.
  */
 export function requiredConsentVersion(now: Date): string {
   return now.getTime() < CONSENT_CUTOVER_MS ? CONSENT_VERSION_BEFORE_CUTOVER : CONSENT_VERSION_FROM_CUTOVER;
@@ -77,17 +77,12 @@ export function hasConsentedToVersion(metadata: unknown, version: string): boole
 }
 
 /**
- * 판정 시각 기준으로 동의가 유효한지(AUTH-12). 거짓이면 웹은 게이트(기록 없음 → 최초, 기록 있음 → 재동의)를 보여주고,
- * 서버는 자가 삭제를 허용한다.
+ * 가입 동의 기록이 완전한지(AUTH-11). 세 동의 일시와 읽을 수 있는 버전(`YYYY-MM-DD`)이 있으면 버전 값·판정 시각과 관계없이 참이다.
+ * 거짓이면 웹은 최초 동의 게이트를 보여주고, 서버(`DELETE /api/account/unconsented`)는 자가 삭제를 허용한다.
  *
- * - 시행 시각 전: 동의 기록(세 일시)과 읽을 수 있는 버전(`YYYY-MM-DD`)이 있으면 버전 값과 관계없이 참
- *   (버전이 없거나 깨진 기록은 거짓 — 모든 쓰기 경로가 버전을 저장해 실사용자 해당 없음)
- *   (`2026-10-26` 초기 배포분 포함). 12/22 배포가 누구도 새로 막지 않게 한다(오너 결정 2026-12-18).
- * - 시행 시각부터: 저장된 버전이 `requiredConsentVersion(now)`(`2026-12-30`)보다 이전이 아니어야 참.
+ * 개정 시행 시각이 지나도 구버전 동의자를 막지 않는다(일괄 재동의 폐지, `docs/legal/POLICY_2026-12.md` §5) — 기존 회원의 중요한
+ * 일반 약관 변경은 2027-01-22부터 고지로 적용하고, 거부해도 기존 권리를 즉시 없애지 않는다.
  */
-export function isConsentCurrent(metadata: unknown, now: Date): boolean {
-  if (now.getTime() < CONSENT_CUTOVER_MS) {
-    return hasSignupConsentMetadata(metadata) && consentPolicyVersionOf(metadata) !== null;
-  }
-  return hasConsentedToVersion(metadata, requiredConsentVersion(now));
+export function isConsentCurrent(metadata: unknown): boolean {
+  return hasSignupConsentMetadata(metadata) && consentPolicyVersionOf(metadata) !== null;
 }

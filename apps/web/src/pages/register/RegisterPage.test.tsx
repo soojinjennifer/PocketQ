@@ -1,7 +1,7 @@
 import { AuthApiError } from "@supabase/supabase-js";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../../features/auth/AuthProvider";
 import { supabase } from "../../shared/lib/supabase/client";
 import { expectBackgroundInert, expectNoInert } from "../../test/expectBackgroundInert";
@@ -21,7 +21,14 @@ vi.mock("../../shared/lib/supabase/client", () => ({
   },
 }));
 
+/** 기본 판정 시각 — 12/22 배포 뒤·12/30 전환 전. 실제 시계에 기대지 않는다. */
+const BEFORE_CUTOVER = new Date("2026-12-23T09:00:00+09:00");
+const TERMS = "(필수) 이용약관에 동의합니다";
+const PRIVACY = "(필수) 개인정보처리방침에 동의합니다";
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(BEFORE_CUTOVER);
   vi.clearAllMocks();
   // RegisterPage는 useAuth()(holdPublicRedirect 제어)를 사용하므로 AuthProvider가 필요하다.
   // 이 파일은 PublicOnlyRoute 없이 RegisterPage만 격리 렌더링하므로 세션 상태는 항상 비로그인으로 둔다.
@@ -29,6 +36,10 @@ beforeEach(() => {
   vi.mocked(supabase.auth.onAuthStateChange).mockReturnValue({
     data: { subscription: { id: "test-subscription", callback: () => {}, unsubscribe: vi.fn() } },
   });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 function renderRegisterPage() {
@@ -66,8 +77,8 @@ describe("RegisterPage", () => {
 
   function tickAllConsents() {
     fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다 (v1.2)" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다 (v1.1)" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: TERMS }));
+    fireEvent.click(screen.getByRole("checkbox", { name: PRIVACY }));
   }
 
   function fillAndSubmit() {
@@ -98,8 +109,8 @@ describe("RegisterPage", () => {
 
   it("만 14세 미만을 고르면 '준비 중' 안내가 뜨고(배경 inert), 확인하면 연령 선택이 비워지고 포커스가 돌아오며 가입 요청은 없다", async () => {
     renderRegisterPage();
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다 (v1.2)" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다 (v1.1)" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: TERMS }));
+    fireEvent.click(screen.getByRole("checkbox", { name: PRIVACY }));
 
     screen.getByRole("radio", { name: /^만 14세 미만이에요/ }).focus();
     fireEvent.click(screen.getByRole("radio", { name: /^만 14세 미만이에요/ }));
@@ -107,8 +118,10 @@ describe("RegisterPage", () => {
     // 팝업이 열린 동안 폼은 inert — Tab이 팝업 밖으로 나가지 않는다.
     expectBackgroundInert();
     expect(
-      screen.getByRole("alertdialog", { name: "만 14세 미만은 보호자 동의 가입을 준비하고 있어요 (1월 중 오픈)" }),
-    ).toHaveAccessibleDescription("보호자 동의 가입이 열리면 가입할 수 있어요.");
+      screen.getByRole("alertdialog", { name: "지금은 만 14세 이상만 가입할 수 있어요" }),
+    ).toHaveAccessibleDescription(
+      "2027년 1월 15일부터 보호자(법정대리인) 동의를 거쳐 가입할 수 있도록 준비하고 있어요.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "확인" }));
 
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -127,10 +140,10 @@ describe("RegisterPage", () => {
     expect(submit).toHaveAccessibleDescription("나이를 고르고 두 항목에 모두 동의하면 시작할 수 있어요");
 
     fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관에 동의합니다 (v1.2)" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: TERMS }));
     expect(submit).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 개인정보처리방침에 동의합니다 (v1.1)" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: PRIVACY }));
     expect(submit).toBeEnabled();
     expect(submit).not.toHaveAttribute("aria-describedby");
   });
@@ -149,14 +162,67 @@ describe("RegisterPage", () => {
     const [credentials] = vi.mocked(supabase.auth.signUp).mock.calls[0] ?? [];
     const data = (credentials as { options?: { data?: Record<string, unknown> } }).options?.data ?? {};
     expect(data["nickname"]).toBe("새싹");
-    expect(data["consent_policy_version"]).toBe("2026-12-30");
+    expect(data["consent_policy_version"]).toBe("2026-10-29");
     expect(data["age_band"]).toBe("14_plus");
     expect(typeof data["age14_confirmed_at"]).toBe("string");
     expect(data["consent_history"]).toEqual([
-      { version: "2026-12-30", agreed_at: data["age14_confirmed_at"], age_band: "14_plus", source: "register" },
+      { version: "2026-10-29", agreed_at: data["age14_confirmed_at"], age_band: "14_plus", source: "register" },
     ]);
     expect(data["terms_agreed_at"]).toBe(data["age14_confirmed_at"]);
     expect(data["privacy_agreed_at"]).toBe(data["age14_confirmed_at"]);
+  });
+
+  describe("가입 시각 경계(2026-12-30 00:00 KST)", () => {
+    function submittedData(): Record<string, unknown> {
+      const [credentials] = vi.mocked(supabase.auth.signUp).mock.calls[0] ?? [];
+      return (credentials as { options?: { data?: Record<string, unknown> } }).options?.data ?? {};
+    }
+
+    beforeEach(() => {
+      vi.mocked(supabase.auth.signUp).mockResolvedValue({
+        data: { user: createFakeSession().user, session: null },
+        error: null,
+      });
+    });
+
+    it("12/29 23:59:59 KST 가입은 현행 약관(/terms.html, 버전 표기 없음)을 보여주고 2026-10-29를 기록한다", async () => {
+      vi.setSystemTime(new Date("2026-12-29T23:59:59+09:00"));
+      renderRegisterPage();
+
+      expect(screen.getByRole("link", { name: "이용약관 보기 (새 탭)" })).toHaveAttribute("href", "/terms.html");
+      expect(screen.getByRole("link", { name: "개인정보처리방침 보기 (새 탭)" })).toHaveAttribute("href", "/privacy.html");
+      fillAndSubmit();
+
+      await screen.findByText("이메일 인증 대기중");
+      expect(submittedData()["consent_policy_version"]).toBe("2026-10-29");
+    });
+
+    it("12/30 00:00:00 KST 가입은 개정 약관(/terms-v1.2.html, v1.2)을 보여주고 2026-12-30을 기록한다", async () => {
+      vi.setSystemTime(new Date("2026-12-30T00:00:00+09:00"));
+      renderRegisterPage();
+
+      expect(screen.getByRole("link", { name: "이용약관 보기 (새 탭)" })).toHaveAttribute("href", "/terms-v1.2.html");
+      expect(screen.getByRole("link", { name: "개인정보처리방침 보기 (새 탭)" })).toHaveAttribute(
+        "href",
+        "/privacy-v1.1.html",
+      );
+      fireEvent.change(screen.getByPlaceholderText("제가 부를 수 있는 닉네임을 입력해 주세요"), {
+        target: { value: "새싹" },
+      });
+      fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "student@example.com" } });
+      fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "password123" } });
+      fireEvent.click(screen.getByRole("radio", { name: /^만 14세 이상이에요/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: `${TERMS} (v1.2)` }));
+      fireEvent.click(screen.getByRole("checkbox", { name: `${PRIVACY} (v1.1)` }));
+      fireEvent.click(screen.getByRole("button", { name: "이메일로 가입하기" }));
+
+      await screen.findByText("이메일 인증 대기중");
+      const data = submittedData();
+      expect(data["consent_policy_version"]).toBe("2026-12-30");
+      expect(data["consent_history"]).toEqual([
+        { version: "2026-12-30", agreed_at: "2026-12-29T15:00:00.000Z", age_band: "14_plus", source: "register" },
+      ]);
+    });
   });
 
   it("가입 성공(세션 즉시 발급) 시 완료 팝업을 표시하고, 팝업 버튼 클릭 후에만 /login으로 이동한다", async () => {

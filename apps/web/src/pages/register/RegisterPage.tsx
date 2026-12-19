@@ -10,6 +10,7 @@ import {
   isConsentComplete,
   type ConsentState,
 } from "../../features/auth/signupConsent";
+import { useConsentPolicyVersion } from "../../features/auth/useConsentPolicyVersion";
 import { Button } from "../../shared/ui/button/Button";
 import { InputGroup } from "../../shared/ui/input/Input";
 import { Logo } from "../../shared/ui/logo/Logo";
@@ -50,6 +51,7 @@ export function RegisterPage() {
   const [modalState, setModalState] = useState<RegisterModalState>({ kind: "none" });
   const [consent, setConsent] = useState<ConsentState>(EMPTY_CONSENT_STATE);
   const consentHintId = useId();
+  const consentPolicyVersion = useConsentPolicyVersion();
 
   const isBusy = isSubmitting || pendingProvider !== null || modalState.kind !== "none";
   const isConsentGiven = isConsentComplete(consent);
@@ -62,7 +64,9 @@ export function RegisterPage() {
     setErrorMessage(null);
     setIsSubmitting(true);
     setHoldPublicRedirect(true);
-    const result = await signUpWithEmail(email, password, nickname, buildSignupConsentMetadata());
+    // 기록 버전은 화면이 보여 준 문서의 버전이다(`useConsentPolicyVersion`).
+    const consentMetadata = buildSignupConsentMetadata(new Date(), "register", undefined, consentPolicyVersion);
+    const result = await signUpWithEmail(email, password, nickname, consentMetadata);
     setIsSubmitting(false);
     if (result.alreadyRegistered) {
       setHoldPublicRedirect(false);
@@ -218,6 +222,7 @@ export function RegisterPage() {
             <ConsentChecklist
               value={consent}
               onChange={setConsent}
+              policyVersion={consentPolicyVersion}
               disabled={isBusy}
               hintId={consentHintId}
             />

@@ -7,20 +7,18 @@ import {
   EMPTY_CONSENT_STATE,
   isConsentComplete,
   isSignupConsentCurrent,
-  type ConsentGateMode,
   type ConsentState,
 } from "./signupConsent";
+import { useConsentPolicyVersion } from "./useConsentPolicyVersion";
 
 export const CONSENT_SAVE_FAILED_MESSAGE = "동의 내용을 저장하지 못했어요. 다시 시도해 주세요";
 export const ACCOUNT_DELETE_FAILED_MESSAGE = "계정 정보를 삭제하지 못했어요. 잠시 후 다시 시도해 주세요";
 export const ALREADY_CONSENTED_MESSAGE = "이미 동의가 완료된 계정이에요";
 
-/** 게이트 위에 뜨는 팝업: 만 14세 미만 "준비 중"(G2b) · 재동의 거부 확인(G2 "동의하지 않아요"). */
-export type ConsentGateDialog = "none" | "under-age" | "decline";
+/** 게이트 위에 뜨는 팝업: 만 14세 미만 안내(G2b). */
+export type ConsentGateDialog = "none" | "under-age";
 
 interface UseSignupConsentOptions {
-  /** 최초 동의(`initial`)인지 재동의(`reconsent`)인지 — 이력 항목의 출처가 된다. */
-  mode: ConsentGateMode;
   /**
    * 저장 전 `user_metadata`. `updateUser`는 최상위 키를 통째로 바꾸므로 이전 이력(`consent_history`)을 이어 붙이려고 읽는다.
    */
@@ -30,24 +28,25 @@ interface UseSignupConsentOptions {
    * 늦게 오더라도 게이트가 원래 화면으로 넘어가게 하기 위한 경로다.
    */
   onConsented: (userId: string) => void;
-  /** 판정·기록 시각. 테스트가 시행 시각 경계를 고정할 때만 넘긴다. */
+  /** 기록 시각(기록할 버전도 처음 그릴 때의 이 시각으로 정한다). 테스트가 시행 시각 경계를 고정할 때만 넘긴다. */
   now?: () => Date;
 }
 
 /**
- * 가입 동의·재동의 게이트 로직(PRD AUTH-11·AUTH-12, `docs/prd/L1_AUTH.md` §3·§4).
- * - `updateConsent`: 선택을 바꾼다. 만 14세 미만을 새로 고르면 "준비 중" 팝업을 연다(1/15 AUTH-13 전, 저장 0).
+ * 가입 동의 게이트 로직(PRD AUTH-11, `docs/prd/L1_AUTH.md` §3·§4). 일괄 재동의는 두지 않는다(`docs/legal/POLICY_2026-12.md` §5).
+ * - `policyVersion`: 화면이 보여 주고 기록할 동의 버전(처음 그릴 때 정한다).
+ * - `updateConsent`: 선택을 바꾼다. 만 14세 미만을 새로 고르면 안내 팝업을 연다(1/15 AUTH-13 전, 저장 0).
  * - `submit`: 만 14세 이상 + 두 항목이면 `user_metadata`에 동의 기록과 이력을 저장한다.
  * - `deleteAndLeave`: 동의가 유효하지 않은 계정을 서버에서 지우고, 로컬 세션을 정리한 뒤 `/login`으로 이동한다.
  *   진행 중 재호출은 무시한다. 실패하면 팝업을 닫고 오류를 표시한다(포커스 복귀는 화면 책임).
  */
 export function useSignupConsent({
-  mode,
   currentMetadata,
   onConsented,
   now = () => new Date(),
 }: UseSignupConsentOptions) {
   const navigate = useNavigate();
+  const policyVersion = useConsentPolicyVersion(now);
   const [consent, setConsent] = useState<ConsentState>(EMPTY_CONSENT_STATE);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -78,11 +77,7 @@ export function useSignupConsent({
     submitInFlightRef.current = true;
     setErrorMessage(null);
     setIsSubmitting(true);
-    const metadata = buildSignupConsentMetadata(
-      now(),
-      mode === "reconsent" ? "reconsent" : "gate",
-      currentMetadata,
-    );
+    const metadata = buildSignupConsentMetadata(now(), "gate", currentMetadata, policyVersion);
     const { data, error } = await supabase.auth.updateUser({ data: metadata });
     submitInFlightRef.current = false;
     setIsSubmitting(false);
@@ -90,20 +85,15 @@ export function useSignupConsent({
       setErrorMessage(CONSENT_SAVE_FAILED_MESSAGE);
       return;
     }
-    if (isSignupConsentCurrent(data.user, now())) {
+    if (isSignupConsentCurrent(data.user)) {
       onConsented(data.user.id);
       return;
     }
     // 저장은 성공했다고 응답했지만 유효한 동의 기록이 보이지 않는다. 재시도를 안내한다.
     setErrorMessage(CONSENT_SAVE_FAILED_MESSAGE);
-  }, [consent, currentMetadata, mode, now, onConsented]);
+  }, [consent, currentMetadata, now, onConsented, policyVersion]);
 
-  const openDeclineDialog = useCallback(() => {
-    setErrorMessage(null);
-    setDialog("decline");
-  }, []);
-
-  /** 팝업을 닫는다. "준비 중"을 취소하면 연령 선택을 비워 다시 고르게 한다(L0 AUTH-11 "취소 = 연령 선택으로 돌아감"). */
+  /** 팝업을 닫는다. 만 14세 미만 안내를 취소하면 연령 선택을 비워 다시 고르게 한다(L0 AUTH-11 "취소 = 연령 선택으로 돌아감"). */
   const closeDialog = useCallback(() => {
     if (deleteInFlightRef.current) {
       return;
@@ -146,6 +136,7 @@ export function useSignupConsent({
   }, [navigate]);
 
   return {
+    policyVersion,
     consent,
     updateConsent,
     isComplete,
@@ -155,7 +146,6 @@ export function useSignupConsent({
     errorMessage,
     submit,
     dialog,
-    openDeclineDialog,
     closeDialog,
     deleteAndLeave,
   };

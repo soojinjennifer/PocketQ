@@ -7,14 +7,20 @@ export type AuthStateListener = (
 ) => void | Promise<void>;
 
 /**
- * 가입 동의를 마친 사용자의 동의 기록(PRD AUTH-11). `createFakeSession`이 기본으로 `user_metadata`에 합친다 —
- * 그래야 기존 테스트의 보호 화면이 가입 동의 게이트에 막히지 않는다(R1).
+ * 가입 동의를 마친 사용자의 동의 기록(PRD AUTH-11) — 개정본(`2026-12-30`)에 동의한 가입자. `createFakeSession`이 기본으로
+ * `user_metadata`에 합친다 — 그래야 기존 테스트의 보호 화면이 가입 동의 게이트에 막히지 않는다(R1). 개정본 동의라 고지 팝업도
+ * 뜨지 않는다(D16).
  */
-export const CONSENTED_METADATA = buildSignupConsentMetadata(new Date("2026-10-26T00:00:00.000Z"));
+export const CONSENTED_METADATA = buildSignupConsentMetadata(
+  new Date("2026-10-26T00:00:00.000Z"),
+  "register",
+  undefined,
+  "2026-12-30",
+);
 
 /**
- * 개정 전 버전(`2026-10-29`)에 동의한 기존 회원(이력 배열 없음). 2026-12-30 00:00 KST 전에는 게이트가 없고 고지 팝업을 보며,
- * 그 시각부터 재동의 게이트(AUTH-12)를 본다. 세션은 `createPreRevisionSession`으로 만든다(`createFakeSession`은 최신 이력을 합친다).
+ * 개정 전 버전(`2026-10-29`)에 동의한 기존 회원(이력 배열 없음). 시각과 관계없이 게이트를 보지 않고(일괄 재동의 폐지),
+ * 고지 기간에는 고지 팝업을 본다. 세션은 `createPreRevisionSession`으로 만든다(`createFakeSession`은 최신 이력을 합친다).
  */
 export const PRE_REVISION_CONSENTED_METADATA = {
   age14_confirmed_at: "2026-11-01T00:00:00.000Z",

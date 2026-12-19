@@ -44,8 +44,6 @@ import { createWorkRouter } from "./modules/work/work.router";
 export interface CreateAppOptions {
   billing?: BillingPhase2Deps;
   trustProxyHops?: number;
-  /** 계정 라우터의 동의 버전 판정 시각(AUTH-12). 생략하면 실제 시각. 테스트가 시행 시각 경계를 고정할 때만 넘긴다. */
-  accountClock?: () => Date;
 }
 
 export function createApp(
@@ -71,7 +69,7 @@ export function createApp(
   app.use("/api", createChatRouter(adapter));
   app.use("/api", createSuggestionsRouter(adapter));
   app.use("/api", createProblemsRouter());
-  app.use("/api", createAccountRouter(options.accountClock));
+  app.use("/api", createAccountRouter());
   app.use("/api", createWorkRouter(adapter));
   app.use("/api", createDiagnosisRouter(adapter, casClient));
   app.use("/api", createResumeRouter(adapter, casClient));

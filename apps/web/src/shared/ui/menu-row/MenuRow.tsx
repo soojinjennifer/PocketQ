@@ -36,7 +36,7 @@ export function MenuRow({ label, value, showChevron, to, href, onClick }: MenuRo
   const chevron = showChevron ?? isLink;
   const content = (
     <>
-      <span className="text-label-primary min-w-0 flex-1 text-[17px] leading-[22px]">
+      <span className="text-label-primary min-w-0 flex-1 break-keep text-[17px] leading-[22px]">
         {label}
         {href !== undefined ? (
           <>
