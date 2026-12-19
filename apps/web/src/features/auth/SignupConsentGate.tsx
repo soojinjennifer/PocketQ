@@ -7,14 +7,11 @@ import { Modal } from "../../shared/ui/modal/Modal";
 import { ModalScope } from "../../shared/ui/modal-scope/ModalScope";
 import { FLOW_CARD, SUBHEADLINE } from "../../shared/ui/page-shell/layoutStyles";
 import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
-import { TEXT_LINK_STYLE } from "../../shared/ui/text-link/textLinkStyle";
+import { SECONDARY_LINK_STYLE } from "../../shared/ui/text-link/textLinkStyle";
 import { ConsentChecklist } from "./ConsentChecklist";
 import { CONSENT_GATE_COPY, UNDER_AGE_DIALOG_COPY } from "./consentGateCopy";
 import { useAuthActions } from "./useAuthActions";
 import { useSignupConsent } from "./useSignupConsent";
-
-/** 보조 동작("동의하지 않고 나가기") — 44px 행의 텍스트 링크 버튼. */
-const SECONDARY_LINK_STYLE = `${TEXT_LINK_STYLE} inline-flex min-h-11 items-center`;
 
 interface SignupConsentGateProps {
   /** 저장 전 `user_metadata` — 동의 이력을 이어 붙인다. */

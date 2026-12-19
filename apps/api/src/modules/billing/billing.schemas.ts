@@ -67,3 +67,15 @@ export const adminRefundSchema = z.object({
   entitlementAction: z.enum(["revoke_now", "keep_until_period_end", "none"]),
   idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
 });
+
+/** `POST /api/billing/cancel-immediate`(정책 2026-12 P1): 웹이 확인 화면을 열 때 만든 키. 같은 키 재요청은 같은 결과(환불 한 번). */
+export const cancelImmediateSchema = z.object({
+  idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
+  /**
+   * 사용자가 확인 화면에서 본 환불 예정 금액(원)·근거. 서버가 접수 시각으로 다시 계산해 근거가 바뀌었거나 금액이 회차 10분어치를 넘게
+   * 줄었으면 해지하지 않고 409 `quote_changed` + 새 견적(`details.quote`)을 돌려준다. 작은 차이는 접수 시각 금액으로 확정한다.
+   * 없으면(구 웹) 비교 없이 접수한다.
+   */
+  expectedAmount: z.number().int().min(0).max(100_000_000).optional(),
+  expectedBasis: z.enum(["full_unused", "prorated"]).optional(),
+});

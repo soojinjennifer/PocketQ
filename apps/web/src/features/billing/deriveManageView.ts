@@ -23,7 +23,7 @@ export type ManageStatusKind =
   | "apple_past_due"
   | "apple_ended";
 
-export type ManageButtonId = "changeCard" | "cancel" | "undoCancel" | "retry" | "resubscribe" | "requestGuardian";
+export type ManageButtonId = "changeCard" | "cancel" | "undoCancel" | "retry" | "resubscribe" | "requestGuardian" | "cancelImmediate";
 
 /** 초점 복귀 대상 — 버튼, 또는 돌려줄 버튼이 없을 때 플랜 카드 제목(`<h3 tabIndex=-1>`). */
 export type ManageFocusTarget = ManageButtonId | "planTitle";
@@ -70,6 +70,8 @@ export type ManageView =
       paymentsFootnote: string | null;
       /** 8C 해지 확인 문구의 "M월 D일"(서버 `currentPeriodLastDay`). 없으면 null. */
       cancelUntilLabel: string | null;
+      /** 즉시 해지·환불을 고를 수 있는지(서버 `actions.cancelImmediate`, 정책 2026-12 P1). false면 기존 8C 해지 확인만. */
+      immediateRefundAvailable: boolean;
     };
 
 /** L1 §4.1 "갱신 실패·만료" 문구(Figma 프레임 없음, DN-7). */
@@ -118,6 +120,8 @@ const BUTTON = {
   resubscribe: { id: "resubscribe", label: "구독 다시 시작하기", variant: "pill-primary" },
   /** Apple 만료·환불 — 토스와 같은 "구독 다시 시작하기"(2026-11-29 오너 결정으로 통일) → `/billing/subscribe`. */
   appleResubscribe: { id: "resubscribe", label: "구독 다시 시작하기", variant: "pill-primary" },
+  /** 해지 예약 뒤 즉시 해지·환불(정책 2026-12 P1, Figma 프레임 없음 — 결정 필요). 보조 버튼. */
+  cancelImmediate: { id: "cancelImmediate", label: "즉시 해지·환불", variant: "pill-glass" },
   /** 미성년 Apple 구독자 — L1 §4.2 문구, 구독 신청 화면의 보호자 단계로 이동(DA7-5). */
   requestGuardian: { id: "requestGuardian", label: "보호자 동의 요청하기", variant: "pill-primary" },
 } as const satisfies Record<string, ManageButton>;
@@ -264,6 +268,7 @@ function buttons(kind: ManageStatusKind, sub: BillingSubscriptionResponse): Mana
       // 카드 삭제면 "카드 변경"(보조)을 "구독 계속하기" 앞에 둔다(3-2 B2). 표시는 서버 `actions.changeCard`가 정한다.
       return [
         isCardDeleted(sub) && actions.changeCard ? BUTTON.changeCardSecondary : null,
+        actions.cancelImmediate === true ? BUTTON.cancelImmediate : null,
         actions.undoCancel ? BUTTON.undoCancel : null,
       ].filter(present);
     case "toss_past_due":
@@ -343,5 +348,6 @@ export function deriveManageView(sub: BillingSubscriptionResponse): ManageView {
     // Apple 네 하위 상태 모두 Apple 거래가 있다(design C3).
     paymentsFootnote: sub.provider === "apple" ? APPLE_RECEIPT_FOOTNOTE : null,
     cancelUntilLabel: sub.currentPeriodLastDay ? formatMonthDay(sub.currentPeriodLastDay) : null,
+    immediateRefundAvailable: sub.actions.cancelImmediate === true,
   };
 }

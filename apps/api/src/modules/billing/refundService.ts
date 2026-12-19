@@ -72,6 +72,21 @@ export interface RefundService {
   refundDuplicate(order: OrderDetail): Promise<SystemRefundOutcome>;
   /** 미확정 환불 1건을 같은 키로 다시 보내 확정한다(재전송 시각 전이면 skipped). 대사가 부른다. */
   resolveOpen(refund: OpenRefund): Promise<SystemRefundOutcome>;
+  /**
+   * 사용자 즉시 중도해지가 방금 만든 환불 요청(requested) 1건을 토스에 바로 보낸다(정책 2026-12 §9). 권한 종료·금액 확정은 이미 RPC가 했다.
+   * 결과를 모르면 unknown(대사가 같은 키로 재전송), 확정 거절이면 failed + `user_refund_failed` 알림. 던지지 않는다.
+   * 결제 설정이 닫혀 있으면 skipped(행은 requested로 남아 설정이 열린 뒤 대사가 보낸다).
+   */
+  executeUserRefund(refund: UserRefundJob): Promise<SystemRefundOutcome>;
+}
+
+export interface UserRefundJob {
+  refundId: string;
+  orderUuid: string;
+  amount: number;
+  idempotencyKey: string;
+  reason: string;
+  createdAt: Date;
 }
 
 export interface RefundServiceDeps {
@@ -431,6 +446,45 @@ export function createRefundService({ ops, tossFactory, config, clock = () => ne
       }
       if (result.status === "done") billingAlert("duplicate_paid", { orderId: order.orderId, detail: "자동 전액 취소 완료" });
       return result.status;
+    },
+
+    async executeUserRefund(refund) {
+      const order = await ops.getOrderDetail(refund.orderUuid).catch((error: unknown) => {
+        console.error("[refund] 즉시 해지 환불 주문 조회 실패 — 대사가 같은 키로 보냅니다", error instanceof Error ? error.message : "unknown");
+        return null;
+      });
+      if (!order) return "unknown";
+      if (!config.ok) {
+        billingAlert("user_refund_failed", { orderId: order.orderId, code: "BILLING_CONFIG_CLOSED", detail: "결제 설정이 닫혀 즉시 해지 환불을 보내지 못함 — 설정이 열리면 대사가 같은 키로 보낸다" });
+        return "skipped";
+      }
+      const toss = tossFactory(config.config);
+      let resolution: RefundResolution;
+      try {
+        resolution = await execute(toss, order, {
+          refundId: refund.refundId,
+          orderId: order.orderId,
+          amount: refund.amount,
+          idempotencyKey: refund.idempotencyKey,
+          reason: refund.reason,
+          createdAt: refund.createdAt,
+          duplicate: false,
+          resendCount: 0,
+        });
+      } catch (error) {
+        // execute가 행을 unknown(토스 호출 뒤)·failed(호출 전)로 풀어 두었다 — 대사·운영 알림이 이어 받는다.
+        console.error(`[refund] 즉시 해지 환불 실행 중 오류(order ${order.orderId})`, error instanceof Error ? error.message : "unknown");
+        billingAlert("user_refund_failed", { orderId: order.orderId, code: "INTERNAL_ERROR", detail: "즉시 해지 환불 실행 중 서버 오류 — 환불 행 상태 확인(unknown이면 대사가 재전송)" });
+        return "unknown";
+      }
+      if (resolution.status === "failed" && resolution.transitioned) {
+        billingAlert("user_refund_failed", {
+          orderId: order.orderId,
+          code: resolution.code,
+          detail: "즉시 중도해지 환불 토스 취소 거절 — 권한은 이미 종료, 금액은 확정. 런북: 관리자 환불(같은 금액, entitlementAction none, 새 키)",
+        });
+      }
+      return resolution.status;
     },
 
     async resolveOpen(refund) {

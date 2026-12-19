@@ -14,18 +14,18 @@ const EFFECTIVE = { notice: TERMS_V1_2_NOTICE, phase: "effective" as const };
 const TITLE = "유료 서비스 출시와 약관 개정 안내";
 const MEMBER_LINE =
   "기존 회원에게 자동으로 요금이 청구되지는 않아요. 기존 회원에게는 이용약관의 중요한 변경 사항이 2027년 1월 22일부터 적용돼요.";
-const SUBTITLE_UPCOMING = `2026년 12월 30일부터 유료 상품(Basic·크레딧 충전)을 제공해요. ${MEMBER_LINE}`;
-const SUBTITLE_EFFECTIVE = `2026년 12월 30일부터 유료 상품(Basic·크레딧 충전)을 제공하고 있어요. ${MEMBER_LINE}`;
+const SUBTITLE_UPCOMING = `2026년 12월 30일부터 Basic 월정액을 제공해요. 크레딧 충전은 준비되면 따로 알려 드려요. ${MEMBER_LINE}`;
+const SUBTITLE_EFFECTIVE = `2026년 12월 30일부터 Basic 월정액을 제공하고 있어요. 크레딧 충전은 준비되면 따로 알려 드려요. ${MEMBER_LINE}`;
 /** 공지문 `docs/legal/NOTICE_2026-12-22.md` §1 주요 내용 1~5의 요약. */
 const LINES = [
-  "· Basic 월 27,000원과 크레딧 충전 상품의 이용·결제 조건을 안내해요.",
+  "· Basic 월 27,000원과 앞으로 제공할 크레딧 충전 상품의 이용·결제 조건을 안내해요.",
   "· Basic 중도해지·미사용 환불과 미사용 유상 크레딧 환불 절차를 마련해요. 별도 환불 수수료는 없어요.",
   "· 미성년자 결제에는 법정대리인 동의 절차를 적용해요.",
   "· 개인정보 처리 목적·보유 기간·위탁·국외 이전 내용을 구체적으로 안내해요.",
   "· 만 14세 미만 가입은 2027년 1월 15일부터 법정대리인 동의·확인 절차를 거쳐 제공할 예정이에요.",
 ];
-const BANNER_UPCOMING = "유료 서비스 출시·약관 개정 안내 · 12월 30일 판매 시작, 기존 회원 1월 22일 적용";
-const BANNER_EFFECTIVE = "유료 서비스 출시·약관 개정 안내 · 12월 30일부터 판매 중, 기존 회원 1월 22일 적용";
+const BANNER_UPCOMING = "유료 서비스 출시·약관 개정 안내 · 12월 30일 Basic 판매 시작, 기존 회원 1월 22일 적용";
+const BANNER_EFFECTIVE = "유료 서비스 출시·약관 개정 안내 · 12월 30일부터 Basic 판매 중, 기존 회원 1월 22일 적용";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -111,7 +111,7 @@ describe("LegalNoticeBanner (Figma 595:1500)", () => {
     expect(open).toHaveBeenCalledWith("/terms-v1.2-changes.html", "_blank", "noopener,noreferrer");
   });
 
-  it("12/30 뒤에는 '12월 30일부터 판매 중'", () => {
+  it("12/30 뒤에는 '12월 30일부터 Basic 판매 중'", () => {
     render(<LegalNoticeBanner active={EFFECTIVE} />);
     expect(screen.getByRole("status")).toHaveTextContent(BANNER_EFFECTIVE);
   });

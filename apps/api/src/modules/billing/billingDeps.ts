@@ -34,6 +34,8 @@ import { createPaymentHistoryService, type PaymentHistoryService } from "./payme
 import { createPaymentSettlement } from "./paymentSettlement";
 import { createReconcileService } from "./reconcileService";
 import { createRefundService, type RefundService } from "./refundService";
+import { basicRefundRepository, type BasicRefundRepository } from "../../infrastructure/persistence/basicRefundRepository";
+import { createBasicRefundService, type BasicRefundService } from "./basicRefundService";
 import { createRenewalService, type RenewalService } from "./renewalService";
 import { createSubscriptionManagementService, type SubscriptionManagementService } from "./subscriptionManagementService";
 import {
@@ -86,6 +88,8 @@ export interface BillingPhase2Deps {
   history: PaymentHistoryService;
   jobs: BillingJobs;
   refund: RefundService;
+  /** 정책 2026-12 P1: Basic 즉시 중도해지·환불(견적·신청). 플래그가 꺼져 있으면 404. */
+  basicRefund: BasicRefundService;
   access: BillingOpsAccess;
   /** 3A Apple 인앱결제. */
   apple: AppleBillingDeps;
@@ -124,6 +128,10 @@ export interface BillingPhase2Parts {
   nowMs?: () => number;
   /** 선불 크레딧 C1 예약 반환 단계. 생략하면 기본 저장소(DB 활성화 전에는 0건, Supabase 호출 없음). */
   creditSweep?: { sweep(): Promise<number> };
+  /** env USER_IMMEDIATE_REFUND_ENABLED(정책 2026-12 P1). 기본 false. */
+  immediateRefundEnabled?: boolean;
+  /** 즉시 중도해지 저장소. 생략하면 기본(Supabase) 저장소. */
+  basicRefundRepo?: BasicRefundRepository;
 }
 
 export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase2Deps {
@@ -183,6 +191,16 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   };
   const renewal = createRenewalService({ repo, ops, settlement, tossFactory, config, envEnabled: parts.renewalsEnabled === true, clock });
   const refund = createRefundService({ ops, tossFactory, config, clock });
+  const immediateRefundEnabled = parts.immediateRefundEnabled === true;
+  const basicRefund = createBasicRefundService({
+    enabled: immediateRefundEnabled,
+    repo: parts.basicRefundRepo ?? basicRefundRepository,
+    checkoutRepo: repo,
+    ops,
+    refund,
+    expiry,
+    clock,
+  });
   const reconcile = createReconcileService({ repo, ops, settlement, refund, tossFactory, config, clock });
   const tossWebhook = createTossWebhookService({
     ops,
@@ -205,7 +223,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   return {
     availability,
     entitlement,
-    management: createSubscriptionManagementService({ repo, ops, guardianRepo, history, expiry, renewal, availability, config, clock }),
+    management: createSubscriptionManagementService({ repo, ops, guardianRepo, history, expiry, renewal, availability, config, clock, immediateRefundEnabled }),
     cardChange: createCardChangeService({ repo, ops, expiry, tossFactory, config, clock, ...(parts.sleep ? { sleep: parts.sleep } : {}) }),
     history,
     jobs: createBillingJobs({
@@ -242,6 +260,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
       };
     },
     refund,
+    basicRefund,
     access: parts.access ?? { cronSecret: "", adminToken: "", adminUserIds: [] },
     apple,
     checkout: createCheckoutService({
@@ -319,6 +338,7 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
     repo,
     ops: getDefaultBillingOpsRepository(),
     renewalsEnabled: env.billingRenewalsEnabled,
+    immediateRefundEnabled: env.userImmediateRefundEnabled,
     access: { cronSecret: env.cronSecret, adminToken: env.billingAdminToken, adminUserIds: env.billingAdminUserIds },
     tossWebhook: { secret: env.tossWebhookSecret, keyFormat: env.tossWebhookKeyFormat },
     guardianRepo: getDefaultGuardianConsentRepository(),

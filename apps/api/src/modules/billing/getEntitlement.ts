@@ -58,7 +58,8 @@ export interface CreditAccessMode {
  * 크레딧 계정이 있는 사용자의 차단(credits_exhausted 또는 그보다 앞선 payment_failed)에는 `mode`가 붙는다 — 문제 단위 라우트는 이미 차감된 문제를 위해 통과시키고 핸들러가 판단한다.
  */
 export type AiAccess =
-  | { allowed: true; mode?: CreditAccessMode }
+  /** basicUse: 토스 Basic 권한(basic_active)으로 허용 — 성공 제공 뒤 회차별 첫 유료 이용을 기록한다(정책 2026-12 §2.1). */
+  | { allowed: true; mode?: CreditAccessMode; basicUse?: { userId: string } }
   | { allowed: false; reason: BillingExpiredReason; message: string; mode?: CreditAccessMode };
 
 /** 체험 종료 시각을 알 수 없다(profiles 행도 가입 시각도 없음). 호출 측이 허용 + 로그로 흡수한다. */
@@ -151,6 +152,9 @@ export function createEntitlementService({ repo, clock, credits }: EntitlementSe
     const credit = result.credit;
     if (result.decision.state === "credit" && credit) {
       return { allowed: true, mode: { kind: "credit", userId: user.id, balance: credit.balance, sufficient: true, settings: credit.settings } };
+    }
+    if (result.decision.state === "basic_active" && result.decision.activeSubscription?.provider === "toss") {
+      return { allowed: true, basicUse: { userId: user.id } };
     }
     if (result.decision.canUseAi) return { allowed: true };
     const reason = result.expiredReason ?? "trial_ended";

@@ -4,10 +4,13 @@
  * 그 밖의 경로는 기존처럼 `getPostAuthDestination` 기준으로 이동한다(열린 리디렉트 방지: 외부 URL·`//`·역슬래시 거부).
  */
 const ALLOWED_PREFIX = "/billing/";
+/** 정확히 이 경로(쿼리 허용)만 추가로 허용한다 — 12/22 안내 메일의 국외 이전 동의 링크(로그인 뒤 동의 화면으로 돌아온다). */
+const ALLOWED_EXACT_PATHS: readonly string[] = ["/consent/overseas"];
 
 export function sanitizeReturnTo(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  if (!value.startsWith(ALLOWED_PREFIX)) return null;
+  const exactPath = value.split(/[?#]/, 1)[0] ?? "";
+  if (!value.startsWith(ALLOWED_PREFIX) && !ALLOWED_EXACT_PATHS.includes(exactPath)) return null;
   const path = value.split(/[?#]/, 1)[0] ?? "";
   if (path.includes("\\") || path.includes("//")) return null;
   return value;

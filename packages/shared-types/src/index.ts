@@ -118,6 +118,15 @@ export type ErrorCode =
   | "apple_iap_disabled"
   /** 요청 본문이 너무 크다(413, JSON 본문 한도 100KB 초과). */
   | "payload_too_large"
+  /** Basic 즉시 중도해지·환불이 열려 있지 않다(서버 플래그 USER_IMMEDIATE_REFUND_ENABLED off, 404 — 정책 2026-12 P1). */
+  | "immediate_refund_unavailable"
+  /**
+   * 즉시 중도해지 신청의 `expectedAmount`(사용자가 확인한 견적 금액)가 서버가 접수 시각으로 다시 계산한 금액과 다르다(409, 정책 2026-12 P1).
+   * 해지하지 않았다 — `details.quote`(새 `BillingRefundQuoteResponse`)를 다시 확인받는다.
+   */
+  | "quote_changed"
+  /** 무료 체험·무료 운영 기간이 남아 있어 지금은 구독을 신청할 수 없다(409 — 체험을 유지하고 끝난 뒤 신청, 정책 2026-12 §5). */
+  | "free_access_active"
   | "internal_error";
 
 /** 이미지에서 줄 단위로 인식된 학생 풀이(WORK-2, 진단 전 인식 결과). */
@@ -564,7 +573,9 @@ export type CheckoutBlocker =
   | "guardian_consent_required"
   | "guardian_pending"
   | "other_provider"
-  | "already_subscribed";
+  | "already_subscribed"
+  /** 무료 체험·무료 운영 기간 중(정책 2026-12 §5): 체험을 유지하고 끝난 뒤 신청한다 — 카드 등록·결제를 하지 않는다. */
+  | "free_access_active";
 
 export interface BillingPlanSummary {
   id: string;
@@ -811,6 +822,11 @@ export interface SubscriptionActions {
   /** past_due 재결제(`POST /api/billing/retry`). */
   retry: boolean;
   manageInAppStore: boolean;
+  /**
+   * 즉시 중도해지·환불(`GET /api/billing/refund-quote` → `POST /api/billing/cancel-immediate`, 정책 2026-12 §2.1). 서버 플래그
+   * `USER_IMMEDIATE_REFUND_ENABLED`가 꺼져 있으면 false(또는 생략 — 구 서버) → 웹은 선택지를 그리지 않는다.
+   */
+  cancelImmediate?: boolean;
 }
 
 /** `GET /api/billing/subscription` — 구독 관리 화면(8A/8B/8D) 데이터. 구독 이력이 없으면 provider·status가 null. */
@@ -851,6 +867,45 @@ export interface CancelSubscriptionResponse {
   status: "cancel_scheduled";
   /** 이용 가능한 마지막 날(KST, 포함). */
   usableUntilDate: string;
+  message: string;
+}
+
+/** 즉시 중도해지 환불 근거: 7일 미사용 전액 | 잔여기간 비례(정책 2026-12 §2.1). */
+export type BasicRefundBasis = "full_unused" | "prorated";
+
+/** `GET /api/billing/refund-quote` — 지금 즉시 중도해지하면 받을 환불 견적(서버 시각 기준). 확정 금액은 신청 접수 시각으로 서버가 다시 계산한다. */
+export interface BillingRefundQuoteResponse {
+  /** 환불 예정 금액(원). 0일 수 있다. */
+  amount: number;
+  basis: BasicRefundBasis;
+  /** 남은 유료 이용 기간(초, 대상 회차 합). */
+  remainingSeconds: number;
+  /** 결제한 이용 기간의 끝(ISO, 반열린 구간 끝). */
+  periodEnd: string;
+  /** 그 마지막 이용일(KST "YYYY-MM-DD", 포함). */
+  periodLastDay: string;
+  /** 견적 기준 시각(ISO). 즉시 해지하면 이 무렵(접수 시각)에 Basic 이용이 끝난다. */
+  quotedAt: string;
+  /** 7일 미사용 전액 환불 기한(ISO, 배타적 끝) — 가장 최근 결제 회차 기준. */
+  fullRefundDeadline: string;
+  /** 환불 방법: 결제한 카드의 승인 취소. */
+  refundMethod: "card_cancel";
+  /** 구독에 등록된 카드(표시용). 없으면 null. */
+  card: BillingCardSummary | null;
+}
+
+/** 즉시 중도해지 환불 처리 상태(사용자 표시용): done 완료 · processing 카드사 처리 중 · attention 담당자 확인 중 · none 환불액 없음. */
+export type ImmediateRefundStatus = "done" | "processing" | "attention" | "none";
+
+/** `POST /api/billing/cancel-immediate` — 같은 Idempotency-Key 재요청·연타는 같은 본문(환불은 한 번). */
+export interface CancelImmediateResponse {
+  status: "refunded";
+  /** 접수 시각(ISO) — 금액 확정 기준. */
+  requestedAt: string;
+  amount: number;
+  basis: BasicRefundBasis;
+  remainingSeconds: number;
+  refundStatus: ImmediateRefundStatus;
   message: string;
 }
 

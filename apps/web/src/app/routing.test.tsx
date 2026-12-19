@@ -250,6 +250,28 @@ describe("라우팅", () => {
     );
   });
 
+  it("비로그인 사용자의 /consent/overseas 접근은 /login으로 가고, 돌아올 경로로 동의 화면을 넘긴다", async () => {
+    vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null });
+    const router = createMemoryRouter(routeConfig, { initialEntries: ["/consent/overseas"] });
+    render(
+      <AuthProvider>
+        <RouterProvider router={router} />
+      </AuthProvider>,
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(router.state.location.state).toEqual({ returnTo: "/consent/overseas" });
+  });
+
+  it("로그인한 사용자는 /consent/overseas에서 국외 이전 동의 화면을 본다(미리 체크 없음)", async () => {
+    vi.mocked(supabase.auth.getSession).mockResolvedValue({
+      data: { session: createFakeSession({ user_metadata: { grade: "M1" } }) },
+      error: null,
+    });
+    renderApp(["/consent/overseas"]);
+    expect(await screen.findByRole("heading", { level: 1, name: "해외 서버 이용 동의" })).toBeInTheDocument();
+    for (const checkbox of screen.getAllByRole("checkbox")) expect(checkbox).not.toBeChecked();
+  });
+
   it("존재하지 않는 URL은 NotFoundPage를 표시한다", () => {
     vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null });
 

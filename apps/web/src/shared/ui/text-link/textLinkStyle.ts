@@ -14,3 +14,8 @@ export const TEXT_LINK_FOCUS_RING =
   "rounded-[6px] outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2";
 
 export const TEXT_LINK_STYLE = `text-brand text-[15px] leading-[20px] font-[590] underline disabled:opacity-50 ${TEXT_LINK_FOCUS_RING}`;
+
+/**
+ * 보조 동작 텍스트 링크 버튼 — 44px 행(`min-h-11`) 안의 밑줄 링크(가입 동의 게이트 "동의하지 않고 나가기", 국외 이전 동의 "나중에").
+ */
+export const SECONDARY_LINK_STYLE = `${TEXT_LINK_STYLE} inline-flex min-h-11 items-center`;

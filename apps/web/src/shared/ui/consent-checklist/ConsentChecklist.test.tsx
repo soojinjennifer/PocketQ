@@ -46,4 +46,26 @@ describe("shared ConsentChecklist (F9)", () => {
     expect(screen.getByRole("group")).toHaveClass("bg-bg-elevated", "rounded-[14px]");
     expect(container.querySelectorAll(".bg-separator")).toHaveLength(1);
   });
+
+  it("requirement none·description: (필수) 표기 없이, 설명을 체크박스 설명으로 연결한다", () => {
+    function Optional() {
+      const [value, setValue] = useState<Record<Key, boolean>>({ a: false, b: false });
+      return (
+        <ConsentChecklist
+          rows={[
+            { key: "a", label: "첫째", requirement: "none", description: "거부하면 첫째 기능을 쓸 수 없어요." },
+            { key: "b", label: "둘째", requirement: "none" },
+          ]}
+          value={value}
+          onChange={setValue}
+          legend="선택 동의"
+          variant="plain"
+        />
+      );
+    }
+    render(<Optional />);
+    expect(screen.queryByText("(필수)")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "첫째" })).toHaveAccessibleDescription("거부하면 첫째 기능을 쓸 수 없어요.");
+    expect(screen.getByRole("checkbox", { name: "둘째" })).not.toHaveAttribute("aria-describedby");
+  });
 });

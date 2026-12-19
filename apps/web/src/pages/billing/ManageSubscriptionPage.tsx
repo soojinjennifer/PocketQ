@@ -2,6 +2,7 @@ import { Navigate } from "react-router";
 import { CancelSubscriptionModal } from "../../features/billing/CancelSubscriptionModal";
 import { CardChangeResultModal } from "../../features/billing/CardChangeResultModal";
 import { CurrentPlanCard } from "../../features/billing/CurrentPlanCard";
+import { ImmediateRefundModal } from "../../features/billing/ImmediateRefundModal";
 import { ManageStatusView } from "../../features/billing/ManageStatusView";
 import { RecentPaymentsCard } from "../../features/billing/RecentPaymentsCard";
 import { useManageSubscription } from "../../features/billing/useManageSubscription";
@@ -21,7 +22,9 @@ export function ManageSubscriptionPage() {
   if (pageState.kind === "redirect") return <Navigate to={pageState.to} replace />;
 
   const cardChangeOutcome = pageState.kind === "ready" ? manage.cardChangeResult.outcome : null;
-  const modalOpen = (pageState.kind === "ready" && manage.cancelModal.open) || cardChangeOutcome !== null;
+  const immediateState = manage.immediateRefund.state;
+  const modalOpen =
+    (pageState.kind === "ready" && manage.cancelModal.open) || cardChangeOutcome !== null || immediateState.kind !== "closed";
 
   return (
     <AppPageShell
@@ -37,6 +40,15 @@ export function ManageSubscriptionPage() {
                 untilLabel={pageState.view.cancelUntilLabel}
                 onConfirm={manage.cancelModal.confirm}
                 onKeep={manage.cancelModal.keep}
+                onChooseImmediate={manage.cancelModal.chooseImmediate}
+                busy={manage.cancelModal.busy}
+              />
+            ) : null}
+            {immediateState.kind !== "closed" ? (
+              <ImmediateRefundModal
+                state={immediateState}
+                onSubmit={manage.immediateRefund.submit}
+                onClose={manage.immediateRefund.close}
               />
             ) : null}
             {cardChangeOutcome ? (

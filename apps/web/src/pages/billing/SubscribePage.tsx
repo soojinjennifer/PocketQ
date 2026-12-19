@@ -53,6 +53,7 @@ export function SubscribePage() {
       {view === "loading" ? <LoadingMark label="구독 정보를 불러오는 중" /> : null}
       {view === "error" ||
       view === "unavailable" ||
+      view === "freeAccessActive" ||
       view === "otherProvider" ||
       view === "alreadySubscribed" ? (
         <SubscribeStatusNotice kind={view} onRetry={flow.refresh} otherProvider={preview?.otherProvider ?? null} />

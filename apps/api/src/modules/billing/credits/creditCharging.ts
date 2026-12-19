@@ -7,7 +7,9 @@ import { EXPIRED_MESSAGES } from "../entitlement";
 import type { CreditAccessMode } from "../getEntitlement";
 import { kstParts } from "../kstTime";
 import { billingAlert } from "../opsAlert";
-import { getRequestCreditMode } from "./requestCreditMode";
+import { basicRefundRepository } from "../../../infrastructure/persistence/basicRefundRepository";
+import { createBasicUseRecorder, type BasicUseRecorder } from "../basicUseRecorder";
+import { getRequestBasicUse, getRequestCreditMode } from "./requestCreditMode";
 
 /**
  * 선불 크레딧 문제 단위 차감(C1, DC-1 B안).
@@ -61,6 +63,8 @@ export interface CreditChargingService {
 export interface CreditChargingDeps {
   repo: CreditRepository;
   clock: () => Date;
+  /** 정책 2026-12 §2.1: Basic 요청의 성공 제공 뒤 회차별 첫 유료 이용 기록. 생략하면 기록하지 않는다. */
+  basicUse?: BasicUseRecorder;
 }
 
 const NOOP_TICKET: ChargeTicket = Object.freeze({
@@ -101,7 +105,28 @@ function errorMessage(error: unknown): string {
   return "unknown";
 }
 
-export function createCreditCharging({ repo, clock }: CreditChargingDeps): CreditChargingService {
+/**
+ * Basic 요청용 표(정책 2026-12 §2.1): 차감은 없고(active false), 성공 확정(commit) 때 회차별 첫 유료 이용을 한 번 기록한다.
+ * 실패(release)는 아무것도 하지 않는다.
+ */
+function basicUseTicket(recorder: BasicUseRecorder, userId: string): ChargeTicket {
+  let done = false;
+  return {
+    active: false,
+    commit() {
+      if (done) return Promise.resolve();
+      done = true;
+      recorder.record(userId);
+      return Promise.resolve();
+    },
+    release() {
+      done = true;
+      return Promise.resolve();
+    },
+  };
+}
+
+export function createCreditCharging({ repo, clock, basicUse }: CreditChargingDeps): CreditChargingService {
   function alert(step: string, mode: CreditAccessMode, error: unknown, extra = ""): void {
     billingAlert("credit_charge_failed", {
       userId: mode.userId,
@@ -183,7 +208,10 @@ export function createCreditCharging({ repo, clock }: CreditChargingDeps): Credi
   return {
     async begin(req, { problemId, route, chat = false }) {
       const mode = getRequestCreditMode(req);
-      if (!mode) return { ok: true, ticket: NOOP_TICKET };
+      if (!mode) {
+        const use = basicUse ? getRequestBasicUse(req) : undefined;
+        return { ok: true, ticket: use && basicUse ? basicUseTicket(basicUse, use.userId) : NOOP_TICKET };
+      }
       const holdInput: CreditHoldInput = {
         userId: mode.userId,
         chargeKey: chargeKeyFor(problemId),
@@ -278,7 +306,8 @@ export interface StreamCharge {
 }
 
 export function createStreamCharge(res: Response, ticket: ChargeTicket): StreamCharge {
-  if (!ticket.active) return { done: () => Promise.resolve(), finish: () => Promise.resolve() };
+  // 차감 대상이 아니면 리스너를 달지 않는다. `done`은 표의 commit만 부른다(Basic 첫 이용 기록 — 차감 없는 표는 아무것도 하지 않는다).
+  if (!ticket.active) return { done: () => ticket.commit(), finish: () => Promise.resolve() };
   let doneSent = false;
   let clientGone = false;
   res.on("close", () => {
@@ -332,6 +361,10 @@ export function createCreditStatusService(repo: Pick<CreditRepository, "getCredi
 }
 
 /** 운영 기본 인스턴스. */
-export const creditCharging: CreditChargingService = createCreditCharging({ repo: creditRepository, clock: () => new Date() });
+export const creditCharging: CreditChargingService = createCreditCharging({
+  repo: creditRepository,
+  clock: () => new Date(),
+  basicUse: createBasicUseRecorder({ repo: basicRefundRepository, clock: () => new Date() }),
+});
 export const creditStatusService: CreditStatusService = createCreditStatusService(creditRepository);
 export const creditSweep = createCreditSweep(creditRepository);

@@ -31,6 +31,7 @@ describe("deriveSubscribeView", () => {
   it.each([
     ["other_provider", "otherProvider"],
     ["already_subscribed", "alreadySubscribed"],
+    ["free_access_active", "freeAccessActive"],
     ["age_declaration_required", "age"],
     ["guardian_consent_required", "guardianForm"],
     ["guardian_pending", "guardianWaiting"],

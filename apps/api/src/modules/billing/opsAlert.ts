@@ -72,7 +72,9 @@ export type BillingAlertKind =
   | "guardian_mail_rejected"
   | "guardian_receipt_failed"
   // 선불 크레딧 C1(DC-6): 차감 RPC 실패로 차감 없이 허용함, 또는 확정 전에 예약이 반환돼 결과가 무료로 나감(critical)
-  | "credit_charge_failed";
+  | "credit_charge_failed"
+  // Basic 즉시 중도해지(정책 2026-12 §9): 권한은 끝났는데 토스 취소가 거절됐거나 실행 중 오류(critical — 환불 수동 처리)
+  | "user_refund_failed";
 
 export type BillingAlertLevel = "critical" | "warn";
 

@@ -11,6 +11,7 @@ import {
 } from "./deriveManageView";
 import { useBillingSubscription } from "./useBillingSubscription";
 import { useCancelSubscription, useUndoCancel } from "./useCancelSubscription";
+import { useImmediateRefund } from "./useImmediateRefund";
 import { useRetryPayment } from "./useRetryPayment";
 import { useStartCardChange } from "./useStartCardChange";
 
@@ -71,6 +72,12 @@ export function useManageSubscription() {
   );
   const onRetryStepChanged = useCallback(() => void reload(), [reload]);
   const retry = useRetryPayment(onRetryStepChanged, onRetrySettled);
+  const immediate = useImmediateRefund(
+    useCallback(() => {
+      setFocusTarget("planTitle");
+      void reload();
+    }, [reload]),
+  );
 
   const pageState: ManagePageState = useMemo(() => {
     const { state } = subscription;
@@ -98,6 +105,11 @@ export function useManageSubscription() {
           cancel.clearError();
           setConfirmingCancel(true);
           return;
+        case "cancelImmediate":
+          // 해지 예약 뒤(8B) 즉시 해지·환불 — 선택지 없이 견적 확인으로 간다.
+          cancel.clearError();
+          immediate.open();
+          return;
         case "undoCancel":
           void (async () => {
             const result = await undo.run();
@@ -123,7 +135,7 @@ export function useManageSubscription() {
           return;
       }
     },
-    [cancel, navigate, reload, retry, startCardChange, undo],
+    [cancel, immediate, navigate, reload, retry, startCardChange, undo],
   );
 
   const confirmCancel = useCallback(async () => {
@@ -145,6 +157,20 @@ export function useManageSubscription() {
     setConfirmingCancel(false);
     setFocusTarget("cancel");
   }, []);
+
+  /** 해지 선택지에서 "즉시 해지·환불" → 선택 모달을 닫고 견적 확인을 연다. */
+  const chooseImmediate = useCallback(() => {
+    setConfirmingCancel(false);
+    immediate.open();
+  }, [immediate]);
+
+  /** 견적 확인·결과 모달 닫기. 접수됐으면 훅이 재조회하고, 아니면 해지 버튼으로 초점을 돌린다. */
+  const closeImmediate = useCallback(() => {
+    if (immediate.state.kind !== "done") setFocusTarget(fallbackCancelFocus(pageStateButtons(subscription)));
+    // 견적을 못 불러왔으면(플래그 off·기간 종료 등 서버 상태 변화일 수 있다) 화면을 서버 값으로 다시 그린다.
+    if (immediate.state.kind === "loadError") void reload();
+    immediate.close();
+  }, [immediate, reload, subscription]);
 
   /** 모달을 닫은 뒤 돌려줄 초점 — "카드 변경" 버튼이 없으면(해지 예약 8B 등) 플랜 카드 제목(DN-19와 같은 원칙: 문서로 떨어지지 않게). */
   const hasChangeCardButton =
@@ -186,6 +212,15 @@ export function useManageSubscription() {
       open: confirmingCancel,
       confirm: () => void confirmCancel(),
       keep: keepSubscription,
+      /** 자동갱신 해지(`POST /api/billing/cancel`) 요청 중 — 두 선택지 화면의 버튼·X를 막는다. */
+      busy: cancel.busy,
+      /** 서버 `actions.cancelImmediate`일 때만 — 없으면 기존 8C 확인 모달. */
+      chooseImmediate: pageState.kind === "ready" && pageState.view.immediateRefundAvailable ? chooseImmediate : undefined,
+    },
+    immediateRefund: {
+      state: immediate.state,
+      submit: immediate.submit,
+      close: closeImmediate,
     },
     cardChangeResult: {
       outcome: cardChangeOutcome,
@@ -203,6 +238,20 @@ function serverMessage(data: unknown): string | null {
   if (typeof data !== "object" || data === null) return null;
   const message = (data as { message?: unknown }).message;
   return typeof message === "string" && message.trim() !== "" ? message : null;
+}
+
+/** 지금 화면의 버튼 id들(초점 복귀 대상 고르기용). */
+function pageStateButtons(subscription: ReturnType<typeof useBillingSubscription>): readonly ManageButtonId[] {
+  if (subscription.state.kind !== "ready") return [];
+  const view = deriveManageView(subscription.state.data);
+  return view.kind === "ready" ? view.buttons.map((button) => button.id) : [];
+}
+
+/** 즉시 해지 모달을 접수 없이 닫을 때 돌려줄 초점: 연 버튼(해지·즉시 해지), 없으면 카드 제목. */
+function fallbackCancelFocus(ids: readonly ManageButtonId[]): ManageFocusTarget {
+  if (ids.includes("cancelImmediate")) return "cancelImmediate";
+  if (ids.includes("cancel")) return "cancel";
+  return "planTitle";
 }
 
 /** 해지·해지 취소 오류가 서버 상태 변화(재조회 필요)인지. */

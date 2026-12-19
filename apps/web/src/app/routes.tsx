@@ -20,6 +20,7 @@ import { SubscribePage } from "../pages/billing/SubscribePage";
 import { GuardianConsentPage } from "../pages/guardian-consent/GuardianConsentPage";
 import { GuardianRevokePage } from "../pages/guardian-consent/GuardianRevokePage";
 import { SettingsPage } from "../pages/settings/SettingsPage";
+import { OverseasConsentPage } from "../pages/consent/OverseasConsentPage";
 import { ViewportGuard } from "../shared/ui/viewport-guard/ViewportGuard";
 import { IndexRedirect } from "./IndexRedirect";
 import { ProblemInputRoute } from "./ProblemInputRoute";
@@ -61,6 +62,15 @@ const appRoutes: RouteObject[] = [
     element: (
       <ProtectedRoute>
         <MyPage />
+      </ProtectedRoute>
+    ),
+  },
+  // 기존 회원 국외 이전 동의(12/22 안내 메일 링크, POLICY §9). 로그인 필요 — 비로그인이면 로그인 화면으로 간다.
+  {
+    path: "/consent/overseas",
+    element: (
+      <ProtectedRoute>
+        <OverseasConsentPage />
       </ProtectedRoute>
     ),
   },

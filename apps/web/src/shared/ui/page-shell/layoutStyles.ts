@@ -23,8 +23,11 @@ export const SUBHEADLINE = "text-[15px] leading-[20px]";
 /** Subheadline Semibold(15/20 590) primary — 카드 안 입력 묶음 제목(가입 동의 연령 2택 "나이를 골라 주세요"). */
 export const SUBHEADLINE_SEMIBOLD = `text-label-primary ${SUBHEADLINE} font-[590]`;
 
+/** Footnote(13/18) 글자 크기만 — 색은 쓰는 곳이 정한다(`FOOTNOTE`·`FOOTNOTE_LABEL`이 이 값으로 만든다, 국외 이전 표 본문 칸). */
+export const FOOTNOTE_SIZE = "text-[13px] leading-[18px]";
+
 /** Footnote Semibold secondary(13/18 590) — 입력칸 라벨·라디오 그룹 이름·설정 섹션 제목. */
-export const FOOTNOTE_LABEL = "text-label-secondary text-[13px] leading-[18px] font-[590]";
+export const FOOTNOTE_LABEL = `text-label-secondary ${FOOTNOTE_SIZE} font-[590]`;
 
 /** Headline(17/22 590) primary — 카드 안 소제목·플랜 이름. */
 export const HEADLINE = "text-label-primary text-[17px] leading-[22px] font-[590]";
@@ -77,4 +80,4 @@ export const SECTION_GAP = "gap-3";
 export const TITLE3 = "text-label-primary text-[20px] leading-[25px] font-[590]";
 
 /** Footnote(13/18 Regular) secondary — 카드 아래 안내 문구(BILL-8D·BILL-11). */
-export const FOOTNOTE = "text-label-secondary text-[13px] leading-[18px]";
+export const FOOTNOTE = `text-label-secondary ${FOOTNOTE_SIZE}`;

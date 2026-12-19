@@ -5,7 +5,7 @@ import { rateLimiter } from "../../middleware/rate-limiter";
 import { validateRequest } from "../../middleware/validate-request";
 import { AppError } from "../../shared/errors/AppError";
 import type { BillingPhase2Deps } from "./billingDeps";
-import { cardChangeConfirmSchema, paymentsQuerySchema } from "./billing.schemas";
+import { cancelImmediateSchema, cardChangeConfirmSchema, paymentsQuerySchema } from "./billing.schemas";
 import { asyncHandler, requireUser } from "./routeHelpers";
 
 /**
@@ -40,6 +40,39 @@ export function createSubscriptionRouter(deps: BillingPhase2Deps): Router {
     rateLimiter,
     asyncHandler(async (req, res) => {
       res.status(200).json(await deps.management.undoCancel(requireUser(req)));
+    }),
+  );
+
+  /**
+   * 정책 2026-12 P1 즉시 중도해지·환불. 플래그(USER_IMMEDIATE_REFUND_ENABLED)가 꺼져 있으면 본문 검사보다 먼저 404
+   * `immediate_refund_unavailable`. 자동갱신 해지(`/billing/cancel`)와는 다른 상태 전이다(refunded, 해지 취소 불가).
+   */
+  router.get(
+    "/billing/refund-quote",
+    authenticate,
+    rateLimiter,
+    asyncHandler(async (req, res) => {
+      res.status(200).json(await deps.basicRefund.quote(requireUser(req)));
+    }),
+  );
+
+  router.post(
+    "/billing/cancel-immediate",
+    authenticate,
+    rateLimiter,
+    asyncHandler(async (req, res) => {
+      const user = requireUser(req);
+      if (!deps.basicRefund.enabled) {
+        // 본문 검사 전에 닫힘을 알린다(서비스도 같은 404를 던진다).
+        await deps.basicRefund.cancelImmediate(user, "");
+        return;
+      }
+      const parsed = cancelImmediateSchema.safeParse(req.body);
+      if (!parsed.success) throw new AppError("validation_error", "요청 형식이 올바르지 않습니다.", 400);
+      res.status(200).json(await deps.basicRefund.cancelImmediate(user, parsed.data.idempotencyKey, {
+          ...(parsed.data.expectedAmount !== undefined ? { amount: parsed.data.expectedAmount } : {}),
+          ...(parsed.data.expectedBasis !== undefined ? { basis: parsed.data.expectedBasis } : {}),
+        }));
     }),
   );
 

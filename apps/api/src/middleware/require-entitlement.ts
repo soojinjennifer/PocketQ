@@ -1,5 +1,5 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import { setRequestCreditMode } from "../modules/billing/credits/requestCreditMode";
+import { setRequestBasicUse, setRequestCreditMode } from "../modules/billing/credits/requestCreditMode";
 import { entitlementService, type AiAccess, type EntitlementService } from "../modules/billing/getEntitlement";
 import { AppError } from "../shared/errors/AppError";
 import { getRequestUser } from "../shared/lib/request-user";
@@ -44,6 +44,7 @@ export function createRequireEntitlement(service: EntitlementService, { perProbl
       return;
     }
     if (access.mode) setRequestCreditMode(req, access.mode);
+    else if (access.basicUse) setRequestBasicUse(req, access.basicUse);
     next();
   };
 }

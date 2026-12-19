@@ -1,5 +1,6 @@
 import { Fragment, useId } from "react";
 import { Checkbox } from "../checkbox/Checkbox";
+import { FOOTNOTE } from "../page-shell/layoutStyles";
 import { TEXT_LINK_STYLE } from "../text-link/textLinkStyle";
 
 export interface ConsentChecklistRow<K extends string> {
@@ -7,6 +8,12 @@ export interface ConsentChecklistRow<K extends string> {
   label: string;
   /** 문서 링크(새 탭). 라벨 밖 형제로 두어 링크를 눌러도 체크가 바뀌지 않는다. */
   link?: { href: string; documentName: string };
+  /**
+   * 라벨 앞 표기. 기본 `"required"`("(필수)" — 기존 DOM 그대로). `"none"`은 표기 없이 문구만 쓴다(국외 이전 묶음처럼 각각 고르는 동의).
+   */
+  requirement?: "required" | "none";
+  /** 행 아래 보조 설명(Footnote secondary, 예: 거부 시 효과). 체크박스의 `aria-describedby`로 연결한다. */
+  description?: string;
 }
 
 interface ConsentChecklistProps<K extends string> {
@@ -58,6 +65,7 @@ export function ConsentChecklist<K extends string>({
         <legend className="sr-only">{legend}</legend>
         {rows.map((row, index) => {
           const checkboxId = `${idPrefix}-${row.key}`;
+          const descriptionId = row.description ? `${checkboxId}-description` : undefined;
           const cursor = disabled ? "cursor-not-allowed" : "cursor-pointer";
           const labelClassName = boxed
             ? `flex min-h-11 flex-1 items-center gap-3 py-2 pl-4 ${cursor} ${row.link ? "pr-2" : "pr-4"}`
@@ -72,9 +80,16 @@ export function ConsentChecklist<K extends string>({
                     checked={value[row.key]}
                     disabled={disabled}
                     onChange={(checked) => onChange({ ...value, [row.key]: checked })}
+                    {...(descriptionId ? { "aria-describedby": descriptionId } : {})}
                   />
                   <span className="text-label-primary text-[16px] leading-[21px]">
-                    <span className="text-brand font-[590]">(필수)</span> {row.label}
+                    {row.requirement === "none" ? (
+                      row.label
+                    ) : (
+                      <>
+                        <span className="text-brand font-[590]">(필수)</span> {row.label}
+                      </>
+                    )}
                   </span>
                 </label>
                 {row.link ? (
@@ -92,6 +107,11 @@ export function ConsentChecklist<K extends string>({
                   </a>
                 ) : null}
               </div>
+              {descriptionId ? (
+                <p id={descriptionId} className={`${FOOTNOTE} pb-2 ${boxed ? "pr-4 pl-13" : "pl-9"}`}>
+                  {row.description}
+                </p>
+              ) : null}
             </Fragment>
           );
         })}

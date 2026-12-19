@@ -56,7 +56,7 @@ const { fetchCheckoutPreview } = await import("../shared/api/billingCheckout");
 const { routeConfig } = await import("./routes");
 
 const NOTICE_TITLE = "유료 서비스 출시와 약관 개정 안내";
-const BANNER_TEXT = "유료 서비스 출시·약관 개정 안내 · 12월 30일 판매 시작, 기존 회원 1월 22일 적용";
+const BANNER_TEXT = "유료 서비스 출시·약관 개정 안내 · 12월 30일 Basic 판매 시작, 기존 회원 1월 22일 적용";
 const PAYWALL_TITLE = "Basic 구독이 필요해요";
 const BILLING_MESSAGE = "무료 운영 중이에요. 12월 29일까지 무료로 이용할 수 있어요.";
 
@@ -162,7 +162,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
 
     const dialog = await screen.findByRole("dialog", { name: NOTICE_TITLE });
     expect(router.state.location.pathname).toBe("/solve/pencilcanvas");
-    expect(dialog).toHaveAccessibleDescription(/2026년 12월 30일부터 유료 상품\(Basic·크레딧 충전\)을 제공해요\./);
+    expect(dialog).toHaveAccessibleDescription(/2026년 12월 30일부터 Basic 월정액을 제공해요\. 크레딧 충전은 준비되면 따로 알려 드려요\./);
     expect(dialog).toHaveAccessibleDescription(/2027년 1월 22일부터 적용돼요\./);
     expect(within(dialog).queryByRole("button", { name: "닫기" })).toBeNull();
     // Escape로 닫히지 않는다(DN-8).

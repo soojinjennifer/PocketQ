@@ -71,8 +71,8 @@ export const TERMS_V1_2_NOTICE: LegalNotice = {
   endsAt: "2027-01-29T23:59:59+09:00",
   title: "유료 서비스 출시와 약관 개정 안내",
   subtitle: {
-    upcoming: `2026년 12월 30일부터 유료 상품(Basic·크레딧 충전)을 제공해요. ${EXISTING_MEMBER_LINE}`,
-    effective: `2026년 12월 30일부터 유료 상품(Basic·크레딧 충전)을 제공하고 있어요. ${EXISTING_MEMBER_LINE}`,
+    upcoming: `2026년 12월 30일부터 Basic 월정액을 제공해요. 크레딧 충전은 준비되면 따로 알려 드려요. ${EXISTING_MEMBER_LINE}`,
+    effective: `2026년 12월 30일부터 Basic 월정액을 제공하고 있어요. 크레딧 충전은 준비되면 따로 알려 드려요. ${EXISTING_MEMBER_LINE}`,
   },
   boxLines: LEGAL_REVISION_SUMMARY_LINES,
   links: [
@@ -82,8 +82,8 @@ export const TERMS_V1_2_NOTICE: LegalNotice = {
     { label: "개정 개인정보처리방침 전문", href: PRIVACY_REVISED_HREF },
   ],
   banner: {
-    upcoming: "유료 서비스 출시·약관 개정 안내 · 12월 30일 판매 시작, 기존 회원 1월 22일 적용",
-    effective: "유료 서비스 출시·약관 개정 안내 · 12월 30일부터 판매 중, 기존 회원 1월 22일 적용",
+    upcoming: "유료 서비스 출시·약관 개정 안내 · 12월 30일 Basic 판매 시작, 기존 회원 1월 22일 적용",
+    effective: "유료 서비스 출시·약관 개정 안내 · 12월 30일부터 Basic 판매 중, 기존 회원 1월 22일 적용",
   },
   settingsLabel: "약관·개인정보처리방침 개정 안내",
   settingsValue: "1월 22일 적용",

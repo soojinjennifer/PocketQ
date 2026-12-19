@@ -8,6 +8,13 @@ describe("returnTo (F7)", () => {
     expect(readReturnToState({ returnTo: url })).toBe(url);
   });
 
+  it("국외 이전 동의 화면(/consent/overseas)은 정확히 그 경로만 허용한다", () => {
+    expect(sanitizeReturnTo("/consent/overseas")).toBe("/consent/overseas");
+    expect(sanitizeReturnTo("/consent/overseas?from=mail")).toBe("/consent/overseas?from=mail");
+    expect(sanitizeReturnTo("/consent/overseas/x")).toBeNull();
+    expect(sanitizeReturnTo("/consent/other")).toBeNull();
+  });
+
   it.each([
     "/mypage",
     "/solve/pencilcanvas",

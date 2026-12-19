@@ -92,6 +92,8 @@ export const TEST_ADMIN_TOKEN = "test-admin-token-VALUE-0001";
 export const TEST_WEBHOOK_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 export interface HarnessOptions {
+  /** env USER_IMMEDIATE_REFUND_ENABLED(정책 2026-12 P1). 기본 false. */
+  immediateRefund?: boolean;
   /** env BILLING_RENEWALS_ENABLED. 하네스 기본 true(메모리 DB 스위치도 기본 열림·dry-run 아님 — 갱신 테스트용). */
   renewalsEnabled?: boolean;
   access?: { cronSecret: string; adminToken: string; adminUserIds: readonly string[] };
@@ -179,6 +181,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     repo: store.repo,
     ops: store.opsRepo,
     renewalsEnabled: options.renewalsEnabled ?? true,
+    immediateRefundEnabled: options.immediateRefund === true,
+    basicRefundRepo: store.basicRefundRepo,
     access: options.access ?? { cronSecret: TEST_CRON_SECRET, adminToken: TEST_ADMIN_TOKEN, adminUserIds: options.adminUserIds ?? [] },
     guardianRepo: store.guardianRepo,
     notifier: options.guardianNotifier ?? notifier,

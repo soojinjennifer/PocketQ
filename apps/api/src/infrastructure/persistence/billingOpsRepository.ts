@@ -20,7 +20,8 @@ import { isMissingSchemaError } from "./billingRepository";
  * 여러 행을 함께 바꾸는 전이는 모두 RPC(service_role만)다. 토스 호출은 이 저장소 밖에서 한다.
  */
 
-export type CancelSource = "user" | "guardian_revoked" | "card_deleted" | "admin" | "app_store";
+/** user_refund: 사용자 즉시 중도해지·환불(정책 2026-12, 마이그레이션 20270203000000). 상태는 refunded. */
+export type CancelSource = "user" | "guardian_revoked" | "card_deleted" | "admin" | "app_store" | "user_refund";
 
 export interface OpsSettings {
   renewalsEnabled: boolean;
@@ -423,7 +424,7 @@ export interface BillingOpsRepository {
 export const OPS_SETTINGS_TTL_MS = 60_000;
 const SUBSCRIPTION_STATUSES: readonly SubscriptionStatus[] = ["incomplete", "active", "cancel_scheduled", "past_due", "expired", "refunded"];
 const OPEN_STATUSES: readonly SubscriptionStatus[] = ["incomplete", "active", "cancel_scheduled", "past_due"];
-const CANCEL_SOURCES: readonly CancelSource[] = ["user", "guardian_revoked", "card_deleted", "admin", "app_store"];
+const CANCEL_SOURCES: readonly CancelSource[] = ["user", "guardian_revoked", "card_deleted", "admin", "app_store", "user_refund"];
 const REFUND_STATUSES: readonly RefundStatus[] = ["requested", "done", "failed", "unknown"];
 const WEBHOOK_STATUSES: readonly TossWebhookStatus[] = ["received", "processed", "ignored", "failed"];
 const PREDICTIONS: readonly RenewalPrediction[] = ["ok", "no_card", "guardian_missing", "inflight", "already_ordered"];

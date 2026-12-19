@@ -84,4 +84,28 @@ describe("billingManage API", () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { outcome: "weird" }));
     await expect(api.confirmCardChange({ changeId: "c", authKey: "a", customerKey: "k" })).rejects.toMatchObject({ code: "internal_error" });
   });
+
+  it("POST cancel-immediate 본문에 idempotencyKey·expectedAmount, 409 quote_changed는 changedRefundQuote로 새 견적", async () => {
+    const fresh = {
+      amount: 12000,
+      basis: "prorated",
+      remainingSeconds: 100,
+      periodEnd: "2027-02-15T15:00:00.000Z",
+      periodLastDay: "2027-02-15",
+      quotedAt: "2027-01-27T03:00:00.000Z",
+      fullRefundDeadline: "2027-01-22T15:00:00.000Z",
+      refundMethod: "card_cancel",
+      card: null,
+    };
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(409, { error: { code: "quote_changed", message: "환불 예정 금액이 바뀌었어요.", details: { quote: fresh } } }),
+    );
+    const error: unknown = await api.cancelImmediately("ir-key-00000001", { amount: 13000, basis: "full_unused" }).catch((caught: unknown) => caught);
+    expect(lastCall().url).toContain("/api/billing/cancel-immediate");
+    expect(JSON.parse(lastCall().init.body as string)).toEqual({ idempotencyKey: "ir-key-00000001", expectedAmount: 13000, expectedBasis: "full_unused" });
+    expect(error).toBeInstanceOf(ApiError);
+    expect(api.changedRefundQuote(error)).toEqual(fresh);
+    expect(api.changedRefundQuote(new ApiError("quote_changed", "m", 409, { quote: { amount: "x" } }))).toBeNull();
+    expect(api.changedRefundQuote(new ApiError("refund_in_progress", "m", 409, { quote: fresh }))).toBeNull();
+  });
 });

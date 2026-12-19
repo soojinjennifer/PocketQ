@@ -14,3 +14,17 @@ export function setRequestCreditMode(req: Request, mode: CreditAccessMode): void
 export function getRequestCreditMode(req: Request): CreditAccessMode | undefined {
   return modes.get(req);
 }
+
+/**
+ * 이번 요청이 Basic 권한(basic_active, 토스)으로 처리되는지(정책 2026-12 §2.1). requireEntitlement가 붙이고, 성공 제공 뒤
+ * creditCharging이 회차별 첫 유료 이용을 기록한다. 크레딧 모드와 동시에 붙지 않는다.
+ */
+const basicUses = new WeakMap<Request, { userId: string }>();
+
+export function setRequestBasicUse(req: Request, use: { userId: string }): void {
+  basicUses.set(req, use);
+}
+
+export function getRequestBasicUse(req: Request): { userId: string } | undefined {
+  return basicUses.get(req);
+}

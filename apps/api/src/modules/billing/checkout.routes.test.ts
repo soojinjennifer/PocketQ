@@ -352,6 +352,24 @@ describe("② 정상 흐름 start → confirm → succeeded", () => {
       message: "지금 결제하면 남은 무료 이용 기간(1월 14일까지)은 사라지고, 오늘부터 Basic 이용 기간이 시작돼요.",
     });
   });
+
+  it("정책 2026-12 §5: 체험 중에는 구독 신청을 막는다 — 미리보기 blocker free_access_active, start 409, 카드 등록·결제 없음", async () => {
+    h.store.addUser(ADULT, { trialEndsAt: kst("2027-01-14T10:00") });
+    await declare("tok-adult", "adult_19_plus");
+    const preview = await request(h.app).get("/api/billing/checkout-preview").set(auth("tok-adult"));
+    expect(preview.body.blocker).toBe("free_access_active");
+    const start = await request(h.app).post("/api/billing/checkout/start").set(auth("tok-adult")).send(START_BODY);
+    expect(start.status).toBe(409);
+    expect(start.body.error).toMatchObject({ code: "free_access_active", message: "무료 체험이 끝난 뒤 구독할 수 있어요. 체험 기간에는 카드 등록이나 결제 없이 이용하세요." });
+    expect(h.store.sessions()).toHaveLength(0);
+    expect(h.store.consents()).toHaveLength(0);
+    expect(h.toss.calls.charge).toHaveLength(0);
+
+    // 체험이 끝나면 바로 신청할 수 있다.
+    h.setNow(kst("2027-01-14T10:00"));
+    const after = await request(h.app).get("/api/billing/checkout-preview").set(auth("tok-adult"));
+    expect(after.body.blocker).toBeNull();
+  });
 });
 
 describe("카드사 이름: 발급 응답 최상위 cardCompany가 없으면 card.issuerCode 코드표로 채운다", () => {

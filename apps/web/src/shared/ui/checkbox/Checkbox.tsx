@@ -8,6 +8,8 @@ interface CheckboxBaseProps {
   /** 제출 중처럼 조작을 막아야 할 때. `Button primary`와 같은 `opacity-50` 비활성 표현을 쓴다. */
   disabled?: boolean;
   className?: string;
+  /** 보조 설명 요소 id(동의 행의 거부 시 효과 등). */
+  "aria-describedby"?: string;
 }
 
 /**

@@ -8,7 +8,7 @@ import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
 import { BUTTON_ROW, FLOW_CARD, PILL_TOUCH } from "../../shared/ui/page-shell/layoutStyles";
 import { otherProviderCopy } from "./deriveSubscribeView";
 
-export type SubscribeStatusKind = "otherProvider" | "alreadySubscribed" | "unavailable" | "error";
+export type SubscribeStatusKind = "otherProvider" | "alreadySubscribed" | "unavailable" | "freeAccessActive" | "error";
 
 const COPY: Record<Exclude<SubscribeStatusKind, "otherProvider">, { title: string; description: string }> = {
   // 웹 전용 프레임 없음 — iOS 프레임 `491:577`(구 `491:565`) 배치 참고(F-a).
@@ -20,6 +20,11 @@ const COPY: Record<Exclude<SubscribeStatusKind, "otherProvider">, { title: strin
   unavailable: {
     title: "지금은 구독을 신청할 수 없어요",
     description: "구독 신청이 열리면 마이페이지에서 안내해 드릴게요.",
+  },
+  // 체험 중 구독(정책 2026-12 §5) — 결제 닫힘과 같은 안내 틀. 문구 확정은 결정 필요(Figma 프레임 없음).
+  freeAccessActive: {
+    title: "무료 체험이 끝난 뒤 구독할 수 있어요",
+    description: "체험 기간에는 카드 등록이나 결제 없이 이용할 수 있어요.",
   },
   error: {
     title: "구독 정보를 불러오지 못했어요",

@@ -43,6 +43,8 @@ export interface SubscriptionManagementDeps {
   /** 카드 변경에 필요한 env(토스 키·암호화 키) 판정. DB 결제 열림과 무관(계획 §2.4). */
   config: CheckoutConfigResult;
   clock: () => Date;
+  /** env USER_IMMEDIATE_REFUND_ENABLED(정책 2026-12 P1). true일 때만 `actions.cancelImmediate`가 열린다. */
+  immediateRefundEnabled?: boolean;
 }
 
 export interface SubscriptionManagementService {
@@ -142,7 +144,7 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
       cardStatus: null,
       pastDue: null,
       guardian,
-      actions: { cancel: false, undoCancel: false, changeCard: false, retry: false, manageInAppStore: false },
+      actions: { cancel: false, undoCancel: false, changeCard: false, retry: false, manageInAppStore: false, cancelImmediate: false },
       notice: null,
       recentPayments,
     };
@@ -211,6 +213,8 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
         changeCard: tossOpen && config.ok,
         retry: isToss && pastDue && inPeriod && method?.status === "active" && (await checkoutOpen()),
         manageInAppStore: appleOpen,
+        // 정책 2026-12 §2.1: 토스 구독의 결제한 기간 안(active·해지 예약·past_due)이면 즉시 중도해지·환불을 고를 수 있다.
+        cancelImmediate: deps.immediateRefundEnabled === true && tossOpen,
       },
       notice,
       // 3-2 W1: 토스 active·해지 예약 구독의 카드가 토스에서 삭제됨(BILLING_DELETED). 문구는 웹(오너 확정, O-3)이 정한다 — 서버는 코드만.

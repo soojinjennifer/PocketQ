@@ -5,6 +5,7 @@ import { sanitizeReturnTo } from "./returnTo";
 import { needsConsentGate } from "./signupConsent";
 import { SignupConsentGate } from "./SignupConsentGate";
 import { useAuth } from "./useAuth";
+import { useSignupConsentEventSync } from "./useSignupConsentEventSync";
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -25,6 +26,8 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const [consentedUserId, setConsentedUserId] = useState<string | null>(null);
+  // 개정본 가입 동의를 서버 동의 이력에 남긴다(12/30부터, 보호 화면이 열릴 때 한 번).
+  useSignupConsentEventSync(user, status === "authenticated" && !needsConsentGate(user));
 
   useEffect(() => {
     if (status === "unauthenticated") {

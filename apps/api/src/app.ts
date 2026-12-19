@@ -19,6 +19,8 @@ import { createInternalBillingRouter } from "./modules/billing/internalBilling.r
 import { createSubscriptionRouter } from "./modules/billing/subscription.router";
 import { createTossWebhookRouter } from "./modules/billing/tossWebhook.router";
 import { createChatRouter } from "./modules/chat/chat.router";
+import { createConsentRouter, type ConsentDeps } from "./modules/consent/consent.router";
+import { createLegalNoticeRouter, type LegalNoticeRouterDeps } from "./modules/legalNotice/legalNotice.router";
 import { createDiagnosisRouter } from "./modules/diagnosis/diagnosis.router";
 import { healthRouter } from "./modules/health/health.router";
 import { createProblemsRouter } from "./modules/problems/problems.router";
@@ -44,6 +46,10 @@ import { createWorkRouter } from "./modules/work/work.router";
 export interface CreateAppOptions {
   billing?: BillingPhase2Deps;
   trustProxyHops?: number;
+  /** 동의 이력 API(`/api/consents*`). 생략하면 Supabase 기본 구성. */
+  consent?: ConsentDeps;
+  /** 법정 고지 메일 내부 엔드포인트(`/internal/legal-notice/*`). 생략하면 env 기본 구성(발송 기본 off). */
+  legalNotice?: LegalNoticeRouterDeps;
 }
 
 export function createApp(
@@ -83,6 +89,9 @@ export function createApp(
   app.use(createAdminBillingRouter(billing));
   // 결제 3A: Apple 인앱결제(/api/billing/apple/*, 공개 알림 수신, 관리자 테스트 알림). 기본 닫힘(APPLE_IAP_SERVER_ENABLED).
   app.use(createAppleRouter(billing));
+  // 정책 개편 2026-12: 동의 이력(POLICY §5)·법정 고지 메일(§9, CRON_SECRET).
+  app.use("/api", createConsentRouter(options.consent));
+  app.use(createLegalNoticeRouter(options.legalNotice));
 
   app.use(errorHandler);
 

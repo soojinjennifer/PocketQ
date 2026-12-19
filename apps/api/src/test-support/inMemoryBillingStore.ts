@@ -15,6 +15,8 @@
 import type { AgeDeclaration, SubscriptionStatus } from "shared-types";
 import type { BillingSettings } from "../modules/billing/billingSettings";
 import { isRevokePastPeriod, REVOKE_DOWNGRADED_CODE } from "../modules/billing/refundRules";
+import { computeCycleRefund } from "../modules/billing/basicRefundRules";
+import type { BasicRefundRepository, TerminateResult } from "../infrastructure/persistence/basicRefundRepository";
 import type { CheckoutSettings } from "../modules/billing/checkoutAvailability";
 import type { BillingRepository } from "../infrastructure/persistence/billingRepository";
 import type {
@@ -118,6 +120,21 @@ interface OrderRow extends OrderDetail {
   lastCheckedAt: Date | null;
   recheckUntil: Date | null;
   lastFullCheckAt?: Date | null;
+  /** 20270203000000: 회차 첫 유료 이용 시각. */
+  firstPaidUseAt?: Date | null;
+}
+
+/** 20270203000000 basic_terminations. */
+interface TerminationRow {
+  id: string;
+  userId: string;
+  subscriptionId: string;
+  idempotencyKey: string;
+  requestedAt: Date;
+  totalAmount: number;
+  basis: "full_unused" | "prorated";
+  remainingSeconds: number;
+  cycleEnd: Date | null;
 }
 
 interface MethodRow extends BillingMethodRecord {
@@ -161,6 +178,7 @@ interface RefundRow {
   lastTossCode?: string | null;
   lastTossStatus?: number | null;
   sameErrorCount?: number;
+  terminationId?: string | null;
 }
 
 interface LeaseRow {
@@ -1792,6 +1810,108 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     },
   };
 
+  // ── 20270203000000 Basic 즉시 중도해지·환불(RPC billing_user_terminate_and_refund·billing_record_first_paid_use와 같은 의미) ──
+  const terminations: TerminationRow[] = [];
+  function terminationView(term: TerminationRow, outcome: TerminateResult["outcome"]): TerminateResult {
+    return {
+      outcome,
+      terminationId: term.id,
+      requestedAt: term.requestedAt,
+      totalAmount: term.totalAmount,
+      basis: term.basis,
+      remainingSeconds: term.remainingSeconds,
+      cycleEnd: term.cycleEnd,
+      subscriptionStatus: subscriptions.find((x) => x.id === term.subscriptionId)?.status ?? null,
+      refunds: refunds
+        .filter((r) => r.terminationId === term.id)
+        .map((r) => ({ refundId: r.id, orderUuid: r.paymentOrderId, amount: r.amount, status: r.status, idempotencyKey: r.idempotencyKey, reason: r.reason, createdAt: r.createdAt })),
+    };
+  }
+  const EMPTY_TERMINATION = { terminationId: null, requestedAt: null, totalAmount: 0, basis: null, remainingSeconds: 0, cycleEnd: null, subscriptionStatus: null, refunds: [] };
+  function openCyclesOf(subscriptionId: string, now: Date): OrderRow[] {
+    return orders
+      .filter((o) => o.subscriptionId === subscriptionId && (o.status === "paid" || o.status === "partial_canceled") && o.periodEnd.getTime() > now.getTime())
+      .sort((a, b) => a.periodStart.getTime() - b.periodStart.getTime());
+  }
+  const basicRefundRepo: BasicRefundRepository = {
+    async listRefundCycles(subscriptionId, now) {
+      await tick();
+      return openCyclesOf(subscriptionId, now).map((o) => ({
+        orderUuid: o.id,
+        orderId: o.orderId,
+        periodStart: o.periodStart,
+        periodEnd: o.periodEnd,
+        paidAt: o.paidAt,
+        paidAmount: o.approvedAmount ?? o.amount,
+        canceledAmount: o.canceledAmount,
+        firstPaidUseAt: o.firstPaidUseAt ?? null,
+      }));
+    },
+    async terminateAndRefund(userId, now, idempotencyKey) {
+      await tick();
+      if (idempotencyKey.length < 8 || idempotencyKey.length > 200) throw new Error("invalid idempotency key");
+      const byKey = terminations.find((t) => t.idempotencyKey === idempotencyKey);
+      if (byKey) return byKey.userId === userId ? terminationView(byKey, "existing") : { outcome: "key_conflict", ...EMPTY_TERMINATION };
+      const sub = openSubOf(userId);
+      if (!sub) {
+        const latest = subscriptions.filter((x) => x.userId === userId).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+        const done = latest?.status === "refunded" && latest.cancelSource === "user_refund" ? terminations.find((t) => t.subscriptionId === latest.id) : undefined;
+        return done ? terminationView(done, "already") : { outcome: "not_found", ...EMPTY_TERMINATION };
+      }
+      if (sub.provider !== "toss") return { outcome: "managed_by_app_store", ...EMPTY_TERMINATION };
+      if (sub.status === "incomplete" || !sub.currentPeriodEnd || now.getTime() >= sub.currentPeriodEnd.getTime()) return { outcome: "not_cancellable", ...EMPTY_TERMINATION };
+      const cycles = openCyclesOf(sub.id, now);
+      if (cycles.length === 0) return { outcome: "no_paid_cycle", ...EMPTY_TERMINATION };
+      const cycleIds = new Set(orders.filter((o) => o.subscriptionId === sub.id).map((o) => o.id));
+      if (refunds.some((r) => cycleIds.has(r.paymentOrderId) && (r.status === "requested" || r.status === "unknown"))) return { outcome: "refund_in_progress", ...EMPTY_TERMINATION };
+      const term: TerminationRow = { id: nextId("bt"), userId, subscriptionId: sub.id, idempotencyKey, requestedAt: now, totalAmount: 0, basis: "full_unused", remainingSeconds: 0, cycleEnd: null };
+      terminations.push(term);
+      for (const order of cycles) {
+        const calc = computeCycleRefund(
+          { periodStart: order.periodStart, periodEnd: order.periodEnd, paidAt: order.paidAt, paidAmount: order.approvedAmount ?? order.amount, canceledAmount: order.canceledAmount, firstPaidUseAt: order.firstPaidUseAt ?? null },
+          now,
+        );
+        if (calc.basis === "prorated") term.basis = "prorated";
+        term.remainingSeconds += calc.remainingSeconds;
+        if (!term.cycleEnd || order.periodEnd > term.cycleEnd) term.cycleEnd = order.periodEnd;
+        if (calc.amount > 0) {
+          refunds.push({
+            id: nextId("rf"),
+            paymentOrderId: order.id,
+            amount: calc.amount,
+            reason: calc.basis === "full_unused" ? "7일 미사용 전액 환불(즉시 중도해지)" : "즉시 중도해지 잔여기간 환불",
+            requestedBy: `user:${userId}`,
+            entitlementAction: "none",
+            idempotencyKey: `ur_${term.id}_${order.orderId}`,
+            status: "requested",
+            transactionKey: null,
+            errorCode: null,
+            createdAt: clock(),
+            terminationId: term.id,
+          });
+          term.totalAmount += calc.amount;
+        }
+      }
+      sub.status = "refunded";
+      sub.refundedAt = now;
+      sub.cancelRequestedAt = now;
+      sub.cancelSource = "user_refund";
+      sub.nextBillingAt = null;
+      return terminationView(term, "created");
+    },
+    async recordFirstPaidUse(userId, now) {
+      await tick();
+      const subIds = new Set(subscriptions.filter((x) => x.userId === userId && x.provider === "toss" && ENTITLING.includes(x.status)).map((x) => x.id));
+      const order = orders
+        .filter((o) => subIds.has(o.subscriptionId) && (o.status === "paid" || o.status === "partial_canceled") && o.periodStart.getTime() <= now.getTime() && o.periodEnd.getTime() > now.getTime())
+        .sort((a, b) => b.periodStart.getTime() - a.periodStart.getTime())[0];
+      if (!order) return { recorded: false, periodEnd: null };
+      const recorded = !order.firstPaidUseAt;
+      if (recorded) order.firstPaidUseAt = now;
+      return { recorded, periodEnd: order.periodEnd };
+    },
+  };
+
   /** 저장소 메서드 k번째 호출에서 1회 예외(QA inject 레시피, 계획 §7.2 ⑨·R4). */
   const injections = new Map<string, number>();
   const callCounts = new Map<string, number>();
@@ -1815,6 +1935,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
   instrument(repo);
   instrument(opsRepo);
   instrument(appleRepo);
+  instrument(basicRefundRepo);
 
   const entitlementRepo: BillingRepository = {
     getSettings: () => Promise.resolve(options.settings),
@@ -1855,6 +1976,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     guardianRepo,
     entitlementRepo,
     appleRepo,
+    basicRefundRepo,
+    terminations: () => clone(terminations),
     /** 3A: DB 스위치 apple_iap_enabled(하네스 기본 열림)·plans.apple_product_id. */
     setAppleIapEnabled(value: boolean): void {
       appleState.iapEnabled = value;

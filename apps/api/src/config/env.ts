@@ -126,6 +126,11 @@ export const env = {
    * **그리고** `renewal_dry_run=false`여야 실제로 청구한다(dry-run이면 대상·금액만 기록). 대사·만료 스윕은 이 스위치와 무관하다.
    */
   billingRenewalsEnabled: process.env["BILLING_RENEWALS_ENABLED"] === "true",
+  /**
+   * Basic 즉시 중도해지·환불(정책 2026-12 P1, `GET /api/billing/refund-quote`·`POST /api/billing/cancel-immediate`). 기본 false(404).
+   * 켜기 전에 `supabase/migrations/20270203000000_basic_immediate_refund.sql`을 먼저 적용한다.
+   */
+  userImmediateRefundEnabled: process.env["USER_IMMEDIATE_REFUND_ENABLED"] === "true",
   /** `/internal/billing/*`(정기 작업 tick) 호출 시크릿. 비우면 내부 엔드포인트는 503(닫힘). 값은 로그에 남기지 않는다. */
   cronSecret: process.env["CRON_SECRET"] ?? "",
   /**
@@ -165,6 +170,26 @@ export const env = {
   appleOnlineChecks: process.env["APPLE_ONLINE_CHECKS"] !== "false",
   /** Apple 루트 인증서(DER) 폴더. 비우면 `apps/api/resources/apple-pki`. 파일 지문은 코드에 고정된 값과 비교한다(DA-5). */
   appleRootCertDir: process.env["APPLE_ROOT_CERT_DIR"] ?? "",
+  /**
+   * 12/22 개정 안내 개별 메일(NCP SENS, `modules/legalNotice`) 스위치. 정확히 "true"일 때만 `/internal/legal-notice/tick`이 발송한다
+   * (기본 off — 미리보기·대상 수 확인은 off여도 된다). 발송 설정은 보호자 메일과 같은 `NCP_*`, 링크는 `BILLING_WEB_ORIGIN`을 쓴다.
+   */
+  legalNoticeMailEnabled: process.env["LEGAL_NOTICE_MAIL_ENABLED"] === "true",
+  /**
+   * 기존 회원 국외 이전 동의 강제 시작 시각(ISO). 비우면(기본) 아무것도 막지 않는다 — 지금은 읽기만 하고 어디서도 차단하지 않는다(오너 결정 대기).
+   */
+  overseasConsentEnforceFrom: process.env["OVERSEAS_CONSENT_ENFORCE_FROM"] ?? "",
+  /**
+   * 휴대폰 본인확인(포트원 V2 본인인증 + 다날 채널, `infrastructure/identity`) 스위치. 정확히 "true"이고 아래 키가 있어야 켜진다(기본 off).
+   * 업체 계약·키 발급 전에는 끈 채로 둔다(POLICY §9).
+   */
+  identityVerificationEnabled: process.env["IDENTITY_VERIFICATION_ENABLED"] === "true",
+  /** 포트원 V2 API Secret. **비밀** — 로그·응답·오류 메시지에 싣지 않는다. */
+  portoneApiSecret: process.env["PORTONE_API_SECRET"] ?? "",
+  /** 포트원 상점 아이디(store-…). 브라우저 SDK에도 넘기는 공개값. */
+  portoneStoreId: process.env["PORTONE_STORE_ID"] ?? "",
+  /** 포트원 본인인증 채널 키(다날 휴대폰 본인확인 채널). 브라우저 SDK에 넘기는 공개값. */
+  portoneIdentityChannelKey: process.env["PORTONE_IDENTITY_CHANNEL_KEY"] ?? "",
   rateLimitMax: readNumber(process.env["RATE_LIMIT_MAX"], 30),
   rateLimitWindowMs: readNumber(process.env["RATE_LIMIT_WINDOW_MS"], 60_000),
 } as const;

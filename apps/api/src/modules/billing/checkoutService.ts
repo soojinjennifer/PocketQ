@@ -110,6 +110,8 @@ function orderNameFor(plan: PlanRecord): string {
   return `수풀잉 ${plan.name} 1개월`;
 }
 
+/** 정책 2026-12 §5: 체험 중에는 구독 신청(카드 등록·결제)을 받지 않는다. */
+const FREE_ACCESS_ACTIVE_MESSAGE = "무료 체험이 끝난 뒤 구독할 수 있어요. 체험 기간에는 카드 등록이나 결제 없이 이용하세요.";
 const SESSION_INVALID_MESSAGE = "결제 정보를 찾지 못했어요. 구독 신청을 처음부터 다시 진행해 주세요.";
 const INFLIGHT_MESSAGE = "이전 결제를 확인하고 있어요. 잠시 후 다시 시도해 주세요.";
 /** 같은 authKey 재발급이 거절됐을 때(G5-②): authKey는 일회용이라 카드 등록창을 다시 열어야 한다. */
@@ -259,6 +261,29 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
       guardianConsentId = approved.id;
     }
     return { subscription, profile, guardianConsentId };
+  }
+
+  /**
+   * 무료 체험·무료 운영 기간이 남아 있으면 그 끝(정책 2026-12 §5 "체험 중 구독"): 체험을 유지하도록 안내하고 카드 등록·첫 결제를 하지 않는다
+   * (이전의 "체험 포기 후 즉시 결제"를 폐기). 판정 조회 실패는 null(막지 않음 — 기존 소멸 고지와 같은 흡수).
+   */
+  async function activeFreeAccessEnd(user: AuthenticatedUser): Promise<Date | null> {
+    try {
+      const { decision, now } = await entitlement.getEntitlement(user);
+      const end = decision.freeAccessEnd;
+      const active = (decision.state === "open_promo" || decision.state === "trial") && end !== null && end.getTime() > now.getTime();
+      return active ? end : null;
+    } catch (error) {
+      console.error("[checkout] 무료 이용 기간 조회 실패 — 체험 중 구독 차단을 건너뜁니다", error instanceof Error ? error.message : "unknown");
+      return null;
+    }
+  }
+
+  async function assertNoActiveFreeAccess(user: AuthenticatedUser): Promise<void> {
+    const end = await activeFreeAccessEnd(user);
+    if (end) {
+      throw new AppError("free_access_active", FREE_ACCESS_ACTIVE_MESSAGE, 409, { freeAccessEndAt: end.toISOString() });
+    }
   }
 
   async function freeAccessNotice(user: AuthenticatedUser): Promise<CheckoutPreviewOpen["freeAccessNotice"]> {
@@ -669,6 +694,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
         // 3A DA7-5: 미성년 Apple 구독자가 승인된 보호자 동의가 없으면 보호자 단계가 other_provider보다 먼저다(L1 :503).
         blocker = (profile?.ageDeclaration === "minor_under_19" ? await guardianBlocker() : null) ?? "other_provider";
       } else if (subscription && subscription.status !== "incomplete") blocker = "already_subscribed";
+      else if (await activeFreeAccessEnd(user)) blocker = "free_access_active";
       else if (!profile?.ageDeclaration) blocker = "age_declaration_required";
       else if (profile.ageDeclaration === "minor_under_19") blocker = await guardianBlocker();
 
@@ -708,6 +734,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
       await lazyExpire(user.id);
       const plan = await requirePlan();
       const eligibility = await assertEligible(user.id, plan, true);
+      await assertNoActiveFreeAccess(user);
       const toss = tossFactory(gate.config);
       const settled = await settleInflight(toss, user.id);
       if (settled) {
@@ -810,6 +837,7 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
       if (subscription?.provider !== "toss" || subscription.status !== "incomplete" || !subscription.billingMethodId) {
         throw new AppError("conflict", "다시 결제할 구독이 없어요.", 409);
       }
+      await assertNoActiveFreeAccess(user);
       const method = await repo.getBillingMethod(subscription.billingMethodId);
       if (method?.status !== "active") throw new AppError("conflict", "등록된 카드가 없어요. 카드를 다시 등록해 주세요.", 409);
       const toss = tossFactory(gate.config);

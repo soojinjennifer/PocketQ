@@ -5,6 +5,8 @@ export type SubscribeView =
   | "loading"
   | "error"
   | "unavailable"
+  /** 무료 체험·무료 운영 중(정책 2026-12 §5) — 체험을 유지하고 끝난 뒤 신청(신청 UI 없음). */
+  | "freeAccessActive"
   | "otherProvider"
   | "alreadySubscribed"
   | "retry"
@@ -41,6 +43,8 @@ export function deriveSubscribeView({
       return "otherProvider";
     case "already_subscribed":
       return "alreadySubscribed";
+    case "free_access_active":
+      return "freeAccessActive";
     case "age_declaration_required":
       return "age";
     case "guardian_consent_required":

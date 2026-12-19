@@ -1,5 +1,7 @@
 import type {
+  BillingRefundQuoteResponse,
   BillingSubscriptionResponse,
+  CancelImmediateResponse,
   CancelSubscriptionResponse,
   CardChangeConfirmRequest,
   CardChangeResult,
@@ -7,6 +9,7 @@ import type {
   PaymentHistoryResponse,
   UndoCancelResponse,
 } from "shared-types";
+import { ApiError } from "./ApiError";
 import { BILLING_CHARGE_TIMEOUT_MS, isRecord, requestBillingJson } from "./billingRequest";
 
 /**
@@ -32,6 +35,21 @@ function isPaymentHistory(value: unknown): value is PaymentHistoryResponse {
 
 function isCancelResponse(value: unknown): value is CancelSubscriptionResponse {
   return isRecord(value) && value["status"] === "cancel_scheduled";
+}
+
+function isRefundQuote(value: unknown): value is BillingRefundQuoteResponse {
+  return (
+    isRecord(value) &&
+    typeof value["amount"] === "number" &&
+    (value["basis"] === "full_unused" || value["basis"] === "prorated") &&
+    typeof value["periodEnd"] === "string" &&
+    typeof value["periodLastDay"] === "string" &&
+    typeof value["quotedAt"] === "string"
+  );
+}
+
+function isCancelImmediateResponse(value: unknown): value is CancelImmediateResponse {
+  return isRecord(value) && value["status"] === "refunded" && typeof value["amount"] === "number" && typeof value["message"] === "string";
 }
 
 function isUndoResponse(value: unknown): value is UndoCancelResponse {
@@ -74,6 +92,49 @@ export async function cancelSubscription(): Promise<CancelSubscriptionResponse> 
     auth: true,
     fallbackMessage: "구독을 해지하지 못했어요.",
     isValid: isCancelResponse,
+  });
+  return data;
+}
+
+/** `GET /api/billing/refund-quote`(정책 2026-12 P1) — 지금 즉시 해지하면 받을 환불 견적. 플래그 off면 404 `immediate_refund_unavailable`. */
+export async function fetchRefundQuote(): Promise<BillingRefundQuoteResponse> {
+  const { data } = await requestBillingJson({
+    path: "/api/billing/refund-quote",
+    method: "GET",
+    auth: true,
+    fallbackMessage: "환불 예정 금액을 불러오지 못했어요.",
+    isValid: isRefundQuote,
+  });
+  return data;
+}
+
+/**
+ * 409 `quote_changed`(사용자가 본 금액과 접수 시각 금액이 달라 해지하지 않음)의 새 견적(`details.quote`). 그 밖의 오류·형식 불일치면 null.
+ */
+export function changedRefundQuote(error: unknown): BillingRefundQuoteResponse | null {
+  if (!(error instanceof ApiError) || error.code !== "quote_changed") return null;
+  const quote = error.details?.["quote"];
+  return isRefundQuote(quote) ? quote : null;
+}
+
+/**
+ * `POST /api/billing/cancel-immediate` — 즉시 해지·환불. 서버가 토스 취소까지 기다리므로 결제 타임아웃을 쓴다.
+ * 같은 `idempotencyKey`로 다시 보내면 같은 결과(환불 한 번). `expected`는 사용자가 확인한 견적(금액·근거) — 서버가 접수 시각으로 다시
+ * 계산해 근거가 바뀌었거나 금액이 회차 10분어치를 넘게 줄었을 때만 해지하지 않고 409 `quote_changed`(새 견적은 `changedRefundQuote`).
+ * 작은 차이는 서버가 접수 시각 금액으로 확정한다(응답 `amount`).
+ */
+export async function cancelImmediately(
+  idempotencyKey: string,
+  expected: Pick<BillingRefundQuoteResponse, "amount" | "basis">,
+): Promise<CancelImmediateResponse> {
+  const { data } = await requestBillingJson({
+    path: "/api/billing/cancel-immediate",
+    method: "POST",
+    body: { idempotencyKey, expectedAmount: expected.amount, expectedBasis: expected.basis },
+    auth: true,
+    fallbackMessage: "즉시 해지·환불을 완료하지 못했어요.",
+    isValid: isCancelImmediateResponse,
+    timeoutMs: BILLING_CHARGE_TIMEOUT_MS,
   });
   return data;
 }
