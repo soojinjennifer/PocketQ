@@ -727,11 +727,191 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 }
 ```
 
-`balance`는 지금 쓸 수 있는 잔액(예약 중 제외). 보너스는 유상보다 나중에 차감되고 환불 대상이 아니다. 크레딧 SQL 적용 전이면 잔액 0·`packs: []`.
+`balance`는 지금 쓸 수 있는 잔액(예약 중 제외). 보너스는 유상보다 나중에 차감되고 환불 대상이 아니다(C1 코드 기준 — 2026-12-20 결정으로 C2에서 "충전 거래 FIFO, 거래 안에서 유상 → 그 거래 보너스"로 바뀐다. 아래 C2 절). 크레딧 SQL 적용 전이면 잔액 0·`packs: []`.
 
 ### 정기 작업
 
 `POST /internal/billing/tick`(scope `all`)은 만료 단계 뒤에 기한 지난 예약(`hold_ttl_seconds`, 기본 1800초)을 반환하고 응답에 `creditHoldsReleased`를 싣는다.
+
+## 선불 크레딧 C2 (초안, 미구현 — 계획 `.omc/plans/bill12b_credit_topup_plan.md` §2, L1 `docs/prd/L1_BILLING.md` §6B.4·§6B.6~§6B.8·§8 v1.8)
+
+> **2026-12-20 초안.** 코드·SQL은 아직 없다. 웹 계약은 계획 §2 API 표가 기준이고, 필드 이름·오류 코드는 구현 때 `packages/shared-types`에 넣으면서 확정한다. "확인 필요"는 토스 동작 중 아직 확인하지 않은 것이다. 12/30에는 Basic만 판다 — `credits_enabled = false` 유지, 마이그레이션은 둘로 나눈다: guardian scope(`…_guardian_scope.sql`, `scope` 열·`(user_id, scope)` 인덱스·`billing_guardian_revoke` 분기)는 12/30 이후·1/15 전에, 크레딧 C2(`20270206000000_billing_credits_c2.sql`, 테이블·RPC)는 판매 개시 직전에 따로 적용(POLICY §9, 독립 검토 2026-12-20). 토스 사실 근거는 `.omc/plans/toss_billing_and_payment_plan.md` §1·§3.
+
+### 열림(기본 닫힘)
+
+아래가 **모두** 참일 때만 충전 결제가 열린다. 하나라도 아니면 `checkout-preview`는 `200 { "available": false }`, 그 밖의 사용자 충전 API는 `403 credits_disabled`.
+
+1. DB `billing_settings.credits_enabled = true`(60초 캐시)
+2. 약관 v1.2 시행(Basic 결제 열림과 같은 시각·버전 조건)
+3. `billing_settings.credit_refund_notice`가 비어 있지 않음
+4. env `TOSS_PAYMENT_SECRET_KEY`·`TOSS_PAYMENT_CLIENT_KEY`가 같은 MID·같은 모드의 한 쌍. `_sk_`/`_ck_` 형식만 받는다(결제위젯 `gsk` 거부). 빌링 키 쌍과 test/live 모드가 같아야 한다. 주문에 키 모드(`credit_orders.toss_mode`)를 기록한다. 빌링 키와 계약·MID가 따로인지는 **확인 필요**(L1 Q39)
+
+- 사용자 API 체인: `authenticate → rateLimiter → requireCreditsOpen → validate → handler`. `requireEntitlement`는 붙이지 않는다(잔액이 없는 사용자가 충전해야 하므로).
+- 요청 본문의 금액·크레딧 값은 청구·지급에 쓰지 않고, 화면에 보여 준 값 비교(`shown*`)에만 쓴다. 금액·지급 크레딧은 항상 `credit_packs`.
+- 만 19세 미만(`minor_under_19`): env `IDENTITY_VERIFICATION_ENABLED`와 `MINOR_CREDIT_PURCHASE_ENABLED`(기본 off)가 **둘 다 true일 때만** 열린다. 하나라도 꺼져 있으면 동의 여부와 상관없이 `403 guardian_consent_required` + `details.reason: "guardian_verification_unavailable"`(D-7, 코드 초안). 켜져 있으면 그 충전권의 **쓰지 않은** `scope = 'credit_packs'` 승인 동의가 있어야 한다(주문별 동의, 동의 1건 = 주문 1건).
+
+### 차감 순서(C1 `credit_hold` 재정의)
+
+충전 거래(주문 1건과 그 lot) 오래된 순서 → 한 거래 안에서 유상 → 그 거래 보너스. 정렬 키: C2에서 추가하는 `credit_lots.credit_order_id uuid null FK credit_orders` 기준 (거래 지급 시각, 거래 id — 관리자 지급처럼 주문 없는 lot은 lot id, kind `paid`=0·`bonus`=1). 거래별 차감량은 `credit_charges.lot_allocations`와 원장 `hold` 행에 남고, 반환은 같은 lot으로 돌아간다. 응답 형식은 C1과 같다(`GET /api/billing/credits`의 `paidBalance`·`bonusBalance`는 그대로). C1 테스트의 "유상 먼저" 기대값은 바뀐다.
+
+### GET `/api/billing/credits/checkout-preview`
+
+로그인 필요. 12B 화면 데이터. 열려 있으면:
+
+```json
+{
+  "available": true,
+  "blocker": null,
+  "ageDeclaration": "adult_19_plus",
+  "balance": { "balance": 30, "paidBalance": 30, "bonusBalance": 0 },
+  "creditsPerProblem": 10,
+  "wonPerCredit": 100,
+  "packs": [
+    { "id": "credit_10000", "name": "충전권 10,000원", "amount": 10000, "credits": 100, "bonusCredits": 0, "totalCredits": 100, "problems": 10 },
+    { "id": "credit_30000", "name": "충전권 30,000원", "amount": 30000, "credits": 300, "bonusCredits": 20, "totalCredits": 320, "problems": 32 },
+    { "id": "credit_50000", "name": "충전권 50,000원", "amount": 50000, "credits": 500, "bonusCredits": 50, "totalCredits": 550, "problems": 55 }
+  ],
+  "notices": ["…차감 기준(충전 거래 오래된 순서, 거래 안에서 유상 → 보너스)…", "…유효기간 없음…", "…보너스는 현금 환불 대상이 아님…", "…만 19세 미만이면 보호자 동의…"],
+  "creditRefundNotice": "충전일부터 7일 안에 하나도 쓰지 않았다면 전액 환불돼요. 그 뒤에도 남은 유상 크레딧은 수수료 없이 환불돼요.",
+  "refundPolicyUrl": "/terms-v1.2.html#refund",
+  "noChargeNotice": null,
+  "termsVersion": "…",
+  "refundPolicyVersion": "…",
+  "pricingVersion": "…"
+}
+```
+
+| 필드 | 설명 |
+|---|---|
+| `blocker` | `null`(충전 가능) \| `age_declaration_required` \| `guardian_verification_unavailable`(본인확인 전 미성년, D-7) \| `guardian_consent_required` \| `guardian_pending` \| `credit_payment_in_progress`(승인 중 주문 있음) — 값 목록은 초안 |
+| `packs[].problems` | `floor(totalCredits / creditsPerProblem)` — 서버 값, 화면이 계산하지 않는다 |
+| `notices` | 결제 전 필수 고지 줄(서버 문구, 순서 그대로 표시). 보호자 문장은 동의 항목이 아니라 고지 줄이다(D-C1). 문구는 위 예시처럼 생략 표기 — 구현 때 확정 |
+| `creditRefundNotice` | `billing_settings.credit_refund_notice`(D-C5 기본 문구) |
+| `refundPolicyUrl` | "환불정책 보기" 링크. 약관 v1.2 제6조의7 앵커(크레딧 항만의 앵커는 없음) |
+| `noChargeNotice` | Basic·체험·무료 운영 중일 때만 "Basic·체험 중에는 차감되지 않아요" 계열 문구, 아니면 `null`(D-C7) |
+| `pricingVersion` | 지금 차감 조건 버전. start에 `shownPricingVersion`으로 돌려보낸다 |
+
+- 충전권은 미리 선택하지 않는다(D-C2) — 응답에 기본 선택 값이 없다.
+
+### POST `/api/billing/credits/checkout/start`
+
+본문:
+
+```json
+{
+  "packId": "credit_30000",
+  "agreeConditions": true,
+  "agreeTermsRefund": true,
+  "shownAmount": 30000,
+  "shownCredits": 320,
+  "shownCreditsPerProblem": 10,
+  "shownTermsVersion": "…",
+  "shownPricingVersion": "…"
+}
+```
+
+- 동의 두 개(① 충전 조건 확인 ② 이용약관·환불 기준 동의)가 `true`가 아니면 `400 validation_error`.
+- 검사 순서(초안): 열림 → 충전권 없음·비활성 `404 credit_pack_not_found` → 연령 미신고 `409 age_declaration_required` → 미성년 차단·동의 없음 `403 guardian_consent_required` → 보여 준 값(`shown*`) ≠ 현재 값 `409 credit_conditions_changed`(`details`에 현재 값) → 사용자별 DB 잠금.
+- 통과하면 `credit_orders`(`pending`, `order_id = cr_…`, 금액·크레딧은 `credit_packs`, `pricing_version`, 동의 시각·약관·환불 버전, 보여 준 값, 연령 신고, 보호자 동의 id — IP·UA 열 없음) + 12/30 이후 `consent_events` `credit_purchase` 1건(D-4, 키 `credit:{orderId}`, scope `{ orderId, packId, amount, credits, bonusCredits }`, 5년 보관 — 키·scope 모양은 초안).
+- 같은 `orderId`로 결제창을 다시 열 수 있는지는 **확인 필요**(L1 Q40). 기본안: start마다 새 주문, 같은 사용자의 이전 `pending`은 `expired`.
+
+`200 { orderId, amount, orderName, customerKey, clientKey, successUrl, failUrl }` — `successUrl = ${BILLING_WEB_ORIGIN}/billing/credits/success`, `failUrl = …/billing/credits/fail?creditOrderId={orderId}`(서버가 붙인다 — 사용자 취소 `PAY_PROCESS_CANCELED` 때 토스는 orderId를 주지 않는다). 토스가 붙이는 쿼리는 아래 confirm·abort 본문으로 넘긴다. orderId는 `cr_` + 32hex(35자, 토스 규칙 10~64자), 주문마다 고유. 웹은 토스 `requestPayment`(카드)로 결제창을 연다.
+
+### POST `/api/billing/credits/checkout/confirm`
+
+본문 `{ orderId, paymentKey, amount }`(successUrl 쿼리 그대로). 결과 `200 CreditCheckoutResult`.
+
+- 주문이 없거나 남의 것 → `404 credit_order_not_found`.
+- `amount` ≠ 주문 금액 → `400 credit_amount_mismatch`, 토스를 호출하지 않는다.
+- 이미 `paid`(연타·새로고침·중복 복귀) → 토스를 다시 부르지 않고 저장 결과(`succeeded`)를 돌려준다. 지급은 1회.
+- 승인할 수 없는 주문(`failed`·`expired`·`canceled` 등) → `409 credit_order_not_payable`(초안).
+- 미성년 동의를 다시 검사(철회됐거나 **이미 다른 주문에 소비됐으면** `403 guardian_consent_required`, 토스 호출 없음).
+- successUrl 복귀 후 **10분 안**에 승인해야 한다. 넘기면 토스가 `NOT_FOUND_PAYMENT_SESSION` → `payment_failed`(만료가 10분인지 30분인지 **확인 필요**, L1 Q42).
+- 동시 요청: RPC `begin_confirm`(`pending → confirming`) 하나만 진행, 나머지는 잠시 기다렸다가 같은 결과(아니면 `processing`).
+- 토스 `POST /v1/payments/confirm`(`Idempotency-Key` = `cf_{orderId}`). 타임아웃·5xx·`409 IDEMPOTENT_REQUEST_PROCESSING` → `processing`(주문 `unknown`), orderId로 조회만 하고 다시 승인하지 않는다. `DONE`이면 RPC `apply_paid`가 한 트랜잭션에서 주문 `paid` + 유상·보너스 lot + 원장 지급 + 동의 소비(`guardian_consents.consumed_order_id`).
+
+| `outcome` | 의미 |
+|---|---|
+| `succeeded` | `{ outcome, order: { orderId, amount, credits, bonusCredits }, balance: { balance, paidBalance, bonusBalance } }` |
+| `processing` | 응답 유실(타임아웃·5xx) → 주문 `unknown`. 서버가 조회(`GET /v1/payments/orders/{orderId}`)로 확인하기 전에는 다시 승인하지 않는다. 웹은 `GET /api/billing/credits/orders/:orderId`로 다시 확인 |
+| `payment_failed` | `{ outcome, failure: { code, message } }` — 주문 `failed`, 지급 0 |
+
+- 토스 키 오류·네트워크 등 확정할 수 없는 서버 오류의 HTTP 상태(`502 billing_provider_error` 재사용 여부)는 구현 때 Basic confirm과 맞춘다(초안).
+
+### POST `/api/billing/credits/checkout/abort`
+
+failUrl에서 부른다. 본문 `{ creditOrderId, code?, message? }` — `creditOrderId`는 서버가 failUrl에 붙인 값, `code`·`message`는 토스 fail 쿼리. 토스 쿼리에 `orderId`가 있으면 `creditOrderId`와 같아야 한다(다르면 `400 validation_error`). 본인 주문이 아니면 404. `pending` 주문을 `failed`로 닫고 `200 { orderId, status }`. 이미 닫힌 주문이면 그 상태를 그대로 돌려준다(멱등). `confirming`·`unknown`·`paid` 주문은 바꾸지 않는다.
+
+### GET `/api/billing/credits/orders/:orderId`
+
+본인 주문만(아니면 404). `200 { orderId, status, amount, credits, bonusCredits, outcome?, balance? }` — `status`는 `pending` / `confirming` / `paid` / `failed` / `unknown` / `expired` / `canceled` / `partial_canceled`. `unknown`이면 조회 시 토스 주문 조회로 정리를 시도할 수 있다(초안).
+
+### GET `/api/billing/credits/history`
+
+L1 §8 그대로(원장 기준, `cursor`·`limit` 1~50, 기본 20). 행 종류: 충전·차감·반환·환불(`refund_hold`·`refund`·`refund_release`는 환불 한 건으로 묶어 보여 줄지 구현 때 정한다). 11B 화면용이며 이번 C4 범위 밖일 수 있다. 게이트 없음(스위치 off여도 조회).
+
+### 보호자 동의 API 확장
+
+- `POST /api/billing/guardian-consents` 본문에 `scope`(`"subscription"` 기본 \| `"credit_packs"`)와 `credit_packs`면 `packId`. 보호자 화면에는 그 주문의 충전권·금액·지급 크레딧·차감 기준·유효기간 없음·환불 기준을 보여 준다. 본인확인 전(D-7)에는 `credit_packs` 요청도 `403 guardian_consent_required`(`details.reason: "guardian_verification_unavailable"`).
+- `GET /api/billing/guardian-consents/current?scope=credit_packs`(기본 `subscription`).
+- `(user_id, scope)`별 `pending` 1건. `credit_packs` 승인은 재사용하지 않는다(주문 1건에 소비).
+- `POST /api/guardian-consents/:token/revoke`: RPC `billing_guardian_revoke`가 scope로 나뉜다 — `subscription`만 구독 해지 예약, `credit_packs`는 구독 불변(미결제 주문만 막음). 응답 형식은 기존과 같고 `credit_packs`면 `provider: null`.
+- 보호자 결정·철회 이력은 기존 `guardian_payment`.
+
+### 관리자 — `POST /admin/billing/credits/adjust`·`refund-quote`·`refund`
+
+인증·체인·로그는 `POST /admin/billing/refund`와 같다(3중 인증, `[billing-admin]`). UI 없음.
+
+**`adjust`** — 본문 `{ userId, delta(± 정수, 0 아님), kind: "paid" | "bonus", reason(1~200자), idempotencyKey }` → RPC `credit_admin_adjust`. `200 { result: "applied" | "duplicate", balance }`. 회수할 잔액 부족 `409 credit_adjust_insufficient`.
+
+**`refund-quote`** — 본문 `{ orderId, kind: "withdrawal_7d" | "paid_balance" | "claim" }`. 읽기 전용.
+
+```json
+{
+  "orderId": "cr_…",
+  "kind": "paid_balance",
+  "allowed": true,
+  "reason": null,
+  "amount": 12000,
+  "basis": { "orderAmount": 30000, "refundedAmount": 0, "remainingPaidCredits": 120, "wonPerCredit": 100, "withdrawalDeadline": "2027-01-07T23:59:59+09:00" },
+  "reclaim": { "paidCredits": 120, "bonusCredits": 20 },
+  "fee": 0
+}
+```
+
+- `withdrawal_7d`: 충전일(`paid_at` KST) 다음 날부터 7일째 23:59:59 KST까지이고 그 주문의 유상·보너스가 하나도 줄지 않았을 때만 `allowed`, `amount` = 주문 금액, 회수 = 전부.
+- `paid_balance`: `amount` = 그 주문의 남은 유상 크레딧 × `won_per_credit`, 주문의 미환불 금액 이하. 회수 = 남은 유상 + **그 주문의** 남은 보너스. 다른 주문 보너스·이미 쓴 보너스는 계산에 넣지 않는다. 수수료 0.
+- `claim`: `amount`는 `null`, `reclaim`은 그 주문 lot의 남은 양(관리자가 정할 수 있는 최대치)을 보여 준다. 실제 금액·회수 수량은 관리자가 `refund` 본문으로 정한다.
+- 안 되면 `allowed: false` + `reason`(`withdrawal_period_over` · `credits_used` · `no_paid_balance` · `hold_active` · `refund_in_progress` — 값은 초안).
+
+**`refund`** — 본문 `{ orderId, kind, requestedAt, expectedAmount(withdrawal_7d·paid_balance 필수), amount(claim만 필수), reclaim(claim만, 선택), reason, idempotencyKey }`.
+
+- `requestedAt`(ISO): 사용자가 환불을 신청한 시각(관리자 입력, `credit_refunds.requested_at`). 3영업일 기한과 `withdrawal_7d`의 7일 판정은 이 값 기준.
+- `reclaim: { paidCredits, bonusCredits }`(claim만): 각각 그 주문 lot 남은 양 이하, 기본 0. POLICY §4 유상 사용분 환급은 `amount` = 사용분 × 100원·`reclaim.paidCredits = 0`. 보호자 미동의 결제 취소는 전액 + 남은 크레딧 전부. `withdrawal_7d`(전부)·`paid_balance`(남은 유상 전부 + 그 거래 미사용 보너스)의 회수는 서버가 정하며 `reclaim`을 받지 않는다.
+
+- 판정 순서(초안): 같은 `idempotencyKey`의 기존 환불(이어 가기) → 주문 없음 `404 credit_order_not_found` → 환불할 수 없는 주문 상태 `409 conflict` → 같은 주문 환불 진행 중 `409 refund_in_progress` → 그 주문 lot에 진행 중 차감 예약 `409 credit_hold_active` → 조건 불충족 `409 credit_refund_not_allowed` → 서버 재계산 ≠ `expectedAmount` `409 credit_refund_quote_changed` → `claim` 금액 > 미환불 금액 또는 `reclaim` > lot 남은 양 `409 credit_refund_exceeds`.
+- 통과하면 RPC `refund_request`가 `credit_refunds`(`requested`, `fee_amount = 0`) + 원장 `refund_hold`(**회수할 수량만** 묶음 — 이 동안 그 수량은 차감에 쓰이지 않음) → 토스 `POST /v1/payments/{paymentKey}/cancel`(`Idempotency-Key` = `idempotencyKey`) → RPC `refund_apply`: 확정이면 원장 `refund`·주문 `canceled`/`partial_canceled`·`done`, 거절·실패 확정이면 원장 `refund_release`·`failed`.
+- `200 { refundId, status: "done" | "unknown" | "failed", refundedAmount, reclaimed: { paidCredits, bonusCredits }, orderStatus }`. `unknown`은 tick이 같은 키로 다시 보낸다(재전송·포기 규칙은 Basic 관리자 환불과 같게 — 토스 멱등키가 15일 유효하므로 재전송은 생성 뒤 14일 안까지). 토스가 취소를 거절하면 `200 status: "failed"`(`details.code`에 토스 오류 코드, `refund_release`로 복구). `502 billing_provider_error`는 키·설정 오류일 때만.
+
+### 충전 결제 웹훅
+
+- 토스 웹훅 설정은 MID별이다. 일반결제 MID가 빌링 MID와 다르면 전용 경로 `POST /api/billing/credits/webhook`(이름 초안)과 시크릿 `TOSS_PAYMENT_WEBHOOK_SECRET`(이름 초안)을 따로 둔다. 같으면(L1 Q39) 기존 `POST /api/billing/webhook`에서 `orderId`가 `cr_`이면 충전으로 분기한다.
+- 서명 검증·5분 규칙·원문 바이트 검증은 기존 웹훅과 같다(시크릿 없으면 503).
+- `PAYMENT_STATUS_CHANGED`·`CANCEL_STATUS_CHANGED`: 먼저 저장하고 **10초 안에 200**. 지급·회수는 조회 API(`GET /v1/payments/{paymentKey}`)로 다시 확인한 뒤 1회만(confirm·tick과 같은 RPC, 이미 반영됐으면 무시).
+- 본문에 `eventId`가 없으므로 중복은 (paymentKey, 상태)로 판단한다.
+
+### 정기 작업·대조
+
+- `POST /internal/billing/tick`: `confirming`·`unknown` 충전 주문 조회로 정리, `pending` 30분 경과 → `expired`, 미확정 충전 환불 재전송.
+- 일일 대조(`reconcile_report`): `cr_` 토스 거래와 `credit_orders`·원장 지급·회수가 맞는지(일반결제 MID가 다르면 일반결제 시크릿 키로 거래 목록을 따로 조회, tick 예산을 나눠 씀), 계정별 `balance` = lot 남은 양 합 = 마지막 `balance_after`. 불일치는 `[billing-alert]`.
+
+### 탈퇴 미리보기 연동(D-6)
+
+`GET /api/account/overseas-storage-withdrawal/preview`의 `blocker`에 `credit_payment_in_progress`(이 회원의 `credit_orders`가 `confirming`·`unknown`)를 더한다 — 우선순위는 `payment_in_progress` 다음(초안). `POST …/overseas-storage-withdrawal`의 `409 withdrawal_blocked` `details.reason`에도 같은 값. 남은 유상 크레딧·진행 중 환불은 지금처럼 막지 않고 `notices`로만 안내한다.
+
+### 오류 코드(C2 추가, 초안)
+
+`credit_conditions_changed`(409), `credit_order_not_payable`(409), `credit_refund_quote_changed`(409). C1·L1에 이미 있는 것 재사용: `credits_disabled`(403), `credit_pack_not_found`(404), `credit_amount_mismatch`(400), `credit_order_not_found`(404), `credit_hold_active`(409), `credit_refund_exceeds`(409), `credit_refund_not_allowed`(409, `withdrawal_7d` 조건 불충족 또는 `paid_balance` 남은 유상 0), `credit_adjust_insufficient`(409), `guardian_consent_required`(403, 본인확인 전 미성년은 `details.reason: "guardian_verification_unavailable"`), `age_declaration_required`(409), `refund_in_progress`(409), `billing_provider_error`(502), `admin_unauthorized`(401/403), `validation_error`(400). 탈퇴 `withdrawal_blocked`의 새 `details.reason`: `credit_payment_in_progress`.
 
 ## 국외 이전 동의 철회·가입 S02·결제 동의 이력 (정책 2026-12 P1b, 계획 `.omc/plans/policy_2026_12_p1b.md`)
 
