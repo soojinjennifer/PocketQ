@@ -17,8 +17,11 @@ interface CoreParseResult {
   state?: CoreState;
   error?: string;
   droppedEntries: number;
+  fromVersion?: string;
 }
 interface LabelingCoreApi {
+  isAcceptedVersion(data: LabelingPageData, version: unknown): boolean;
+  autosaveSourceVersions(data: LabelingPageData): string[];
   indexData(data: LabelingPageData): { items: Map<string, unknown>; queries: Map<string, { index: number; pool: Set<string> }> };
   emptyState(data: LabelingPageData): CoreState;
   setLabel(state: CoreState, data: LabelingPageData, queryId: string, itemId: string, relevance: unknown): CoreState;
@@ -31,7 +34,7 @@ interface LabelingCoreApi {
   buildLabelsExport(state: CoreState, data: LabelingPageData, iso: string): unknown;
   parseLabelsImport(text: string, data: LabelingPageData): CoreParseResult;
   serializeAutosave(state: CoreState, data: LabelingPageData): string;
-  parseAutosave(text: string, data: LabelingPageData): CoreParseResult;
+  parseAutosave(text: string, data: LabelingPageData, sourceVersion?: string): CoreParseResult;
   storageKey(evalSetVersion: string): string;
   exportFileName(evalSetVersion: string, iso: string): string;
 }
@@ -44,10 +47,11 @@ function plain(value: unknown): unknown {
 }
 
 const data: LabelingPageData = {
-  pageVersion: "sp2-labeling-page-v1",
+  pageVersion: "sp2-labeling-page-v2",
   labelsSchemaVersion: "sp2-labels-v1",
   evalSetVersion: "sp2-test v/1",
   corpusParserVersion: "sp1-v1",
+  acceptedPreviousVersions: [],
   guide: { intro: [], relevance: [] },
   queries: [
     { queryId: "q2", itemId: "Q2", candidateItemIds: ["c3", "c1", "c2"] },
@@ -69,6 +73,7 @@ describe("labelingPage.client.js", () => {
     expect(() => new vm.Script(CLIENT_JS)).not.toThrow();
     expect(Object.keys(core).sort()).toEqual(
       [
+        "autosaveSourceVersions",
         "buildLabelsExport",
         "clearLabel",
         "emptyState",
@@ -76,6 +81,7 @@ describe("labelingPage.client.js", () => {
         "firstUnfinishedIndex",
         "getLabel",
         "indexData",
+        "isAcceptedVersion",
         "isQueryComplete",
         "labeledCount",
         "parseAutosave",
@@ -212,5 +218,74 @@ describe("labelingPage.client.js", () => {
   it("storageKey / exportFileName", () => {
     expect(core.storageKey("sp2-draft-s1")).toBe("pocketq.sp2.labeling.v1:sp2-draft-s1");
     expect(core.exportFileName("sp2 draft/s1", "2026-12-17T01:02:03.456Z")).toBe("sp2-labels-sp2_draft_s1-2026-12-17T01-02-03-456Z.json");
+  });
+});
+
+describe("SP-2.2 풀링 보강 연속성(코어)", () => {
+  const oldData: LabelingPageData = data;
+  const newData: LabelingPageData = {
+    ...data,
+    evalSetVersion: "sp2-test v/1.p1",
+    acceptedPreviousVersions: ["sp2-test v/1"],
+    queries: [
+      { queryId: "q2", itemId: "Q2", candidateItemIds: ["c3", "c6", "c1", "c2"] },
+      { queryId: "q1", itemId: "Q1", candidateItemIds: ["c5", "c7", "c4"] },
+      { queryId: "q0", itemId: "Q0", candidateItemIds: [] },
+    ],
+  };
+
+  it("isAcceptedVersion / autosaveSourceVersions(현재 → 이전 최신부터)", () => {
+    expect(core.isAcceptedVersion(newData, "sp2-test v/1.p1")).toBe(true);
+    expect(core.isAcceptedVersion(newData, "sp2-test v/1")).toBe(true);
+    expect(core.isAcceptedVersion(newData, "other")).toBe(false);
+    expect(core.isAcceptedVersion(newData, 1)).toBe(false);
+    expect(core.isAcceptedVersion(oldData, "sp2-test v/1.p1")).toBe(false);
+    expect(plain(core.autosaveSourceVersions(oldData))).toEqual(["sp2-test v/1"]);
+    expect(plain(core.autosaveSourceVersions({ ...newData, acceptedPreviousVersions: ["a", "a.p1"] }))).toEqual(["sp2-test v/1.p1", "a.p1", "a"]);
+  });
+
+  it("이전 키 자동 저장 이관: 라벨 유지, 이전에 완료된 쿼리는 미완료로, firstUnfinishedIndex = 그 쿼리", () => {
+    let state = labelAll(core.emptyState(oldData), 0, 2);
+    state = { ...core.setLabel(state, oldData, "q1", "c4", 1), labeler: "owner", currentQueryId: "q1" };
+    expect(core.isQueryComplete(state, oldData.queries[0]!)).toBe(true);
+    const oldText = core.serializeAutosave(state, oldData);
+
+    // 현재 버전 키로 읽으면(기본값) 버전이 달라 거부된다.
+    expect(core.parseAutosave(oldText, newData).ok).toBe(false);
+    const migrated = core.parseAutosave(oldText, newData, "sp2-test v/1");
+    expect(migrated.ok).toBe(true);
+    expect(migrated.fromVersion).toBe("sp2-test v/1");
+    expect(migrated.droppedEntries).toBe(0);
+    const next = migrated.state;
+    if (next === undefined) throw new Error("state 없음");
+    expect(plain(next)).toEqual({ labeler: "owner", labels: { q1: { c4: 1 }, q2: { c1: 2, c2: 2, c3: 2 } }, currentQueryId: "q1" });
+    expect(core.isQueryComplete(next, newData.queries[0]!)).toBe(false);
+    expect(core.labeledCount(next, newData.queries[0]!)).toBe(3);
+    expect(plain(core.progress(next, newData))).toEqual({ completedQueries: 0, totalQueries: 2, labeledCandidates: 4, totalCandidates: 7 });
+    expect(core.firstUnfinishedIndex(next, newData)).toBe(0);
+    // 새 키로 직렬화하면 현재 버전으로 저장된다.
+    expect(JSON.parse(core.serializeAutosave(next, newData))).toMatchObject({ evalSetVersion: "sp2-test v/1.p1" });
+    expect(core.parseAutosave(core.serializeAutosave(next, newData), newData).ok).toBe(true);
+  });
+
+  it("계보 밖 자동 저장·키와 내용 버전이 다른 자동 저장은 거부", () => {
+    const outside = core.serializeAutosave(core.emptyState(oldData), { ...oldData, evalSetVersion: "sp2-test v/0" });
+    expect(core.parseAutosave(outside, newData, "sp2-test v/0").ok).toBe(false);
+    const oldText = core.serializeAutosave(core.emptyState(oldData), oldData);
+    expect(core.parseAutosave(oldText, newData, "sp2-test v/0").ok).toBe(false);
+    expect(core.parseAutosave(oldText, oldData).fromVersion).toBe("sp2-test v/1");
+  });
+
+  it("parseLabelsImport: 이전 버전 파일 수용(fromVersion), 계보 밖 버전 거부", () => {
+    const state = { ...labelAll(core.emptyState(oldData), 0, 1), labeler: "owner" };
+    const oldFile = JSON.stringify(core.buildLabelsExport(state, oldData, "2026-12-17T00:00:00.000Z"));
+    const accepted = core.parseLabelsImport(oldFile, newData);
+    expect(accepted.ok).toBe(true);
+    expect(accepted.fromVersion).toBe("sp2-test v/1");
+    expect(accepted.droppedEntries).toBe(0);
+    expect(core.isQueryComplete(accepted.state ?? core.emptyState(newData), newData.queries[0]!)).toBe(false);
+    expect(core.parseLabelsImport(oldFile, oldData).fromVersion).toBe("sp2-test v/1");
+    const outside = JSON.stringify({ ...JSON.parse(oldFile), evalSetVersion: "sp2-test v/0" });
+    expect(core.parseLabelsImport(outside, newData)).toMatchObject({ ok: false });
   });
 });

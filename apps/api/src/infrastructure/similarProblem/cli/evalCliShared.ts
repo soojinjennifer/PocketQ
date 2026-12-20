@@ -272,4 +272,5 @@ export function logValidationSummary(report: EvalSetValidationReport, log: Log):
     log(`[WARN] ${code} x${count}`);
   }
   log(`labeledQueriesWithoutRel2=${report.labeledQueriesWithoutRel2.length}`);
+  log(`labeledQueriesNotCoveringPool=${report.labeledQueriesNotCoveringPool.length}`);
 }

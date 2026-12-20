@@ -110,6 +110,7 @@ export function runLabelHtml(options: LabelHtmlCliOptions, log: Log = defaultLog
     const candidates = data.queries.reduce((sum, query) => sum + query.candidateItemIds.length, 0);
     const emptyPoolQueries = data.queries.filter((query) => query.candidateItemIds.length === 0).length;
     log(`queries=${data.queries.length} candidates=${candidates} items=${data.items.length} emptyPoolQueries=${emptyPoolQueries} bytes=${bytes}`);
+    log(`evalSetVersion=${data.evalSetVersion} acceptedPreviousVersions=${data.acceptedPreviousVersions.length === 0 ? "-" : data.acceptedPreviousVersions.join(",")}`);
     return { exitCode: EXIT.OK, bytes };
   } catch (error) {
     return { exitCode: exitCodeForError(error, log), bytes: null };

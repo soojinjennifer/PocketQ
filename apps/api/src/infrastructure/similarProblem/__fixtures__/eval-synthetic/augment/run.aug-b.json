@@ -1,0 +1,22 @@
+{
+  "runFormatVersion": "sp2-run-v1",
+  "runId": "syn-aug-b",
+  "description": "synthetic pooling run",
+  "corpusParserVersion": "sp1-v1",
+  "results": [
+    {
+      "queryId": "qa",
+      "ranked": [
+        {
+          "itemId": "SYN_EVAL_0005"
+        },
+        {
+          "itemId": "SYN_EVAL_0012"
+        },
+        {
+          "itemId": "SYN_EVAL_0004"
+        }
+      ]
+    }
+  ]
+}

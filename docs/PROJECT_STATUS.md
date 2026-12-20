@@ -786,6 +786,18 @@ GPU 없이 진행하는 유사 문제 DB 트랙(`Prompt/13. Similar Problem DB.m
 - 이월 LOW: (a) 한 문항의 KaTeX 비-ParseError가 해당 쿼리 전체 조판을 중단(평문으로 대체됨), (b) 페이지 가져오기가 labeler를 trim/100자 제한하지 않음, 그 외 SP-2 이월(저장소 밖 출력 허용 D3, 풀링 편향, SHORT_STEM 임계값).
 - 다음: 오너 라벨링 → `similar:label-import` → 기준 검색기 실제 점수. SP-3(크레딧 필요)는 자동 시작하지 않음.
 
+### 3.45 유사 문제 DB SP-2.2 — 후보 풀 보강 + 미판정률 지표 (2026-12-20, stage-qa PASS)
+
+- 근거: 오너가 1문항(후보 30개) 라벨 후 채점 → 기준 검색기 top-10 중 8~9개가 후보 밖(미판정, 0점 처리). SP-2 풀링 편향(D5) 확인 → 오너 결정으로 라벨링 전 후보 보강.
+- `similar:eval-augment`: 런 파일들의 top-`depth`(위치 기준) 합집합을 후보에 추가(reason `RETRIEVED_TOP_K`, 자기 제외·중복 제거, 기존 후보·라벨 불변, 런 순서 무관, 멱등·바이트 동일). 새 evalSetVersion `<in>.p<N>`과 계보 `augmentations[]` 기록. 이후 SP-3 런으로도 반복 가능.
+- 오너 연속성: 페이지가 계보 안의 이전 버전 autosave를 한 번 이관(이전 키는 읽기만), 이전 버전 라벨 파일 가져오기 허용. `label-import`에 `extended`(기존 라벨 ∪ 새 항목으로 풀 완성) 추가, conflict/`--overwrite`/unchanged 규칙 정리. 계보 밖 버전은 거부.
+- 지표: `unjudgedAt5/10`(top-k 중 미판정 비율, 분모 min(k,len), 빈 결과 null) — overall/slice/perQuery, score report `sp2-score-v2`. 검증기 경고 `LABELS_DO_NOT_COVER_POOL`.
+- 오너 결정: depth 10. 실데이터 `data/aihub/71859/eval/labeled-s1.p1.json`(`sp2-draft-s1.p1`): 추가 1,603, 문항당 후보 36/47/55(min/median/max), 총 4,603. 오너 라벨 30개 보존(해당 문항 풀 47). `labeling-s1.p1.html` 약 4.1MB.
+- 검증: typecheck/lint/test/build PASS (api 105 files / 1437 tests, +51), Stage 1–3.5 CLI 3종 PASS, Playwright A–H·I-local·I-tamper·J0–J7(file:// 및 http 출처) PASS.
+- NOT VERIFIED: 실제 CDN 경로(이 환경), Safari/iPad 실기기, 오너 LAN 서버에서의 이관(127.0.0.1 http로만 확인).
+- 이월 LOW: J7이 보강 전 unj@10>0을 단언하지 않음(단위 테스트는 단언), 이관은 1회뿐이라 옛/새 페이지 병행 시 진행 분기(런북: 새 페이지로 교체), labeler만 다른 동일 라벨 재가져오기는 unchanged, 보강 쿼리의 블라인드 순서 재정렬.
+- 다음: 오너 라벨링(새 페이지) → label-import → 기준 검색기 실제 점수. SP-3(크레딧 필요)는 자동 시작하지 않음.
+
 ## 4. 확정된 아키텍처 결정 (6단계에서 이대로 구현 완료 — §3.5 참고)
 
 아래는 오너가 명시적으로 승인했지만 **아직 구현되지 않은** 6단계("프론트 문제 제출 연결")의 설계다. 다음 세션에서 6단계를 시작하기 전, 다시 승인받을 필요 없이 이 결정대로 구현하면 된다.

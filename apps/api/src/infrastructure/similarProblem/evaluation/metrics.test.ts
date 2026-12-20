@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { hitAtKRel1, ndcgAtK, recallAtK, reciprocalRankAtK, relevanceOf, roundedMean, top1KeyMatch, type QueryJudgments } from "./metrics";
+import {
+  hitAtKRel1,
+  ndcgAtK,
+  recallAtK,
+  reciprocalRankAtK,
+  relevanceOf,
+  roundedMean,
+  top1KeyMatch,
+  unjudgedAtK,
+  type QueryJudgments,
+} from "./metrics";
 
 function judge(queryItemId: string, labels: Record<string, number>): QueryJudgments {
   return { queryItemId, labels: new Map(Object.entries(labels)) };
@@ -93,5 +103,29 @@ describe("경계 규칙", () => {
     expect(roundedMean([])).toBeNull();
     expect(roundedMean([0.5, 0, 1])).toBe(0.5);
     expect(roundedMean([1, 1, 0])).toBe(0.666667);
+  });
+});
+
+describe("unjudgedAtK(SP-2.2, 손계산)", () => {
+  it("자기 자신·라벨 0도 판정됨, 분모 = min(k, 결과 수)", () => {
+    const j = judge("Q", { A: 2, B: 0 });
+    // [Q(자기 자신=판정), A(판정), X(미판정), B(라벨 0=판정)] → 1/4
+    expect(unjudgedAtK(["Q", "A", "X", "B"], j, 5)).toBe(0.25);
+    expect(unjudgedAtK(["Q", "A", "X", "B"], j, 10)).toBe(0.25);
+  });
+
+  it("결과가 없으면 null(평균 제외), 라벨이 없으면 1", () => {
+    expect(unjudgedAtK([], judge("Q", { A: 2 }), 5)).toBeNull();
+    const twelve = Array.from({ length: 12 }, (_, index) => `I${index}`);
+    expect(unjudgedAtK(twelve, judge("Q", {}), 5)).toBe(1);
+    expect(unjudgedAtK(twelve, judge("Q", {}), 10)).toBe(1);
+  });
+
+  it("[A,X,Y,Z,W,B,V](라벨 A,B) → @5 = 4/5, @10 = 5/7(빈자리는 세지 않음)", () => {
+    const j = judge("Q", { A: 1, B: 2 });
+    const ranked = ["A", "X", "Y", "Z", "W", "B", "V"];
+    expect(unjudgedAtK(ranked, j, 5)).toBe(0.8);
+    expect(unjudgedAtK(ranked, j, 10)).toBeCloseTo(5 / 7, 12);
+    expect(roundedMean([unjudgedAtK(ranked, j, 10) ?? 0])).toBe(0.714286);
   });
 });

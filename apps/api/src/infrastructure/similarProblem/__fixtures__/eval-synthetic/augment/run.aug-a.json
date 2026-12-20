@@ -1,0 +1,55 @@
+{
+  "runFormatVersion": "sp2-run-v1",
+  "runId": "syn-aug-a",
+  "description": "synthetic pooling run",
+  "corpusParserVersion": "sp1-v1",
+  "results": [
+    {
+      "queryId": "qa",
+      "ranked": [
+        {
+          "itemId": "SYN_EVAL_0001"
+        },
+        {
+          "itemId": "SYN_EVAL_0004"
+        },
+        {
+          "itemId": "SYN_EVAL_0002"
+        },
+        {
+          "itemId": "SYN_EVAL_0005"
+        },
+        {
+          "itemId": "SYN_EVAL_0008"
+        }
+      ]
+    },
+    {
+      "queryId": "qb",
+      "ranked": [
+        {
+          "itemId": "SYN_EVAL_0007"
+        },
+        {
+          "itemId": "SYN_EVAL_0010"
+        }
+      ]
+    },
+    {
+      "queryId": "qc",
+      "ranked": [
+        {
+          "itemId": "SYN_EVAL_0011"
+        }
+      ]
+    },
+    {
+      "queryId": "q-not-in-set",
+      "ranked": [
+        {
+          "itemId": "SYN_EVAL_0001"
+        }
+      ]
+    }
+  ]
+}

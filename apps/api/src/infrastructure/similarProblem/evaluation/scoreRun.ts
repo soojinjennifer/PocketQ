@@ -13,6 +13,7 @@ import {
   relevanceOf,
   roundedMean,
   top1KeyMatch,
+  unjudgedAtK,
   type QueryJudgments,
 } from "./metrics";
 import type { RunFile } from "./runFileSchema";
@@ -22,7 +23,7 @@ import type { RunFile } from "./runFileSchema";
  * 리포트에는 itemId/queryId/성취기준 코드/개수/지표만 담는다(문항 텍스트, 시각, 경로, 소요 시간 없음).
  * 지표 정의는 `metrics.ts` 참조.
  */
-export const SCORE_REPORT_VERSION = "sp2-score-v1";
+export const SCORE_REPORT_VERSION = "sp2-score-v2";
 
 const metricValueSchema = z.strictObject({ mean: z.number().nullable(), n: z.number().int() });
 export const metricBlockSchema = z.strictObject({
@@ -35,6 +36,8 @@ export const metricBlockSchema = z.strictObject({
   top1StandardMatch: metricValueSchema,
   top1AreaMatch: metricValueSchema,
   hitAt5Rel1: metricValueSchema,
+  unjudgedAt5: metricValueSchema,
+  unjudgedAt10: metricValueSchema,
 });
 const nullableMetric = z.number().nullable();
 
@@ -52,6 +55,7 @@ export const scoreReportSchema = z.strictObject({
     discount: z.literal("1/log2(rank+1)"),
     unlabeledRelevance: z.literal(0),
     emptyRel2Policy: z.literal("excluded"),
+    unjudgedDenominator: z.literal("returned-top-k"),
     status: z.enum(["SCORED", "NOT_VERIFIED_NO_LABELS"]),
   }),
   counts: z.strictObject({
@@ -103,6 +107,8 @@ export const scoreReportSchema = z.strictObject({
       top1StandardMatch: nullableMetric,
       top1AreaMatch: nullableMetric,
       hitAt5Rel1: nullableMetric,
+      unjudgedAt5: nullableMetric,
+      unjudgedAt10: nullableMetric,
     }),
   ),
 });
@@ -121,6 +127,8 @@ const METRIC_NAMES: readonly MetricName[] = [
   "top1StandardMatch",
   "top1AreaMatch",
   "hitAt5Rel1",
+  "unjudgedAt5",
+  "unjudgedAt10",
 ];
 const BLOCK_KEY: Record<MetricName, Exclude<keyof MetricBlock, "queries">> = {
   recallAt5: "recallAt5",
@@ -131,6 +139,8 @@ const BLOCK_KEY: Record<MetricName, Exclude<keyof MetricBlock, "queries">> = {
   top1StandardMatch: "top1StandardMatch",
   top1AreaMatch: "top1AreaMatch",
   hitAt5Rel1: "hitAt5Rel1",
+  unjudgedAt5: "unjudgedAt5",
+  unjudgedAt10: "unjudgedAt10",
 };
 
 export function aggregateBlock(scores: readonly PerQueryScore[]): MetricBlock {
@@ -240,6 +250,8 @@ export function scoreRun(evalSet: EvalSet, run: RunFile, corpus: Corpus): ScoreR
         query.itemId,
       ),
       hitAt5Rel1: hitAtKRel1(rankedIds, judgments, HIT_CUTOFF),
+      unjudgedAt5: unjudgedAtK(rankedIds, judgments, 5),
+      unjudgedAt10: unjudgedAtK(rankedIds, judgments, 10),
     };
     perQuery.push(score);
     sliceEntries.grade.push({ key: gradeKey(queryItem), score });
@@ -290,6 +302,7 @@ export function scoreRun(evalSet: EvalSet, run: RunFile, corpus: Corpus): ScoreR
       discount: "1/log2(rank+1)",
       unlabeledRelevance: 0,
       emptyRel2Policy: "excluded",
+      unjudgedDenominator: "returned-top-k",
       status: labeled.length === 0 ? "NOT_VERIFIED_NO_LABELS" : "SCORED",
     },
     counts: {

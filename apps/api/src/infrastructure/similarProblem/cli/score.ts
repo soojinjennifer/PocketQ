@@ -90,6 +90,8 @@ export function formatBlock(label: string, block: MetricBlock): string {
     `top1Code=${formatMetric(block.top1StandardMatch)}`,
     `top1Area=${formatMetric(block.top1AreaMatch)}`,
     `Hit@5rel1=${formatMetric(block.hitAt5Rel1)}`,
+    `unj@5=${formatMetric(block.unjudgedAt5)}`,
+    `unj@10=${formatMetric(block.unjudgedAt10)}`,
   ].join(" | ");
 }
 

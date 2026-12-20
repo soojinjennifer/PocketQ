@@ -22,6 +22,11 @@
  *   결과가 비어 있으면 0(포함). 1위가 쿼리 자기 자신이면 0. 쿼리에 2022 코드가 없으면 null(제외).
  * - top1AreaMatch: top1StandardMatch와 같되 areaKey 기준.
  * - hitAt5Rel1: top-5 안에 relevance ≥ 1 결과가 있으면 1, 없으면 0. relevance ≥ 1 라벨이 없으면 null(제외).
+ * - unjudgedAt5 / unjudgedAt10(SP-2.2, 낮을수록 좋음): 런이 실제로 돌려준 top-k 중 판정(라벨)이 없는 결과의 비율.
+ *   대상 = ranked.slice(0, k), 분모 = min(k, 결과 수). 미판정 = 쿼리 자기 자신이 아니고 labels에 없는 결과.
+ *   relevance 0/1/2 라벨은 모두 "판정됨"이며, 후보 풀 밖이라도 라벨이 있으면 판정됨이다. 자기 자신은 판정된 것으로 본다.
+ *   다른 지표와 달리 결과가 k개보다 짧을 때 빈자리를 세지 않는다(분모를 줄인다). 결과가 0개(런에 쿼리가 없거나 빈 결과)면
+ *   null(평균 제외). 이 값이 높으면 위 지표들이 "미라벨 = 0" 규칙 때문에 과소평가되고 있다는 뜻이다(풀링 편향).
  */
 
 export const METRIC_KS = [5, 10] as const;
@@ -97,6 +102,17 @@ export function hitAtKRel1(ranked: readonly string[], judgments: QueryJudgments,
   );
   if (!hasRel1) return null;
   return ranked.slice(0, k).some((itemId) => relevanceOf(itemId, judgments) >= 1) ? 1 : 0;
+}
+
+/** 런이 돌려준 top-k 중 미판정 비율. 정의는 파일 상단 JSDoc 참조. */
+export function unjudgedAtK(ranked: readonly string[], judgments: QueryJudgments, k: number): number | null {
+  const top = ranked.slice(0, k);
+  if (top.length === 0) return null;
+  let unjudged = 0;
+  for (const itemId of top) {
+    if (itemId !== judgments.queryItemId && !judgments.labels.has(itemId)) unjudged += 1;
+  }
+  return unjudged / top.length;
 }
 
 /**

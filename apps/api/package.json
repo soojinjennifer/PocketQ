@@ -23,6 +23,7 @@
     "similar:score": "tsx src/infrastructure/similarProblem/cli/score.ts",
     "similar:label-html": "tsx src/infrastructure/similarProblem/cli/label-html.ts",
     "similar:label-import": "tsx src/infrastructure/similarProblem/cli/label-import.ts",
+    "similar:eval-augment": "tsx src/infrastructure/similarProblem/cli/eval-augment.ts",
     "exam:calibrate-families": "tsx --env-file=.env src/infrastructure/examCalibration/cli/calibrate-problem-families.ts"
   },
   "dependencies": {

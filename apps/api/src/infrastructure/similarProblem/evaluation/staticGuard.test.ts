@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 const EVALUATION_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CLI_DIR = path.resolve(EVALUATION_DIR, "../cli");
-const SP2_CLI_FILES = ["evalCliShared.ts", "eval-draft.ts", "eval-validate.ts", "baseline.ts", "score.ts", "label-html.ts", "label-import.ts"];
+const SP2_CLI_FILES = ["evalCliShared.ts", "eval-draft.ts", "eval-validate.ts", "baseline.ts", "score.ts", "label-html.ts", "label-import.ts", "eval-augment.ts"];
 
 function listSources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

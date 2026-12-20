@@ -1,6 +1,6 @@
 import { compareCodeUnits } from "../cli/normalizeAihubItems.core";
 import { codes2022, gradeKey, type Corpus } from "./corpus";
-import type { EvalSet } from "./evalSetSchema";
+import { acceptedPreviousEvalSetVersions, type EvalSet } from "./evalSetSchema";
 import { blindCandidateOrder } from "./labelingSheet";
 import { LABELS_SCHEMA_VERSION } from "./labelsFileSchema";
 
@@ -8,8 +8,10 @@ import { LABELS_SCHEMA_VERSION } from "./labelsFileSchema";
  * SP-2.1 브라우저 라벨링 페이지에 넣을 데이터(순수 함수). 시각·난수 없이 입력만으로 결정된다(바이트 동일).
  * - 후보 순서는 SP-2 Markdown 시트와 같은 블라인드 시드 셔플(`blindCandidateOrder`), 후보 선정 사유(reason)는 넣지 않는다.
  * - 문항은 쿼리·후보로 참조된 것만 itemId 코드 유닛 순(중복 제거)으로 넣고, 오답 선지 텍스트는 넣지 않는다.
+ * - SP-2.2(v2): `acceptedPreviousVersions` = 평가셋 계보의 이전 evalSetVersion(오래된 것부터). 페이지는 현재 버전 자동 저장이
+ *   없을 때 이 버전들의 자동 저장을 읽기만 해서 이관하고, 이 버전들의 라벨 파일도 가져온다. 계보의 runId·depth는 넣지 않는다.
  */
-export const LABELING_PAGE_VERSION = "sp2-labeling-page-v1";
+export const LABELING_PAGE_VERSION = "sp2-labeling-page-v2";
 
 /** SP-2 `LABELING_GUIDE`와 같은 뜻의 관련도 정의(페이지 상단 표시용). */
 export const RELEVANCE_GUIDE = [
@@ -50,6 +52,8 @@ export interface LabelingPageData {
   labelsSchemaVersion: typeof LABELS_SCHEMA_VERSION;
   evalSetVersion: string;
   corpusParserVersion: string;
+  /** 계보의 이전 evalSetVersion(오래된 것부터, 현재 버전 제외). 보강하지 않은 평가셋이면 []. */
+  acceptedPreviousVersions: string[];
   guide: {
     intro: string[];
     relevance: { value: 0 | 1 | 2; label: string; description: string }[];
@@ -89,6 +93,7 @@ export function buildLabelingPageData(evalSet: EvalSet, corpus: Corpus, seed: st
     labelsSchemaVersion: LABELS_SCHEMA_VERSION,
     evalSetVersion: evalSet.evalSetVersion,
     corpusParserVersion: evalSet.corpusParserVersion,
+    acceptedPreviousVersions: acceptedPreviousEvalSetVersions(evalSet),
     guide: {
       intro: [...LABELING_GUIDE_INTRO],
       relevance: RELEVANCE_GUIDE.map((entry) => ({ value: entry.value, label: entry.label, description: entry.description })),

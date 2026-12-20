@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EVAL_FIXTURE_GOLD, corpusFromItems, loadFixtureCorpus, readFixtureJson } from "../../../test-support/syntheticNormalizedItem";
-import { evalSetSchema, isLabeledQuery, type EvalQuery, type EvalSet } from "./evalSetSchema";
+import { acceptedPreviousEvalSetVersions, evalSetSchema, isLabeledQuery, type EvalQuery, type EvalSet } from "./evalSetSchema";
 import { validateEvalSet } from "./validateEvalSet";
 
 const corpus = loadFixtureCorpus();
@@ -58,7 +58,11 @@ describe("validateEvalSet", () => {
     const report = validateEvalSet(gold(), corpus);
     expect(report.ok).toBe(true);
     expect(report.errors).toEqual([]);
-    expect(report.warnings).toEqual([{ code: "LABELS_WITHOUT_LABELER", queryId: "q5", itemId: null }]);
+    expect(report.warnings).toEqual([
+      { code: "LABELS_DO_NOT_COVER_POOL", queryId: "q1", itemId: null },
+      { code: "LABELS_WITHOUT_LABELER", queryId: "q5", itemId: null },
+    ]);
+    expect(report.labeledQueriesNotCoveringPool).toEqual(["q1"]);
     expect(report.counts).toEqual({ queries: 6, labeledQueries: 5, unlabeledQueries: 1, labels: 11, labelsOutsideCandidates: 0 });
     expect(report.labeledQueriesWithoutRel2).toEqual(["q2", "q6"]);
     expect(report.distribution).toEqual({
@@ -118,6 +122,7 @@ describe("validateEvalSet", () => {
     );
     expect(report.ok).toBe(true);
     expect(report.warnings).toEqual([
+      { code: "LABELS_DO_NOT_COVER_POOL", queryId: "qa", itemId: null },
       { code: "LABEL_OUTSIDE_CANDIDATES", queryId: "qa", itemId: "SYN_EVAL_0002" },
       { code: "DUPLICATE_QUERY_ITEM", queryId: "qb", itemId: "SYN_EVAL_0001" },
       { code: "LABELER_WITHOUT_LABELED_AT", queryId: "qb", itemId: null },
@@ -137,5 +142,79 @@ describe("validateEvalSet", () => {
     expect(report.flaggedQueries.NO_2022_STANDARD).toEqual({ count: 1, queryIds: ["q-no22"] });
     expect(report.distribution.areaKey).toEqual({ "10공수1-01": 1 });
     expect(report.counts.unlabeledQueries).toBe(2);
+  });
+});
+
+describe("SP-2.2 스키마·검증 추가", () => {
+  const augmentation = (fromEvalSetVersion: string): NonNullable<EvalSet["augmentations"]>[number] => ({
+    tool: "similar:eval-augment",
+    fromEvalSetVersion,
+    depth: 10,
+    runs: [{ runId: "syn-run", corpusParserVersion: "sp1-v1", candidatesAdded: 1 }],
+    candidatesAdded: 1,
+  });
+
+  it("RETRIEVED_TOP_K 사유와 augmentations를 파싱하고, 기존 파일(augmentations 없음)도 그대로 파싱한다", () => {
+    const withPooled = {
+      ...gold(),
+      augmentations: [augmentation("sp2-synthetic-gold-v0")],
+      queries: [query({ candidates: [{ itemId: "SYN_EVAL_0002", reason: "RETRIEVED_TOP_K" }] })],
+    };
+    expect(evalSetSchema.parse(withPooled)).toEqual(withPooled);
+    expect(Object.keys(evalSetSchema.parse(withPooled))).toEqual([
+      "schemaVersion",
+      "evalSetVersion",
+      "dataset",
+      "corpusParserVersion",
+      "generator",
+      "augmentations",
+      "queries",
+    ]);
+    expect("augmentations" in gold()).toBe(false);
+    expect(evalSetSchema.safeParse({ ...gold(), augmentations: [{ ...augmentation("x"), runs: [] }] }).success).toBe(false);
+    expect(evalSetSchema.safeParse({ ...gold(), augmentations: [{ ...augmentation("x"), tool: "other" }] }).success).toBe(false);
+    expect(evalSetSchema.safeParse({ ...gold(), queries: [{ ...query({}), candidates: [{ itemId: "SYN_EVAL_0002", reason: "OTHER" }] }] }).success).toBe(false);
+  });
+
+  it("acceptedPreviousEvalSetVersions: 오래된 것부터, 중복·현재 버전 제외", () => {
+    expect(acceptedPreviousEvalSetVersions(gold())).toEqual([]);
+    expect(
+      acceptedPreviousEvalSetVersions({ evalSetVersion: "v.p2", augmentations: [augmentation("v"), augmentation("v.p1"), augmentation("v")] }),
+    ).toEqual(["v", "v.p1"]);
+  });
+
+  it("INVALID_AUGMENTATION_LINEAGE: 현재 버전과 같은 fromEvalSetVersion 또는 계보 내 중복", () => {
+    expect(errorCodes({ ...gold(), augmentations: [augmentation("sp2-synthetic-gold-v0")] })).toEqual([]);
+    expect(errorCodes({ ...gold(), augmentations: [augmentation("sp2-synthetic-gold-v1")] })).toEqual(["INVALID_AUGMENTATION_LINEAGE"]);
+    expect(errorCodes({ ...gold(), augmentations: [augmentation("a"), augmentation("a")] })).toEqual(["INVALID_AUGMENTATION_LINEAGE"]);
+  });
+
+  it("LABELS_DO_NOT_COVER_POOL: 라벨된 쿼리 + 후보 정의 + 자기 아닌 미라벨 후보 ≥1일 때만", () => {
+    const report = validateEvalSet(
+      base([
+        query({ queryId: "q-covered", candidates: [{ itemId: "SYN_EVAL_0002", reason: "SAME_STANDARD_CODE" }] }),
+        query({
+          queryId: "q-open",
+          itemId: "SYN_EVAL_0003",
+          candidates: [
+            { itemId: "SYN_EVAL_0002", reason: "SAME_STANDARD_CODE" },
+            { itemId: "SYN_EVAL_0004", reason: "RETRIEVED_TOP_K" },
+          ],
+        }),
+        query({ queryId: "q-nopool", itemId: "SYN_EVAL_0004" }),
+        query({
+          queryId: "q-unlabeled",
+          itemId: "SYN_EVAL_0005",
+          labeler: null,
+          labeledAt: null,
+          labels: [],
+          candidates: [{ itemId: "SYN_EVAL_0002", reason: "SAME_STANDARD_CODE" }],
+        }),
+      ]),
+      corpus,
+    );
+    expect(report.ok).toBe(true);
+    expect(report.warnings).toEqual([{ code: "LABELS_DO_NOT_COVER_POOL", queryId: "q-open", itemId: null }]);
+    expect(report.labeledQueriesNotCoveringPool).toEqual(["q-open"]);
   });
 });

@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "sp2-evalset-v1",
+  "evalSetVersion": "sp2-synthetic-pool",
+  "dataset": "AIHUB_71859",
+  "corpusParserVersion": "sp1-v1",
+  "generator": {
+    "tool": "similar:eval-draft",
+    "seed": "syn-pool",
+    "size": 3,
+    "poolSize": 2,
+    "excludeFlags": [],
+    "allocation": "equal-grade-type"
+  },
+  "queries": [
+    {
+      "queryId": "qa",
+      "itemId": "SYN_EVAL_0001",
+      "split": "dev",
+      "notes": "합성 보강 쿼리 A",
+      "labeler": "synthetic-owner",
+      "labeledAt": "2026-12-18",
+      "candidates": [
+        {
+          "itemId": "SYN_EVAL_0003",
+          "reason": "SAME_AREA_KEY"
+        },
+        {
+          "itemId": "SYN_EVAL_0002",
+          "reason": "SAME_STANDARD_CODE"
+        }
+      ],
+      "labels": [
+        {
+          "itemId": "SYN_EVAL_0002",
+          "relevance": 2
+        },
+        {
+          "itemId": "SYN_EVAL_0003",
+          "relevance": 0
+        }
+      ]
+    },
+    {
+      "queryId": "qb",
+      "itemId": "SYN_EVAL_0006",
+      "labeler": null,
+      "labeledAt": null,
+      "candidates": [
+        {
+          "itemId": "SYN_EVAL_0007",
+          "reason": "SAME_STANDARD_CODE"
+        }
+      ],
+      "labels": []
+    },
+    {
+      "queryId": "qc",
+      "itemId": "SYN_EVAL_0009",
+      "labeler": null,
+      "labeledAt": null,
+      "labels": []
+    }
+  ]
+}

@@ -80,6 +80,8 @@ describe("runLabelImport", () => {
       expect(result.exitCode).toBe(0);
       expect(lines[0]).toMatch(/^source usage_mode=REFERENCE_ONLY/);
       expect(lines).toContain("imported=2 overwritten=0 unchanged=0 partial=1 untouched=3 conflict=0");
+      expect(lines).toContain("extended=0 labelsEvalSetVersion=sp2-draft-s1 lineage=same");
+      expect(lines.some((line) => line.includes("LABELS_FROM_PREVIOUS_VERSION"))).toBe(false);
       expect(lines.some((line) => /^relevance 0=\d+ 1=\d+ 2=\d+$/.test(line))).toBe(true);
       expect(lines.some((line) => line.startsWith(`[WARN] PARTIAL_SKIPPED ${draft.queries[2]?.queryId ?? "?"}`))).toBe(true);
       expect(lines.join("\n")).not.toContain("합성 문항");

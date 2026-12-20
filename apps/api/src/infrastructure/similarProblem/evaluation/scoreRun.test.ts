@@ -24,6 +24,18 @@ describe("scoreRun — 손계산 fixture", () => {
     expect(scoreReportSchema.parse(report)).toEqual(report);
     expect(JSON.stringify(report)).not.toContain("합성");
     expect(report.config.status).toBe("SCORED");
+    expect(report.reportVersion).toBe("sp2-score-v2");
+    expect(report.config.unjudgedDenominator).toBe("returned-top-k");
+  });
+
+  it("SP-2.2 unjudged 손계산: q1 top5 [0006✗,0002,0004,0005,0007✗] = 0.4, top10(6개) = 2/6, q3(런 없음) null", () => {
+    const byId = new Map(report.perQuery.map((score) => [score.queryId, score]));
+    expect(byId.get("q1")?.unjudgedAt5).toBe(0.4);
+    expect(byId.get("q1")?.unjudgedAt10).toBeCloseTo(2 / 6, 12);
+    expect(byId.get("q4")).toMatchObject({ unjudgedAt5: 0, unjudgedAt10: 0 });
+    // overall: (0.4 + 0.5 + 0 + 1) / 4 = 0.475, (1/3 + 0.5 + 0 + 1) / 4 = 0.458333
+    expect(report.overall.unjudgedAt5).toEqual({ mean: 0.475, n: 4 });
+    expect(report.overall.unjudgedAt10).toEqual({ mean: 0.458333, n: 4 });
   });
 
   it("개수: 미라벨 무시, labeler 없는 라벨, 런 누락/초과", () => {
@@ -58,6 +70,8 @@ describe("scoreRun — 손계산 fixture", () => {
       top1StandardMatch: 0,
       top1AreaMatch: 0,
       hitAt5Rel1: 0,
+      unjudgedAt5: 0.5,
+      unjudgedAt10: 0.5,
     });
     expect(byId.get("q3")).toEqual({
       queryId: "q3",
@@ -70,6 +84,8 @@ describe("scoreRun — 손계산 fixture", () => {
       top1StandardMatch: 0,
       top1AreaMatch: 0,
       hitAt5Rel1: 0,
+      unjudgedAt5: null,
+      unjudgedAt10: null,
     });
     // top-1 코드 일치(q4), 영역만 일치(q6), 불일치(q1/q2)
     expect(byId.get("q4")).toMatchObject({ recallAt5: 1, ndcgAt5: 1, ndcgAt10: 1, rrAt10: 1, top1StandardMatch: 1, top1AreaMatch: 1 });
@@ -84,6 +100,8 @@ describe("scoreRun — 손계산 fixture", () => {
       top1StandardMatch: 0,
       top1AreaMatch: 1,
       hitAt5Rel1: null,
+      unjudgedAt5: 1,
+      unjudgedAt10: 1,
     });
   });
 
@@ -98,6 +116,8 @@ describe("scoreRun — 손계산 fixture", () => {
       top1StandardMatch: { mean: 0.2, n: 5 },
       top1AreaMatch: { mean: 0.4, n: 5 },
       hitAt5Rel1: { mean: 0.5, n: 4 },
+      unjudgedAt5: { mean: 0.475, n: 4 },
+      unjudgedAt10: { mean: 0.458333, n: 4 },
     });
     expect(report.overall.ndcgAt5.mean).toBe(0.360925); // (0.4437016 + 0 + 0 + 1) / 4 = 0.3609254
   });
@@ -109,6 +129,10 @@ describe("scoreRun — 손계산 fixture", () => {
     expect(Object.keys(report.slices.split)).toEqual(["dev", "test"]);
     expect(report.slices.grade["고등학교 1학년"]?.queries).toBe(2);
     expect(report.slices.split.test?.recallAt5).toEqual({ mean: 1, n: 1 });
+    expect(report.slices.split.dev?.unjudgedAt5).toEqual({ mean: 0.4, n: 1 });
+    expect(report.slices.split.dev?.unjudgedAt10).toEqual({ mean: 0.333333, n: 1 });
+    expect(report.slices.split.test?.unjudgedAt5).toEqual({ mean: 0, n: 1 });
+    expect(report.slices.split.test?.unjudgedAt10).toEqual({ mean: 0, n: 1 });
   });
 
   it("오검색표: rel-2가 있는데 top-5에 없는 쿼리만", () => {

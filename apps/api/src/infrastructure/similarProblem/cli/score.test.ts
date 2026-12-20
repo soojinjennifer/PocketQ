@@ -50,6 +50,8 @@ describe("runScore", () => {
       const lines: string[] = [];
       expect(runScore(options({ out: path.join(tempRoot, name) }), (m) => lines.push(m)).exitCode).toBe(0);
       expect(lines.some((line) => line.startsWith("overall: queries=5 | R@5=0.500000 (n=3)"))).toBe(true);
+      expect(lines.some((line) => line.startsWith("overall: ") && line.endsWith(" | unj@5=0.475000 (n=4) | unj@10=0.458333 (n=4)"))).toBe(true);
+      expect(lines.some((line) => line.startsWith("split=test: ") && line.endsWith(" | unj@5=0.000000 (n=1) | unj@10=0.000000 (n=1)"))).toBe(true);
       expect(lines).toContain("[WARN] RESULT_QUERY_NOT_IN_EVAL_SET x1 (무시)");
       texts.push(readFileSync(path.join(tempRoot, name), "utf-8"));
     }

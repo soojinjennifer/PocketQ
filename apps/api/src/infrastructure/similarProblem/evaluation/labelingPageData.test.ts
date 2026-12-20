@@ -28,6 +28,7 @@ describe("buildLabelingPageData", () => {
       "labelsSchemaVersion",
       "evalSetVersion",
       "corpusParserVersion",
+      "acceptedPreviousVersions",
       "guide",
       "queries",
       "items",
@@ -36,6 +37,7 @@ describe("buildLabelingPageData", () => {
     expect(data.labelsSchemaVersion).toBe(LABELS_SCHEMA_VERSION);
     expect(data.evalSetVersion).toBe("sp2-draft-s1");
     expect(data.corpusParserVersion).toBe("sp1-v1");
+    expect(data.acceptedPreviousVersions).toEqual([]);
     expect(data.queries.map((query) => query.queryId)).toEqual(draft.queries.map((query) => query.queryId));
     expect(data.guide.relevance.map((entry) => [entry.value, entry.label])).toEqual([
       [2, "유사"],

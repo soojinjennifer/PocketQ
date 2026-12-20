@@ -19,6 +19,7 @@ export const EVAL_SET_ERROR_CODES = [
   "DUPLICATE_LABEL",
   "DUPLICATE_CANDIDATE",
   "INVALID_RELEVANCE",
+  "INVALID_AUGMENTATION_LINEAGE",
 ] as const;
 export type EvalSetErrorCode = (typeof EVAL_SET_ERROR_CODES)[number];
 
@@ -27,6 +28,7 @@ export const EVAL_SET_WARNING_CODES = [
   "LABELS_WITHOUT_LABELER",
   "LABELER_WITHOUT_LABELED_AT",
   "LABEL_OUTSIDE_CANDIDATES",
+  "LABELS_DO_NOT_COVER_POOL",
 ] as const;
 export type EvalSetWarningCode = (typeof EVAL_SET_WARNING_CODES)[number];
 
@@ -55,6 +57,11 @@ export interface EvalSetValidationReport {
   };
   /** 라벨된 쿼리 중 relevance 2 라벨이 하나도 없는 queryId(정렬). */
   labeledQueriesWithoutRel2: string[];
+  /**
+   * SP-2.2: 라벨된 쿼리 중 후보 풀(자기 자신 제외)에 라벨 없는 후보가 하나 이상 남은 queryId(정렬).
+   * 풀링 보강 직후의 정상 상태이며 경고 `LABELS_DO_NOT_COVER_POOL`과 같은 집합이다(counts에는 넣지 않는다).
+   */
+  labeledQueriesNotCoveringPool: string[];
   /** 코퍼스에 있는 쿼리 문항 기준 분포. areaKey는 쿼리 문항의 고유 areaKey마다 1. */
   distribution: {
     grade: Record<string, number>;
@@ -104,12 +111,20 @@ export function validateEvalSet(evalSet: EvalSet, corpus: Corpus): EvalSetValida
     error("PARSER_VERSION_MISMATCH", null, null);
   }
 
+  const lineageSeen = new Set<string>();
+  for (const augmentation of evalSet.augmentations ?? []) {
+    const from = augmentation.fromEvalSetVersion;
+    if (from === evalSet.evalSetVersion || lineageSeen.has(from)) error("INVALID_AUGMENTATION_LINEAGE", null, null);
+    lineageSeen.add(from);
+  }
+
   const seenQueryIds = new Set<string>();
   const seenQueryItems = new Set<string>();
   let labeledQueries = 0;
   let labels = 0;
   let labelsOutsideCandidates = 0;
   const withoutRel2: string[] = [];
+  const notCoveringPool: string[] = [];
   const grade = new Map<string, number>();
   const difficulty = new Map<string, number>();
   const problemType = new Map<string, number>();
@@ -166,6 +181,10 @@ export function validateEvalSet(evalSet: EvalSet, corpus: Corpus): EvalSetValida
     if (isLabeledQuery(query)) {
       labeledQueries += 1;
       if (!query.labels.some((label) => label.relevance === 2)) withoutRel2.push(queryId);
+      if (query.candidates !== undefined && query.candidates.some((c) => c.itemId !== itemId && !labelIds.has(c.itemId))) {
+        notCoveringPool.push(queryId);
+        warn("LABELS_DO_NOT_COVER_POOL", queryId, null);
+      }
     }
   }
 
@@ -190,6 +209,7 @@ export function validateEvalSet(evalSet: EvalSet, corpus: Corpus): EvalSetValida
       labelsOutsideCandidates,
     },
     labeledQueriesWithoutRel2: [...new Set(withoutRel2)].sort(compareCodeUnits),
+    labeledQueriesNotCoveringPool: [...new Set(notCoveringPool)].sort(compareCodeUnits),
     distribution: {
       grade: sortedCountRecord(grade),
       difficulty: sortedCountRecord(difficulty),

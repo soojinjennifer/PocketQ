@@ -16,7 +16,11 @@ export const EVAL_SET_SCHEMA_VERSION = "sp2-evalset-v1";
 export const RELEVANCE_VALUES = [0, 1, 2] as const;
 export type Relevance = (typeof RELEVANCE_VALUES)[number];
 
-export const CANDIDATE_REASONS = ["SAME_STANDARD_CODE", "SAME_AREA_KEY", "CROSS_AREA_DISTRACTOR"] as const;
+/**
+ * 후보 선정 사유. `RETRIEVED_TOP_K`는 SP-2.2 `similar:eval-augment`(풀링)가 런의 top-k에서 추가한 후보다.
+ * 기존 SP-2/SP-2.1 파일이 그대로 파싱되도록 값은 끝에만 추가한다(초안 생성기는 앞의 3종만 만든다).
+ */
+export const CANDIDATE_REASONS = ["SAME_STANDARD_CODE", "SAME_AREA_KEY", "CROSS_AREA_DISTRACTOR", "RETRIEVED_TOP_K"] as const;
 export type CandidateReason = (typeof CANDIDATE_REASONS)[number];
 
 /**
@@ -25,6 +29,8 @@ export type CandidateReason = (typeof CANDIDATE_REASONS)[number];
  */
 export const QUERY_ID_REGEX = /^[\p{L}\p{N}_.-]{1,80}$/u;
 export const RUN_ID_REGEX = /^[A-Za-z0-9_.-]{1,80}$/;
+/** `--eval-set-version` 인자 검사용(기존 파일의 evalSetVersion은 min(1)만 요구한다). */
+export const EVAL_SET_VERSION_REGEX = /^[A-Za-z0-9_.-]{1,80}$/;
 /** `YYYY-MM-DD` 또는 `YYYY-MM-DDTHH:MM[:SS[.fff]](Z|±HH:MM)`. */
 export const LABELED_AT_REGEX = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/;
 
@@ -49,6 +55,28 @@ export const querySchema = z.strictObject({
   labels: z.array(labelSchema),
 });
 
+/**
+ * SP-2.2 풀링 보강 계보 한 건. `fromEvalSetVersion`은 보강 직전 평가셋의 버전이며,
+ * 라벨링 페이지(localStorage 키)와 라벨 가져오기는 계보에 선언된 이전 버전만 추가로 받아들인다.
+ */
+export const augmentationSchema = z.strictObject({
+  tool: z.literal("similar:eval-augment"),
+  fromEvalSetVersion: z.string().min(1),
+  depth: z.number().int().min(1),
+  /** runId 순. candidatesAdded = 이 런이 기여한 새 후보 수(여러 런이 같은 후보를 내면 각 런에 센다). */
+  runs: z
+    .array(
+      z.strictObject({
+        runId: z.string().regex(RUN_ID_REGEX),
+        corpusParserVersion: z.string().min(1),
+        candidatesAdded: z.number().int().min(0),
+      }),
+    )
+    .min(1),
+  /** 런 합집합 기준 총 추가 후보 수. */
+  candidatesAdded: z.number().int().min(0),
+});
+
 export const evalSetSchema = z.strictObject({
   schemaVersion: z.literal(EVAL_SET_SCHEMA_VERSION),
   evalSetVersion: z.string().min(1),
@@ -64,6 +92,7 @@ export const evalSetSchema = z.strictObject({
       allocation: z.literal("equal-grade-type"),
     })
     .nullable(),
+  augmentations: z.array(augmentationSchema).optional(),
   queries: z.array(querySchema),
 });
 
@@ -71,6 +100,20 @@ export type EvalLabel = z.infer<typeof labelSchema>;
 export type EvalCandidate = z.infer<typeof candidateSchema>;
 export type EvalQuery = z.infer<typeof querySchema>;
 export type EvalSet = z.infer<typeof evalSetSchema>;
+export type EvalSetAugmentation = z.infer<typeof augmentationSchema>;
+
+/**
+ * 이 평가셋이 계보(`augmentations[].fromEvalSetVersion`)로 선언한 이전 버전(오래된 것부터, 중복 제거).
+ * 현재 버전은 포함하지 않는다.
+ */
+export function acceptedPreviousEvalSetVersions(evalSet: Pick<EvalSet, "evalSetVersion" | "augmentations">): string[] {
+  const result: string[] = [];
+  for (const augmentation of evalSet.augmentations ?? []) {
+    const version = augmentation.fromEvalSetVersion;
+    if (version !== evalSet.evalSetVersion && !result.includes(version)) result.push(version);
+  }
+  return result;
+}
 
 /** 라벨됨 = labeler가 있고 라벨이 1개 이상. 라벨이 있어도 labeler가 null이면 미라벨(검증기가 경고). */
 export function isLabeledQuery(query: Pick<EvalQuery, "labeler" | "labels">): boolean {

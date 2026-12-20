@@ -63,6 +63,7 @@ describe("runLabelHtml", () => {
       expect(result.exitCode).toBe(0);
       expect(lines[0]).toMatch(/^source usage_mode=REFERENCE_ONLY/);
       expect(lines.some((line) => /^queries=3 candidates=\d+ items=\d+ emptyPoolQueries=0 bytes=\d+$/.test(line))).toBe(true);
+      expect(lines).toContain("evalSetVersion=sp2-draft-qa1 acceptedPreviousVersions=-");
       expect(lines.join("\n")).not.toMatch(/합성|<script|SEED_OVERRIDE/);
       pages.push(readFileSync(path.join(tempRoot, name), "utf-8"));
       expect(result.bytes).toBe(Buffer.byteLength(pages[pages.length - 1] ?? "", "utf-8"));

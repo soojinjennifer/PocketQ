@@ -3,6 +3,8 @@
  * SP-2.1 라벨링 페이지 클라이언트(브라우저 전용, ES2020). `similar:label-html`이 이 파일을 그대로 인라인한다.
  * - LabelingCore: 순수 로직(DOM·시각·저장소 없음). vitest가 vm으로 직접 실행해 검사한다.
  * - boot: DOM 조립. 문항 텍스트는 textContent로만 넣는다(HTML 해석 금지). 현재 시각은 nowIsoString 한 곳에서만 읽는다.
+ * - SP-2.2: 평가셋 계보의 이전 버전(`data.acceptedPreviousVersions`)의 자동 저장·라벨 파일도 받아들인다.
+ *   현재 버전 자동 저장이 없을 때만 이전 버전 키를 최신부터 읽기만 해서 이관하고(이전 키는 건드리지 않음), 새 키에만 쓴다.
  */
 const LabelingCore = (function () {
   const LABELS_SCHEMA_VERSION = "sp2-labels-v1";
@@ -39,6 +41,24 @@ const LabelingCore = (function () {
       queries.set(query.queryId, { query: query, index: index, pool: new Set(query.candidateItemIds) });
     });
     return { items: items, queries: queries };
+  }
+
+  /** 현재 버전이거나 평가셋이 계보로 선언한 이전 버전인지. */
+  function isAcceptedVersion(data, version) {
+    if (typeof version !== "string") return false;
+    if (version === data.evalSetVersion) return true;
+    return Array.isArray(data.acceptedPreviousVersions) && data.acceptedPreviousVersions.indexOf(version) !== -1;
+  }
+
+  /** 자동 저장을 찾아볼 버전 순서: 현재 버전, 그다음 이전 버전(최신부터). */
+  function autosaveSourceVersions(data) {
+    const previous = Array.isArray(data.acceptedPreviousVersions) ? data.acceptedPreviousVersions.slice() : [];
+    previous.reverse();
+    return [data.evalSetVersion].concat(
+      previous.filter(function (version) {
+        return version !== data.evalSetVersion;
+      }),
+    );
   }
 
   function findQuery(data, queryId) {
@@ -191,7 +211,7 @@ const LabelingCore = (function () {
     if (file.schemaVersion !== LABELS_SCHEMA_VERSION) {
       return { ok: false, error: "라벨 파일 schemaVersion이 " + LABELS_SCHEMA_VERSION + "가 아닙니다.", droppedEntries: 0 };
     }
-    if (file.evalSetVersion !== data.evalSetVersion) {
+    if (!isAcceptedVersion(data, file.evalSetVersion)) {
       return { ok: false, error: "라벨 파일의 evalSetVersion이 이 페이지와 다릅니다.", droppedEntries: 0 };
     }
     if (!Array.isArray(file.entries)) return { ok: false, error: "entries 배열이 없습니다.", droppedEntries: 0 };
@@ -201,7 +221,7 @@ const LabelingCore = (function () {
       return isPlainObject(entry) ? entry : {};
     });
     const absorbed = absorbEntries(base, data, pairs);
-    return { ok: true, state: absorbed.state, droppedEntries: absorbed.dropped };
+    return { ok: true, state: absorbed.state, droppedEntries: absorbed.dropped, fromVersion: file.evalSetVersion };
   }
 
   function serializeAutosave(state, data) {
@@ -219,11 +239,18 @@ const LabelingCore = (function () {
     });
   }
 
-  function parseAutosave(text, data) {
+  /** sourceVersion = 읽은 localStorage 키의 버전(기본 현재 버전). 저장 내용의 버전이 그 키와 같고 받아들일 수 있어야 한다. */
+  function parseAutosave(text, data, sourceVersion) {
+    const expected = sourceVersion === undefined ? data.evalSetVersion : sourceVersion;
     const parsed = parseJson(text);
     if (!parsed.ok || !isPlainObject(parsed.value)) return { ok: false, droppedEntries: 0 };
     const saved = parsed.value;
-    if (saved.v !== AUTOSAVE_VERSION || saved.evalSetVersion !== data.evalSetVersion || !isPlainObject(saved.labels)) {
+    if (
+      saved.v !== AUTOSAVE_VERSION ||
+      saved.evalSetVersion !== expected ||
+      !isAcceptedVersion(data, expected) ||
+      !isPlainObject(saved.labels)
+    ) {
       return { ok: false, droppedEntries: 0 };
     }
     const base = emptyState(data);
@@ -241,7 +268,7 @@ const LabelingCore = (function () {
       for (const itemId of ownKeys(inner)) pairs.push({ queryId: queryId, itemId: itemId, relevance: inner[itemId] });
     }
     const absorbed = absorbEntries(base, data, pairs);
-    return { ok: true, state: absorbed.state, droppedEntries: absorbed.dropped };
+    return { ok: true, state: absorbed.state, droppedEntries: absorbed.dropped, fromVersion: expected };
   }
 
   function storageKey(evalSetVersion) {
@@ -254,6 +281,8 @@ const LabelingCore = (function () {
 
   return {
     indexData: indexData,
+    isAcceptedVersion: isAcceptedVersion,
+    autosaveSourceVersions: autosaveSourceVersions,
     emptyState: emptyState,
     setLabel: setLabel,
     clearLabel: clearLabel,
@@ -350,6 +379,30 @@ if (typeof document !== "undefined") {
       }
     }
 
+    /** 현재 버전 자동 저장이 비어 있을 때만 이전 버전 키를 최신부터 읽기만 해서 이관한다(이전 키는 쓰지 않음). */
+    function restoreFromPreviousVersion() {
+      const versions = core.autosaveSourceVersions(data).slice(1);
+      for (const version of versions) {
+        let text = null;
+        try {
+          text = window.localStorage.getItem(core.storageKey(version));
+        } catch (error) {
+          reportStorageFailure();
+          return;
+        }
+        if (text === null) continue;
+        const restored = core.parseAutosave(text, data, version);
+        if (!restored.ok) continue;
+        state = restored.state;
+        autosave();
+        setStatus(
+          "이전 버전(" + version + ") 자동 저장에서 복원했습니다 — 라벨 " + core.progress(state, data).labeledCandidates +
+            "개(버린 항목 " + restored.droppedEntries + "개). 새로 추가된 후보는 미라벨로 표시됩니다.",
+        );
+        return;
+      }
+    }
+
     function restore() {
       let text = null;
       try {
@@ -358,7 +411,10 @@ if (typeof document !== "undefined") {
         reportStorageFailure();
         return;
       }
-      if (text === null) return;
+      if (text === null) {
+        restoreFromPreviousVersion();
+        return;
+      }
       const restored = core.parseAutosave(text, data);
       if (!restored.ok) {
         setStatus("자동 저장 내용을 읽지 못해 새로 시작합니다.");
@@ -632,7 +688,8 @@ if (typeof document !== "undefined") {
           ui.labeler.value = state.labeler;
           autosave();
           renderQuery();
-          setStatus("가져옴 " + imported + ", 버림 " + result.droppedEntries);
+          const fromPrevious = result.fromVersion !== data.evalSetVersion ? " (이전 버전 " + result.fromVersion + " 파일)" : "";
+          setStatus("가져옴 " + imported + ", 버림 " + result.droppedEntries + fromPrevious);
         },
         function () {
           setStatus("가져오기 실패: 파일을 읽을 수 없습니다.");
