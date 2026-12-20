@@ -739,7 +739,7 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 
 ## 선불 크레딧 C2 (서버 구현 2026-12-20, 운영 미적용 — 계획 `.omc/plans/bill12b_credit_topup_plan.md` §2, L1 `docs/prd/L1_BILLING.md` §6B.4·§6B.6~§6B.8·§8 v1.8)
 
-> **2026-12-20 서버 구현(테스트 키·메모리 저장소로만 검증).** 코드 `apps/api/src/modules/billing/credits/`(creditCheckoutService·creditAdminService·creditOpsService·creditWebhookService·creditSettlement·creditRefundRules·creditPaymentConfig·credits.router), 저장소 `infrastructure/persistence/creditOrderRepository.ts`, 토스 일반결제 `infrastructure/payments/toss/tossPaymentClient.ts`, SQL `supabase/migrations/20270206000000_billing_credits_c2.sql`(검증 `supabase/checks/billing_credits_c2_verify.sql`), 타입 `packages/shared-types`(`CreditCheckout*`·`CreditRefund*`·`CreditOpsTickResult`). 운영은 SQL 미적용·일반결제 키 없음·`credits_enabled = false`라 닫혀 있다. 웹(C4)은 아직 없다. **guardian scope 마이그레이션(`guardian_consents.scope`·`consumed_order_id`·`(user_id, scope)` 인덱스·revoke 분기)은 만들지 않았다** — 별도 파일로 나중에 하며, 그 전까지 미성년 충전은 항상 403이다(아래 "구현과 초안의 차이" 1).
+> **2026-12-20 서버 구현(테스트 키·메모리 저장소로만 검증).** 코드 `apps/api/src/modules/billing/credits/`(creditCheckoutService·creditAdminService·creditOpsService·creditWebhookService·creditSettlement·creditRefundRules·creditPaymentConfig·credits.router), 저장소 `infrastructure/persistence/creditOrderRepository.ts`, 토스 일반결제 `infrastructure/payments/toss/tossPaymentClient.ts`, SQL `supabase/migrations/20270206000000_billing_credits_c2.sql`(검증 `supabase/checks/billing_credits_c2_verify.sql`), 타입 `packages/shared-types`(`CreditCheckout*`·`CreditRefund*`·`CreditOpsTickResult`). 운영은 SQL 미적용·일반결제 키 없음·`credits_enabled = false`라 닫혀 있다. 웹(C4)은 2026-12-20 구현(12B `/billing/credits`, 12C `/billing/credits/success`·`/fail`, 계획 `.omc/plans/c4_credit_web_plan.md`) — 스위치가 닫혀 있으면 진입점이 보이지 않는다. **guardian scope 마이그레이션(`guardian_consents.scope`·`consumed_order_id`·`(user_id, scope)` 인덱스·revoke 분기)은 만들지 않았다** — 별도 파일로 나중에 하며, 그 전까지 미성년 충전은 항상 403이다(아래 "구현과 초안의 차이" 1).
 >
 > **구현과 초안의 차이(이 절 본문보다 우선):**
 > 1. 미성년: `MINOR_CREDIT_PURCHASE_ENABLED` env를 만들지 않았다. 충전권 보호자 동의(scope)가 아직 없으므로 `minor_under_19`는 **항상** `403 guardian_consent_required`(본인확인 절차 전이면 기존 `minorPaymentPolicy`와 같은 `details.reason: "guardian_verification_unavailable"`). preview `blocker`는 정책이 닫혀 있으면 `guardian_verification_unavailable`, 열려 있으면 `guardian_consent_required`(`guardian_pending`은 아직 내지 않는다). `apply_paid`는 동의를 소비하지 않는다(`consumed_order_id` 없음).
@@ -773,6 +773,7 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 >     - (리뷰 반영) 늦은 지급 차단: `credit_order_apply_paid`는 `failure_code = 'TOSS_CANCELED_BEFORE_GRANT'`이거나 그 주문의 `auto_remainder` 행이 있으면 `canceled_before_grant`를 돌려주고 지급하지 않는다(confirm이 DONE을 들고 있는 사이 웹훅·tick이 닫은 경우). 서비스는 `payment_failed` + critical `credit_canceled_before_grant`(`code: late_done`).
 >     - (리뷰 반영) `credit_canceled_before_grant`는 처음 감지할 때만 낸다: 열린 주문을 닫을 때, 또는 이미 닫힌 주문에서 부분 취소를 처음 볼 때(자동 취소 기록이 아직 없음). 전액 취소된 닫힌 주문은 알리지 않는다(일일 대조 반복 알림 방지).
 >     - (리뷰 반영) 마이그레이션 재실행 안전: `credit_refunds_kind_check`를 drop/add해 이미 만든 테이블에도 `auto_remainder`를 넣는다.
+> 23. (2026-12-20 오너 결정 D-W2, C4 웹) preview `balance`에 `problems`(= `floor(balance / creditsPerProblem)`, 차감액이 0 이하면 0)를 더했다(타입 `CreditPreviewBalance`). 12B 잔액 줄 "N문제 · M크레딧"은 이 값을 그대로 보여 주고 화면은 계산하지 않는다. confirm·주문 조회의 `balance`(`CreditBalanceSummary`)는 그대로다.
 >
 > (이하 2026-12-20 초안 원문) 웹 계약은 계획 §2 API 표가 기준이고, 필드 이름·오류 코드는 구현 때 `packages/shared-types`에 넣으면서 확정한다. "확인 필요"는 토스 동작 중 아직 확인하지 않은 것이다. 12/30에는 Basic만 판다 — `credits_enabled = false` 유지, 마이그레이션은 둘로 나눈다: guardian scope(`…_guardian_scope.sql`, `scope` 열·`(user_id, scope)` 인덱스·`billing_guardian_revoke` 분기)는 12/30 이후·1/15 전에, 크레딧 C2(`20270206000000_billing_credits_c2.sql`, 테이블·RPC)는 판매 개시 직전에 따로 적용(POLICY §9, 독립 검토 2026-12-20). 토스 사실 근거는 `.omc/plans/toss_billing_and_payment_plan.md` §1·§3.
 
@@ -802,7 +803,7 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
   "available": true,
   "blocker": null,
   "ageDeclaration": "adult_19_plus",
-  "balance": { "balance": 30, "paidBalance": 30, "bonusBalance": 0 },
+  "balance": { "balance": 30, "paidBalance": 30, "bonusBalance": 0, "problems": 3 },
   "creditsPerProblem": 10,
   "wonPerCredit": 100,
   "packs": [
@@ -823,6 +824,7 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 | 필드 | 설명 |
 |---|---|
 | `blocker` | `null`(충전 가능) \| `age_declaration_required` \| `guardian_verification_unavailable`(본인확인 전 미성년, D-7) \| `guardian_consent_required` \| `guardian_pending` \| `credit_payment_in_progress`(승인 중 주문 있음) — 값 목록은 초안 |
+| `balance.problems` | `floor(balance / creditsPerProblem)` — 서버 값(D-W2, 2026-12-20). 12B 잔액 줄에 그대로 표시 |
 | `packs[].problems` | `floor(totalCredits / creditsPerProblem)` — 서버 값, 화면이 계산하지 않는다 |
 | `notices` | 결제 전 필수 고지 줄(서버 문구, 순서 그대로 표시). 보호자 문장은 동의 항목이 아니라 고지 줄이다(D-C1). 문구는 위 예시처럼 생략 표기 — 구현 때 확정 |
 | `creditRefundNotice` | `billing_settings.credit_refund_notice`(D-C5 기본 문구) |

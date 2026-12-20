@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { Fragment, useId } from "react";
 import { ELEVATED_CARD_SHADOW } from "../card/ElevatedCard";
 import { FILTER_PILL_SHAPE } from "../filter-pill/FilterPill";
 import { FOOTNOTE } from "../page-shell/layoutStyles";
@@ -6,7 +6,11 @@ import { FOOTNOTE } from "../page-shell/layoutStyles";
 export interface ChoiceOption<V extends string> {
   value: V;
   title: string;
-  description?: string;
+  /**
+   * card 설명. 문자열은 한 줄(기존 DOM 그대로). 배열은 줄마다 한 줄씩 가운데 정렬로 쌓는다(크레딧 충전권 BILL-12B `602:3112`
+   * "30,000원 ·" / "300크레딧 + 보너스 20크레딧"). 카드 높이 84는 그대로다(design 사전 검토 2026-12-20).
+   */
+  description?: string | readonly string[];
 }
 
 interface ChoiceGroupProps<V extends string> {
@@ -97,9 +101,20 @@ export function ChoiceGroup<V extends string>({
                   {option.title}
                 </span>
                 {/* 접근 가능한 이름이 "제목 설명"으로 띄어 읽히게 공백을 둔다(flex 안이라 화면에는 드러나지 않음). */}
-                {option.description ? " " : null}
-                {option.description ? (
+                {option.description && option.description.length > 0 ? " " : null}
+                {typeof option.description === "string" && option.description ? (
                   <span className={`${FOOTNOTE} whitespace-nowrap`}>{option.description}</span>
+                ) : null}
+                {typeof option.description !== "string" && option.description && option.description.length > 0 ? (
+                  <span className={`${FOOTNOTE} text-center`}>
+                    {option.description.map((line, index) => (
+                      // 줄 사이 공백 — block 줄이라 화면에는 드러나지 않고, 접근 가능한 이름이 띄어 읽힌다.
+                      <Fragment key={`${index}-${line}`}>
+                        {index > 0 ? " " : null}
+                        <span className="block whitespace-nowrap">{line}</span>
+                      </Fragment>
+                    ))}
+                  </span>
                 ) : null}
               </>
             ) : (

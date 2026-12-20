@@ -182,7 +182,7 @@ describe("checkout-preview", () => {
       available: true,
       blocker: null,
       ageDeclaration: "adult_19_plus",
-      balance: { balance: 0, paidBalance: 0, bonusBalance: 0 },
+      balance: { balance: 0, paidBalance: 0, bonusBalance: 0, problems: 0 },
       creditsPerProblem: 10,
       wonPerCredit: 100,
       creditRefundNotice: "충전 크레딧 환불 요약(테스트)",
@@ -194,6 +194,12 @@ describe("checkout-preview", () => {
     });
     expect(res.body.packs[1]).toEqual({ id: "credit_30000", name: "충전권 30,000원", amount: 30000, credits: 300, bonusCredits: 20, totalCredits: 320, problems: 32 });
     expect(res.body.notices.length).toBeGreaterThan(0);
+  });
+
+  it("잔액 문제 수도 서버 값: floor(balance / creditsPerProblem) (D-W2)", async () => {
+    await buy();
+    const res = await request(h.app).get("/api/billing/credits/checkout-preview").set(auth("tok-adult"));
+    expect(res.body.balance).toEqual({ balance: 320, paidBalance: 300, bonusBalance: 20, problems: 32 });
   });
 
   it("blocker: 미신고 → age_declaration_required, 미성년(본인확인 전) → guardian_verification_unavailable, 승인 중 주문 → credit_payment_in_progress", async () => {

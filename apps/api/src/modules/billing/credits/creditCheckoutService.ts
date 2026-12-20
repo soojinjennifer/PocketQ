@@ -347,7 +347,7 @@ export function createCreditCheckoutService(deps: CreditCheckoutDeps): CreditChe
         available: true,
         blocker,
         ageDeclaration: age,
-        balance,
+        balance: { ...balance, problems: problemsFor(balance.balance, creditsPerProblem) },
         creditsPerProblem,
         wonPerCredit,
         packs: packs.map((pack) => {

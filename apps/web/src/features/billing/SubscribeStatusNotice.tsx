@@ -1,11 +1,6 @@
-import { useId } from "react";
 import { useNavigate } from "react-router";
 import type { CheckoutPreviewOpen } from "shared-types";
-import { Button } from "../../shared/ui/button/Button";
-import { PanelCard } from "../../shared/ui/card/PanelCard";
-import { NoticeBox } from "../../shared/ui/notice-box/NoticeBox";
-import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
-import { BUTTON_ROW, FLOW_CARD, PILL_TOUCH } from "../../shared/ui/page-shell/layoutStyles";
+import { BillingStatusNoticeCard } from "./BillingStatusNoticeCard";
 import { otherProviderCopy } from "./deriveSubscribeView";
 
 export type SubscribeStatusKind =
@@ -51,53 +46,17 @@ interface SubscribeStatusNoticeProps {
   otherProvider?: CheckoutPreviewOpen["otherProvider"];
 }
 
-/** 구독 신청을 진행할 수 없는 상태 안내(다른 결제사·이미 구독·결제 닫힘·미성년 결제 불가·조회 실패). */
+/** 구독 신청을 진행할 수 없는 상태 안내(다른 결제사·이미 구독·결제 닫힘·미성년 결제 불가·조회 실패). 표시부는 `BillingStatusNoticeCard`. */
 export function SubscribeStatusNotice({ kind, onRetry, otherProvider = null }: SubscribeStatusNoticeProps) {
-  const titleId = useId();
   const navigate = useNavigate();
-  return (
-    <PanelCard variant="form" as="section" aria-labelledby={titleId} className={FLOW_CARD}>
-      {kind === "otherProvider" ? (
-        <OtherProviderBody titleId={titleId} otherProvider={otherProvider} />
-      ) : (
-        <ScreenTitle id={titleId} title={COPY[kind].title} description={COPY[kind].description} />
-      )}
-      <div className={BUTTON_ROW}>
-        {kind === "error" && onRetry ? (
-          <Button variant="pill-glass" className={PILL_TOUCH} onClick={onRetry}>
-            다시 불러오기
-          </Button>
-        ) : (
-          <Button
-            variant="pill-glass"
-            className={PILL_TOUCH}
-            onClick={() => void navigate("/mypage")}
-          >
-            마이페이지로
-          </Button>
-        )}
-      </div>
-    </PanelCard>
-  );
-}
-
-/** 9A 본문 — 제목(Title 2) + NoticeBox(`491:563`, bg/canvas). 버튼은 기존 "마이페이지로" 유지(DA7-6). */
-function OtherProviderBody({
-  titleId,
-  otherProvider,
-}: {
-  titleId: string;
-  otherProvider: CheckoutPreviewOpen["otherProvider"];
-}) {
-  const copy = otherProviderCopy(otherProvider);
-  return (
-    <>
-      <ScreenTitle id={titleId} title={copy.title} />
-      <NoticeBox>
-        {copy.lines.map((line) => (
-          <p key={line}>{line}</p>
-        ))}
-      </NoticeBox>
-    </>
-  );
+  const retry = kind === "error" && onRetry;
+  const action = retry
+    ? { actionLabel: "다시 불러오기", onAction: onRetry }
+    : { actionLabel: "마이페이지로", onAction: () => void navigate("/mypage") };
+  if (kind === "otherProvider") {
+    // 9A 본문 — 제목(Title 2) + NoticeBox(`491:563`, bg/canvas). 버튼은 기존 "마이페이지로" 유지(DA7-6).
+    const copy = otherProviderCopy(otherProvider);
+    return <BillingStatusNoticeCard title={copy.title} lines={copy.lines} {...action} />;
+  }
+  return <BillingStatusNoticeCard title={COPY[kind].title} description={COPY[kind].description} {...action} />;
 }

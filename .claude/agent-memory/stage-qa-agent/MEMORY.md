@@ -21,3 +21,5 @@
 - [2026-12 policy P1b QA](policy_2026_12_p1b.md) — 2026-12-20 STAGE PASS; 7경로 게이트 체인·철회 서비스·결제 consent_events·IP/UA 중단 검증, 잔여 LOW/결정 항목, 기각한 가짜 위험(toss active 기간경과)
 - [ChoiceGroup card nowrap QA](choicegroup_card_nowrap.md) — 2026-12-20 STAGE PASS; base-copy flake proof (billingPhase2 processing flakes 5/5 on HEAD), headless Chrome measure recipe
 - [미성년 결제 차단 QA](minor_payment_policy_block.md) — 2026-12-20 PASS/LOW; prod 닫힘 tsx 증명 레시피, 우회 경로 체크리스트
+- [Billing credits C2 QA](billing_credits_c2.md) — 2026-12-20; gate counts, prod-closed tsx recipe, RPC-param cross-check, recurring gaps (SQL unexecuted, HTTP adapter untested, L0/L1 lag)
+- [Billing credits C4 QA](billing_credits_c4.md) — 2026-12-20 web top-up; gate counts api 146/2523 web 224/2192, returnTo tsx probe recipe, stub-only/real-device gaps, COMPONENT_MAP pipe-row bug

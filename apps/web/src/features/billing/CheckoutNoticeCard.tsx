@@ -1,9 +1,8 @@
 import type { CheckoutPreviewOpen } from "shared-types";
 import { InfoRows } from "../../shared/ui/info-row/InfoRows";
 import { NoticeBox } from "../../shared/ui/notice-box/NoticeBox";
-import { INLINE_LINK_TOUCH } from "../../shared/ui/page-shell/layoutStyles";
-import { TEXT_LINK_STYLE } from "../../shared/ui/text-link/textLinkStyle";
 import { formatWon, formatYmd } from "../../shared/lib/format/billingFormat";
+import { RefundNoticeLine } from "./RefundNoticeLine";
 
 interface CheckoutNoticeCardProps {
   preview: CheckoutPreviewOpen;
@@ -34,22 +33,7 @@ export function CheckoutNoticeCard({ preview }: CheckoutNoticeCardProps) {
           다음 결제일: <strong className="font-bold">{formatYmd(preview.nextBillingDate)}</strong>
         </p>
         <p>다음 결제일 전에 구독을 해지하면 이후 결제는 진행되지 않습니다.</p>
-        <p>
-          환불 기준: {preview.refundNotice}
-          {preview.refundPolicyUrl ? (
-            <>
-              {" · "}
-              <a
-                href={preview.refundPolicyUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`${TEXT_LINK_STYLE} ${INLINE_LINK_TOUCH}`}
-              >
-                환불정책 보기 <span className="sr-only">(새 탭)</span>
-              </a>
-            </>
-          ) : null}
-        </p>
+        <RefundNoticeLine notice={preview.refundNotice} url={preview.refundPolicyUrl} />
         {preview.freeAccessNotice.willForfeit && preview.freeAccessNotice.message ? (
           <p>{preview.freeAccessNotice.message}</p>
         ) : null}
