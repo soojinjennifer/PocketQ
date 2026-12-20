@@ -1,6 +1,7 @@
 import type { CheckoutPreviewOpen } from "shared-types";
 import { describe, expect, it } from "vitest";
-import { deriveSubscribeView, otherProviderCopy } from "./deriveSubscribeView";
+import type { CheckoutBlocker } from "shared-types";
+import { deriveSubscribeView, isCenteredSubscribeView, otherProviderCopy } from "./deriveSubscribeView";
 
 const OPEN: CheckoutPreviewOpen = {
   available: true,
@@ -35,8 +36,20 @@ describe("deriveSubscribeView", () => {
     ["age_declaration_required", "age"],
     ["guardian_consent_required", "guardianForm"],
     ["guardian_pending", "guardianWaiting"],
+    ["guardian_verification_unavailable", "minorUnavailable"],
   ] as const)("blocker %s → %s", (blocker, view) => {
     expect(deriveSubscribeView({ ...BASE, preview: { ...OPEN, blocker } })).toBe(view);
+  });
+
+  it("만 19세 미만 결제 불가: 정보 수정 중이어도 보호자 입력을 열지 않고, 가운데 정렬 안내", () => {
+    const preview = { ...OPEN, blocker: "guardian_verification_unavailable" as const, ageDeclaration: "minor_under_19" as const };
+    expect(deriveSubscribeView({ ...BASE, editingGuardian: true, preview })).toBe("minorUnavailable");
+    expect(isCenteredSubscribeView("minorUnavailable")).toBe(true);
+  });
+
+  it("웹이 모르는 blocker(서버 선배포)는 신청 UI 없이 unavailable", () => {
+    const unknown = "some_future_blocker" as unknown as CheckoutBlocker;
+    expect(deriveSubscribeView({ ...BASE, preview: { ...OPEN, blocker: unknown } })).toBe("unavailable");
   });
 
   it("대기 중 정보 수정이면 보호자 입력", () => {

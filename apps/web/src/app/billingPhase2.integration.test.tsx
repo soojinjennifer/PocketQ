@@ -336,6 +336,28 @@ describe("결제 Phase 2 — 웹 통합", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("만 19세 미만(guardian_verification_unavailable)이면 보호자 입력·결제 UI 없이 안내 + '마이페이지로'", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(billing.fetchCheckoutPreview).mockResolvedValue({
+      ...OPEN_PREVIEW,
+      blocker: "guardian_verification_unavailable",
+      ageDeclaration: "minor_under_19",
+    });
+
+    const router = renderApp(["/billing/subscribe"]);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "만 19세 미만은 지금 구독할 수 없어요" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("보호자 본인확인 절차가 준비되면 보호자 동의를 받아 결제할 수 있어요.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "보호자 동의를 요청해 주세요" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("보호자 이름")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(billing.requestGuardianConsent).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "마이페이지로" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/mypage"));
+  });
+
   it("success URL 직접 진입(StrictMode) → confirm 1회 → 성공 모달 → 문제 풀기", async () => {
     startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
     vi.mocked(billing.confirmCheckout).mockResolvedValue({

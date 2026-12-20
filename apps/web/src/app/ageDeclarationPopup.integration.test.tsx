@@ -52,6 +52,9 @@ const EXPIRED_MESSAGE = "무료 체험이 종료되었어요. Basic으로 학습
 const MODAL_TITLE = "Basic 구독이 필요해요";
 const CTA = "월 27,000원으로 시작하기";
 const AGE_TITLE = "구독을 시작하기 전에 나이를 확인할게요";
+const AGE_DESCRIPTION = "만 19세 미만은 지금 결제할 수 없어요. 만 19세 미만으로 고르면 나중에 바꿀 수 없어요.";
+const MINOR_TITLE = "만 19세 미만은 지금 구독할 수 없어요";
+const MINOR_DESCRIPTION = "보호자 본인확인 절차가 준비되면 보호자 동의를 받아 결제할 수 있어요.";
 
 const OPEN_PREVIEW = {
   available: true,
@@ -72,7 +75,8 @@ const OPEN_PREVIEW = {
 
 /**
  * 상태 있는 가짜 미리보기 — `postAgeDeclaration` 값에 따라 `fetchCheckoutPreview`의 blocker가 바뀐다(서버 판정 흉내).
- * 미신고 → `age_declaration_required`, 19+ → null(결제), 미만 → `guardian_consent_required`(보호자 입력).
+ * 미신고 → `age_declaration_required`, 19+ → null(결제), 미만 → `guardian_verification_unavailable`(보호자 본인확인 절차 전 결제 불가,
+ * 약관 v1.2 제6조의8 제2항 — 운영 서버 기본값).
  */
 function stubStatefulPreview(initial: AgeDeclaration | null): void {
   let declared: AgeDeclaration | null = initial;
@@ -84,7 +88,7 @@ function stubStatefulPreview(initial: AgeDeclaration | null): void {
         declared === null
           ? "age_declaration_required"
           : declared === "minor_under_19"
-            ? "guardian_consent_required"
+            ? "guardian_verification_unavailable"
             : null,
     }),
   );
@@ -194,17 +198,54 @@ describe("결제 유도 팝업 → 연령 확인 팝업 — 통합", () => {
     expect(postAgeDeclaration).toHaveBeenCalledWith("adult_19_plus");
   });
 
-  it("미만 → /billing/subscribe 보호자 입력 단계", async () => {
+  it("미만 → /billing/subscribe 결제 불가 안내(보호자 입력 없음) → '마이페이지로'", async () => {
     const { router } = await openPaywallOnPencilcanvas();
 
     fireEvent.click(await screen.findByRole("button", { name: CTA }));
-    await screen.findByRole("dialog", { name: AGE_TITLE });
+    const dialog = await screen.findByRole("dialog", { name: AGE_TITLE });
+    expect(dialog).toHaveAccessibleDescription(AGE_DESCRIPTION);
+    expect(screen.getByRole("radio", { name: /만 19세 미만이에요/ })).toHaveAccessibleName("만 19세 미만이에요 지금은 결제할 수 없어요");
     fireEvent.click(screen.getByRole("radio", { name: /만 19세 미만이에요/ }));
     fireEvent.click(screen.getByRole("button", { name: "다음" }));
 
-    expect(await screen.findByRole("heading", { name: "보호자 동의를 요청해 주세요" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: MINOR_TITLE })).toBeInTheDocument();
+    expect(screen.getByText(MINOR_DESCRIPTION)).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/billing/subscribe");
     expect(postAgeDeclaration).toHaveBeenCalledWith("minor_under_19");
+    expect(screen.queryByRole("heading", { name: "보호자 동의를 요청해 주세요" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "마이페이지로" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/mypage"));
+  });
+
+  it("이미 미성년으로 신고한 사용자: 결제 유도 팝업은 CTA 없는 형태(신청 화면으로 보내지 않음)", async () => {
+    stubStatefulPreview("minor_under_19");
+    const { router } = await openPaywallOnPencilcanvas();
+
+    await waitFor(() => expect(fetchCheckoutPreview).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: CTA })).toBeNull();
+    expect(screen.queryByText("플랜")).toBeNull();
+    expect(router.state.location.pathname).toBe("/solve/pencilcanvas");
+  });
+
+  it("이미 미성년으로 신고한 사용자가 /billing/subscribe 직접 진입 → 결제 불가 안내, 보호자 입력·결제 UI 없음", async () => {
+    stubStatefulPreview("minor_under_19");
+    const router = createMemoryRouter(routeConfig, { initialEntries: ["/billing/subscribe"] });
+    render(
+      <AuthProvider>
+        <RouterProvider router={router} />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByRole("heading", { level: 1, name: MINOR_TITLE })).toBeInTheDocument();
+    expect(screen.getByText(MINOR_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "보호자 동의를 요청해 주세요" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Basic 구독 신청" })).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "마이페이지로" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/mypage"));
   });
 
   it("이미 신고(19+) → 연령 팝업 없이 바로 /billing/subscribe, POST 없음", async () => {

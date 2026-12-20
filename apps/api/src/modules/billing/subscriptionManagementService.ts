@@ -16,6 +16,7 @@ import { decideExpiredReason, expiredMessageFor } from "./entitlement";
 import type { ExpiryService } from "./expiryService";
 import { formatKstMonthDay } from "./kstTime";
 import { maskName } from "./maskers";
+import type { MinorPaymentPolicy } from "./minorPaymentPolicy";
 import type { PaymentHistoryService } from "./paymentHistoryService";
 import type { RenewalService } from "./renewalService";
 import { kstDateOf, lastDayOf } from "./renewalRules";
@@ -45,6 +46,8 @@ export interface SubscriptionManagementDeps {
   clock: () => Date;
   /** env USER_IMMEDIATE_REFUND_ENABLED(정책 2026-12 P1). true일 때만 `actions.cancelImmediate`가 열린다. */
   immediateRefundEnabled?: boolean;
+  /** 만 19세 미만 Basic 결제 열림 정책. 닫혀 있으면 `actions.requestGuardian`이 false다(약관 v1.2 제6조의8 제2항). */
+  minorPayment: MinorPaymentPolicy;
 }
 
 export interface SubscriptionManagementService {
@@ -144,7 +147,7 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
       cardStatus: null,
       pastDue: null,
       guardian,
-      actions: { cancel: false, undoCancel: false, changeCard: false, retry: false, manageInAppStore: false, cancelImmediate: false },
+      actions: { cancel: false, undoCancel: false, changeCard: false, retry: false, manageInAppStore: false, cancelImmediate: false, requestGuardian: false },
       notice: null,
       recentPayments,
     };
@@ -215,6 +218,8 @@ export function createSubscriptionManagementService(deps: SubscriptionManagement
         manageInAppStore: appleOpen,
         // 정책 2026-12 §2.1: 토스 구독의 결제한 기간 안(active·해지 예약·past_due)이면 즉시 중도해지·환불을 고를 수 있다.
         cancelImmediate: deps.immediateRefundEnabled === true && tossOpen,
+        // 2026-12-20: 보호자 본인확인 절차 전에는 보호자 동의 요청을 보낼 수 없다(미성년 Apple 구독자 안내의 버튼).
+        requestGuardian: appleOpen && deps.minorPayment.isMinorPaymentOpen(),
       },
       notice,
       // 3-2 W1: 토스 active·해지 예약 구독의 카드가 토스에서 삭제됨(BILLING_DELETED). 문구는 웹(오너 확정, O-3)이 정한다 — 서버는 코드만.

@@ -32,6 +32,7 @@ import { billingDateForPeriodEnd as billingDateForPeriodEndLocal, computeFirstPe
 import type { EntitlementService } from "./getEntitlement";
 import { formatKstMonthDay } from "./kstTime";
 import { maskCardNumber, maskForLog } from "./maskers";
+import type { MinorPaymentPolicy } from "./minorPaymentPolicy";
 import { billingAlert } from "./opsAlert";
 import { createPaymentSettlement, INFLIGHT_NOT_FOUND_GRACE_MS, NOT_FOUND_FAILURE_MESSAGE, type SettleOutcome } from "./paymentSettlement";
 import { nextPeriodEnd } from "./renewalRules";
@@ -84,6 +85,8 @@ export interface CheckoutServiceDeps {
   confirmPollMs?: number;
   /** 정책 2026-12 P1b: 결제 동의의 `consent_events` 기록(12/30부터). 생략하면 남기지 않는다. */
   consentEvents?: BillingConsentRecorder;
+  /** 만 19세 미만 Basic 결제 열림 정책(약관 v1.2 제6조의8 제2항). 닫혀 있으면 미성년은 동의가 있어도 시작할 수 없다. */
+  minorPayment: MinorPaymentPolicy;
 }
 
 export interface CheckoutStartInput {
@@ -121,7 +124,7 @@ const INFLIGHT_MESSAGE = "이전 결제를 확인하고 있어요. 잠시 후 �
 const REISSUE_FAILED_MESSAGE = "카드 등록이 완료되지 않았어요. 카드를 다시 등록해 주세요.";
 
 export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutService {
-  const { repo, guardianRepo, entitlement, tossFactory, clock, ops } = deps;
+  const { repo, guardianRepo, entitlement, tossFactory, clock, ops, minorPayment } = deps;
   const settlement = createPaymentSettlement({ repo, ops, clock });
   const consentEvents = deps.consentEvents ?? NOOP_BILLING_CONSENT_RECORDER;
 
@@ -268,6 +271,8 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
     }
     let guardianConsentId: string | null = null;
     if (profile.ageDeclaration === "minor_under_19") {
+      // 약관 v1.2 제6조의8 제2항: 보호자 본인확인 절차 전에는 동의 조회보다 먼저 막는다(승인 동의가 있어도 403).
+      minorPayment.assertMinorPaymentOpen(profile.ageDeclaration);
       const approved = await guardianRepo.findApproved(userId, { planId: plan.id, amount: plan.amount, interval: plan.interval });
       if (!approved) throw new AppError("guardian_consent_required", "보호자 동의가 필요해요.", 403);
       guardianConsentId = approved.id;
@@ -626,6 +631,8 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
     }
     let guardianConsentId: string | null = null;
     if (profile.ageDeclaration === "minor_under_19") {
+      // 약관 v1.2 제6조의8 제2항: past_due 재결제도 새 결제라 본인확인 절차 전에는 막는다(동의 조회보다 먼저).
+      minorPayment.assertMinorPaymentOpen(profile.ageDeclaration);
       const approved = await guardianRepo.findApproved(user.id, { planId: plan.id, amount: plan.amount, interval: plan.interval });
       if (!approved) throw new AppError("guardian_consent_required", "보호자 동의가 필요해요.", 403);
       guardianConsentId = approved.id;
@@ -694,16 +701,25 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
       const period = computeFirstPeriod(now);
 
       async function guardianBlocker(): Promise<CheckoutBlocker | null> {
+        // 약관 v1.2 제6조의8 제2항: 보호자 본인확인 절차 전에는 승인 동의가 있어도 결제를 시작할 수 없다(동의 조회보다 먼저).
+        if (!minorPayment.isMinorPaymentOpen()) return "guardian_verification_unavailable";
         const approved = await guardianRepo.findApproved(user.id, { planId: plan.id, amount: plan.amount, interval: plan.interval });
         if (approved) return null;
         const pending = await guardianRepo.findPending(user.id);
         return pending && pending.tokenExpiresAt.getTime() > now.getTime() ? "guardian_pending" : "guardian_consent_required";
       }
 
+      async function appleGuardianBlocker(): Promise<CheckoutBlocker | null> {
+        if (minorPayment.isMinorPaymentOpen()) return guardianBlocker();
+        const approved = await guardianRepo.findApproved(user.id, { planId: plan.id, amount: plan.amount, interval: plan.interval });
+        return approved ? null : "guardian_verification_unavailable";
+      }
+
       let blocker: CheckoutBlocker | null = null;
       if (subscription?.provider === "apple") {
         // 3A DA7-5: 미성년 Apple 구독자가 승인된 보호자 동의가 없으면 보호자 단계가 other_provider보다 먼저다(L1 :503).
-        blocker = (profile?.ageDeclaration === "minor_under_19" ? await guardianBlocker() : null) ?? "other_provider";
+        // 정책이 닫혀 있으면 승인 동의가 없는 경우에만 guardian_verification_unavailable(이미 동의받은 Apple 구독자는 other_provider 그대로).
+        blocker = (profile?.ageDeclaration === "minor_under_19" ? await appleGuardianBlocker() : null) ?? "other_provider";
       } else if (subscription && subscription.status !== "incomplete") blocker = "already_subscribed";
       else if (await activeFreeAccessEnd(user)) blocker = "free_access_active";
       else if (!profile?.ageDeclaration) blocker = "age_declaration_required";

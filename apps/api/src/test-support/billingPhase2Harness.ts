@@ -11,6 +11,7 @@ import type { TossClientFactory } from "../infrastructure/payments/toss/resolveT
 import { createBillingPhase2Deps, type BillingPhase2Deps } from "../modules/billing/billingDeps";
 import { evaluateCheckoutConfig, type CheckoutConfigResult, type CheckoutSettings } from "../modules/billing/checkoutAvailability";
 import { createEntitlementService } from "../modules/billing/getEntitlement";
+import { fixedMinorPaymentPolicy, type MinorPaymentPolicy } from "../modules/billing/minorPaymentPolicy";
 import { generateKeyPairSync } from "node:crypto";
 import { APPLE_CLOSED, evaluateAppleConfig, type AppleConfigResult } from "../infrastructure/payments/apple/appleConfig";
 import { createLibraryVerifier } from "../infrastructure/payments/apple/appleLibraryAdapter";
@@ -87,6 +88,11 @@ export interface Harness {
     config: AppleConfigResult;
     allowSandbox(userId: string): void;
   };
+  /**
+   * 만 19세 미만 Basic 결제 정책(약관 v1.2 제6조의8 제2항). 하네스 기본은 **열림**(기존 보호자 동의 흐름 테스트 유지) —
+   * 운영 기본(`createDefaultBillingDeps`)은 닫힘이다. 닫힘 동작은 `setMinorPaymentOpen(false)`로 확인한다.
+   */
+  setMinorPaymentOpen(open: boolean): void;
 }
 
 export const TEST_CRON_SECRET = "test-cron-secret-VALUE-0001";
@@ -111,6 +117,8 @@ export interface HarnessOptions {
   toss?: { onBillingKeyDeleted?: (billingKey: string) => void };
   /** 보호자 안내 발송기 교체(예: fetch를 주입한 NCP 발송기). 기본은 RecordingNotifier(`h.notifier`). */
   guardianNotifier?: GuardianNotifier;
+  /** 만 19세 미만 Basic 결제 정책 초기값(기본 true — 열림). */
+  minorPaymentOpen?: boolean;
   /** 3A Apple을 연다(테스트 루트·가짜 App Store·온라인 검사 끔). 기본 닫힘. */
   apple?: {
     acceptedEnvironments?: string;
@@ -147,6 +155,11 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     return toss.client;
   };
   const notifier = new RecordingNotifier();
+  let minorOpen = options.minorPaymentOpen ?? true;
+  const minorPayment: MinorPaymentPolicy = {
+    isMinorPaymentOpen: () => minorOpen,
+    assertMinorPaymentOpen: (ageDeclaration) => fixedMinorPaymentPolicy(minorOpen).assertMinorPaymentOpen(ageDeclaration),
+  };
   const consent = new FakeConsentRepository(clock);
   const world = createFakeAppleWorld({ clock });
   const appleOptions = options.apple;
@@ -188,6 +201,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     immediateRefundEnabled: options.immediateRefund === true,
     basicRefundRepo: store.basicRefundRepo,
     consentRepo: consent,
+    minorPayment,
     access: options.access ?? { cronSecret: TEST_CRON_SECRET, adminToken: TEST_ADMIN_TOKEN, adminUserIds: options.adminUserIds ?? [] },
     guardianRepo: store.guardianRepo,
     notifier: options.guardianNotifier ?? notifier,
@@ -229,6 +243,9 @@ export function createHarness(options: HarnessOptions = {}): Harness {
       allowSandbox(userId) {
         sandboxAllowed.add(userId);
       },
+    },
+    setMinorPaymentOpen(open) {
+      minorOpen = open;
     },
   };
 }

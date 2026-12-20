@@ -7,6 +7,8 @@ export type SubscribeView =
   | "unavailable"
   /** 무료 체험·무료 운영 중(정책 2026-12 §5) — 체험을 유지하고 끝난 뒤 신청(신청 UI 없음). */
   | "freeAccessActive"
+  /** 만 19세 미만 — 보호자 본인확인 절차 전이라 결제할 수 없음(약관 v1.2 제6조의8 제2항, 2026-12-20). 보호자 폼을 열지 않는다. */
+  | "minorUnavailable"
   | "otherProvider"
   | "alreadySubscribed"
   | "retry"
@@ -47,12 +49,17 @@ export function deriveSubscribeView({
       return "freeAccessActive";
     case "age_declaration_required":
       return "age";
+    case "guardian_verification_unavailable":
+      return "minorUnavailable";
     case "guardian_consent_required":
       return "guardianForm";
     case "guardian_pending":
       return editingGuardian ? "guardianForm" : "guardianWaiting";
     case null:
       return preview.retry?.available && !usingNewCard ? "retry" : "checkout";
+    default:
+      // 웹이 모르는 새 blocker(서버가 먼저 배포된 경우)는 신청 UI를 열지 않는다.
+      return "unavailable";
   }
 }
 

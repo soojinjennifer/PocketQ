@@ -106,6 +106,9 @@ const GUARDIAN_NOTICE: Record<Exclude<GuardianConsentStatus, "approved">, { mess
   },
 };
 
+/** 보호자 본인확인 절차 전 동의 요청 불가 안내(2026-12-20). 문구 확정은 결정 필요(Figma 없음). */
+export const GUARDIAN_REQUEST_UNAVAILABLE_MESSAGE = "보호자 동의가 필요해요. 보호자 본인확인 절차가 준비되면 동의를 요청할 수 있어요.";
+
 const BUTTON = {
   changeCard: { id: "changeCard", label: "카드 변경", variant: "pill-primary" },
   cancel: { id: "cancel", label: "구독 해지", variant: "pill-glass" },
@@ -318,11 +321,18 @@ function notice(kind: ManageStatusKind, sub: BillingSubscriptionResponse): Manag
   }
 }
 
-/** 미성년 Apple 구독자이고 보호자 동의가 승인 전이면 안내(3A W4). 만료·환불(apple_ended)·토스에는 띄우지 않는다. */
+/**
+ * 미성년 Apple 구독자이고 보호자 동의가 승인 전이면 안내(3A W4). 만료·환불(apple_ended)·토스에는 띄우지 않는다.
+ * 요청 버튼은 서버 `actions.requestGuardian`이 true일 때만(보호자 본인확인 절차 전에는 false — 약관 v1.2 제6조의8 제2항, 2026-12-20).
+ * 그때 "요청해 주세요" 문구는 요청할 수 없다는 안내로 바꾼다.
+ */
 function guardianRequest(sub: BillingSubscriptionResponse): { message: string; requestable: boolean } | null {
   if (sub.provider !== "apple" || !sub.guardian || sub.guardian.status === "approved") return null;
   if (sub.status !== "active" && sub.status !== "cancel_scheduled" && sub.status !== "past_due") return null;
-  return GUARDIAN_NOTICE[sub.guardian.status];
+  const base = GUARDIAN_NOTICE[sub.guardian.status];
+  if (sub.actions.requestGuardian === true) return base;
+  const askOnly = sub.guardian.status === "none" || sub.guardian.status === "expired";
+  return { message: askOnly ? GUARDIAN_REQUEST_UNAVAILABLE_MESSAGE : base.message, requestable: false };
 }
 
 function guardianNoticeOf(sub: BillingSubscriptionResponse): ManageGuardianNotice | null {

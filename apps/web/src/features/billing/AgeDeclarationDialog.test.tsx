@@ -60,7 +60,7 @@ describe("AgeDeclarationDialog", () => {
     renderDialog();
 
     const dialog = screen.getByRole("dialog", { name: TITLE });
-    expect(dialog).toHaveAccessibleDescription("만 19세 미만이면 결제 전에 보호자 동의가 필요해요.");
+    expect(dialog).toHaveAccessibleDescription("만 19세 미만은 지금 결제할 수 없어요. 만 19세 미만으로 고르면 나중에 바꿀 수 없어요.");
     expect(screen.getByRole("radiogroup", { name: TITLE })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /만 19세 이상이에요/ })).not.toBeChecked();
     expect(screen.getByRole("radio", { name: /만 19세 미만이에요/ })).not.toBeChecked();

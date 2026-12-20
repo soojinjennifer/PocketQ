@@ -8,6 +8,7 @@ import type { AuthenticatedUser } from "../../../shared/types/auth-user";
 import { NOOP_BILLING_CONSENT_RECORDER, paidSubscriptionConsentEvent, type BillingConsentRecorder } from "../billingConsentEvents";
 import { evaluateCheckoutSettings, type CheckoutSettings } from "../checkoutAvailability";
 import type { ExpiryService } from "../expiryService";
+import type { MinorPaymentPolicy } from "../minorPaymentPolicy";
 import { requireAppleConfig } from "./appleErrors";
 import { PLAN_ID } from "./appleSync";
 
@@ -30,6 +31,8 @@ export interface AppleEligibilityDeps {
   clock: () => Date;
   /** 정책 2026-12 P1b: 구매 동의의 `consent_events` 기록(12/30부터). 생략하면 남기지 않는다. */
   consentEvents?: BillingConsentRecorder;
+  /** 만 19세 미만 Basic 결제 열림 정책(약관 v1.2 제6조의8 제2항). 닫혀 있으면 미성년 Apple 구매 자격은 동의가 있어도 403. */
+  minorPayment: MinorPaymentPolicy;
 }
 
 export interface AppleEligibilityService {
@@ -110,6 +113,7 @@ export function createAppleEligibilityService(deps: AppleEligibilityDeps): Apple
     }
     let guardianConsentId: string | null = null;
     if (profile.ageDeclaration === "minor_under_19") {
+      deps.minorPayment.assertMinorPaymentOpen(profile.ageDeclaration);
       // Q23 기본안: App Store 가격 등급이 27,000원과 같으면 토스와 같은 조건의 동의를 재사용한다(A11).
       const plan = await repo.getPlan(PLAN_ID);
       const approved = plan ? await guardianRepo.findApproved(user.id, { planId: plan.id, amount: plan.amount, interval: plan.interval }) : null;

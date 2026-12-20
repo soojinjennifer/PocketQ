@@ -5,6 +5,7 @@ import {
   CARD_DELETED_CANCEL_SCHEDULED_MESSAGE,
   CARD_DELETED_MESSAGE,
   deriveManageView,
+  GUARDIAN_REQUEST_UNAVAILABLE_MESSAGE,
   isApplePaymentFailedEnded,
   isCardDeleted,
   PAST_DUE_MESSAGE,
@@ -229,7 +230,7 @@ describe("deriveManageView", () => {
     ] as const;
     for (const [status, message, button] of cases) {
       for (const subStatus of ["active", "cancel_scheduled", "past_due"] as const) {
-        const view = ready(sub({ ...APPLE, status: subStatus, guardian: guardian(status) }));
+        const view = ready(sub({ ...APPLE, status: subStatus, guardian: guardian(status), actions: { ...NO_ACTIONS, requestGuardian: true } }));
         expect(view.guardianNotice).toEqual({ kind: "guardian", message });
         expect(view.buttons.map((b) => b.id)).toEqual(button ? ["requestGuardian"] : []);
       }
@@ -238,6 +239,23 @@ describe("deriveManageView", () => {
     expect(ready(sub({ ...APPLE, status: "expired", guardian: guardian("none") })).guardianNotice).toBeNull();
     // 토스 구독자에게는 띄우지 않는다.
     expect(ready(sub({ guardian: guardian("none") })).guardianNotice).toBeNull();
+  });
+
+  it("보호자 본인확인 절차 전(actions.requestGuardian false·생략): 요청 버튼 없음, none·expired는 요청 불가 안내", () => {
+    const guardian = (status: "none" | "pending" | "declined" | "expired") => ({ status, decidedAt: null, nameMasked: null });
+    const cases = [
+      ["none", GUARDIAN_REQUEST_UNAVAILABLE_MESSAGE],
+      ["expired", GUARDIAN_REQUEST_UNAVAILABLE_MESSAGE],
+      ["pending", "보호자 동의를 기다리고 있어요."],
+      ["declined", "보호자가 동의하지 않았어요. 환불은 Apple에 요청할 수 있어요."],
+    ] as const;
+    for (const [status, message] of cases) {
+      for (const actions of [NO_ACTIONS, { ...NO_ACTIONS, requestGuardian: false }]) {
+        const view = ready(sub({ ...APPLE, guardian: guardian(status), actions }));
+        expect(view.guardianNotice).toEqual({ kind: "guardian", message });
+        expect(view.buttons).toEqual([]);
+      }
+    }
   });
 
   it("최근 결제는 1건까지만(DN-5)", () => {

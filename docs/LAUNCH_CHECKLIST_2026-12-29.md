@@ -179,7 +179,7 @@
   | `BILLING_RENEWALS_ENABLED` | **넣지 않음** | 1/27에 넣는다(4.3) |
   | `TOSS_WEBHOOK_SECRET` | 넣지 않아도 됨 | 1/26까지(4.3). 없으면 웹훅이 503이고 토스가 다시 보낸다. 갱신을 막지는 않는다 |
   | `TOSS_WEBHOOK_KEY_FORMAT` | 비움 | 실제 수신을 확인한 뒤 `utf8` 또는 `hex`로 고정한다 |
-  | `GUARDIAN_NOTIFIER` | **넣지 않음** | 12/30 00:00 처리방침 v1.1 시행 뒤에만 넣는다(DEPLOYMENT D8, 5.7). 비어 있으면 미성년 보호자 동의 요청이 503이고, 미성년은 결제할 수 없다 |
+  | `GUARDIAN_NOTIFIER` | **넣지 않음** | 12/30 00:00 처리방침 v1.1 시행 뒤에만 넣는다(DEPLOYMENT D8, 5.7). 비어 있으면 보호자 메일이 503이다. 미성년 결제는 이 값과 무관하게 막힌다(2026-12-20 `minorPaymentPolicy`, 5.7) |
   | `NCP_ACCESS_KEY`·`NCP_SECRET_KEY`·`NCP_MAIL_SENDER_ADDRESS`·`NCP_MAIL_SERVICE_ID` | 이미 있음 | 법정 고지 메일과 보호자 메일이 함께 쓴다. `NCP_MAIL_API_BASE_URL`은 넣지 않는다. 예전 이름 `NCP_MAIL_API_URL`이 있으면 지운다 |
   | `LEGAL_NOTICE_MAIL_ENABLED` | 켬 | 2.2 |
   | `IDENTITY_VERIFICATION_ENABLED` / `PORTONE_*` | **넣지 않음** | 본인확인 업체 미계약(FACT_CHECKS F-16) |
@@ -363,7 +363,17 @@ select id, next_billing_at, current_period_end, billing_anchor_day
   - Logs `[billing-alert]` critical 0건. `paid_unapplied`·`amount_mismatch`가 있으면 즉시 대조한다.
   - 04:30 이후 첫 일일 대조: `curl -sS -H "Authorization: Bearer $CRON_SECRET" https://pocketq-api.groundmoyo.com/internal/billing/reconcile-report` → 그날 `mismatches: 0`.
   - 동의 이력이 쌓이는지 본다(12/30부터 기록, IP·UA 없음): `select count(*) from consent_events where occurred_at > '2026-12-30 00:00+09';`.
-- [ ] **5.7 (오너가 정하면) 보호자 메일 `GUARDIAN_NOTIFIER=ncp`**: 처리방침 v1.1(NAVER Cloud 위탁 항목)이 12/30 00:00에 시행된 **뒤에만** 넣는다(D8). **먼저 Q12를 결정한다.** POLICY §9는 본인확인 업체 계약 전에는 만 19세 미만 결제를 막으라고 하는데, 지금 코드에는 본인확인이 보호자 결제 흐름에 연결돼 있지 않다. 그래서 `ncp`를 켜면 미성년이 본인확인 없이 보호자 이메일 동의만으로 결제할 수 있게 된다. 비워 두면 미성년 결제는 503으로 막힌다.
+- [ ] **5.7 (오너가 정하면) 보호자 메일 `GUARDIAN_NOTIFIER=ncp`**: 처리방침 v1.1(NAVER Cloud 위탁 항목)이 12/30 00:00에 시행된 **뒤에만** 넣는다(D8). ~~**먼저 Q12를 결정한다.** … `ncp`를 켜면 미성년이 본인확인 없이 보호자 이메일 동의만으로 결제할 수 있게 된다. 비워 두면 미성년 결제는 503으로 막힌다.~~ **(2026-12-20 갱신)** 오너 결정(약관 v1.2 제6조의8 제2항대로)에 따라 코드(`minorPaymentPolicy.ts`)가 보호자 본인확인 절차 전에는 만 19세 미만 Basic(토스·Apple) 결제를 막는다. 이제 **`GUARDIAN_NOTIFIER=ncp`를 켜도 미성년 결제는 열리지 않는다** — 보호자 동의 요청 POST는 발송기 여부와 상관없이 `403 guardian_consent_required`(`details.reason: "guardian_verification_unavailable"`)이고, 이미 승인된 동의가 있어도 `checkout/start`·`confirm`·`retry`·Apple 구매 자격이 같은 403이다. env로 여는 스위치는 없다(코드 상수 `GUARDIAN_IDENTITY_FLOW_READY = false`). `ncp`는 만 14세 미만 가입 보호자 동의 메일 등 결제 밖 용도로만 의미가 있다.
+  - 스위치 전 확인 SQL(정책 이전에 열린 미성년 결제가 있는지, Supabase SQL Editor). 둘 중 하나라도 0이 아니면 **오너에게 알린다**(기존 구독은 갱신·해지 규칙대로 유지되고 이 변경으로 바뀌지 않는다):
+    ```sql
+    -- ① 만 19세 미만 + 구독(토스·Apple)이 이용 중·해지 예약·결제 실패 상태인 수, provider별
+    select s.provider, count(*) from subscriptions s join profiles p on p.id = s.user_id
+     where p.age_declaration = 'minor_under_19'
+       and s.status in ('active', 'cancel_scheduled', 'past_due')
+     group by s.provider;
+    -- ② 승인된 보호자 동의 수
+    select count(*) from guardian_consents where status = 'approved';
+    ```
   - 켠다면: 저장 → 재배포 → Logs에 `guardian_notifier_config_invalid`가 없는지 확인 → 오너 본인 주소로 동의 요청 1회 → 수신하고 SPF·DKIM·DMARC PASS를 확인한다.
   - 되돌리기: `GUARDIAN_NOTIFIER`를 지우고 재배포. 이미 보낸 링크는 계속 동작한다.
 
@@ -415,7 +425,7 @@ FACT_CHECKS F-02(토스 빌링 계약, 과세)는 아직 확인 전이다(보안
 | Q8 | 관리자 환불 확인용 오너 access token(Supabase 세션 JWT)을 얻는 방법 | 운영 문서에 절차가 없다 |
 | Q9 | `checkout_opens_at`을 12/29 00:00(DEPLOYMENT 예시)로 할지 12/30 00:00(POLICY §7)으로 할지 | 코드상 12/29에는 `free_access_active`로 결제가 막혀 실질적인 차이는 없다. 이 문서는 12/30을 권장한다 |
 | Q10 | 첫 갱신 날짜: 1/29 03:00(DEPLOYMENT·L1)인지 1/30 03:00(코드)인지 | 12/29에는 무료 이용 중이라 결제가 막힌다. 1/27~28 미리보기의 가장 이른 `attemptAt`으로 정한다 |
-| Q12 | 12/30 뒤 `GUARDIAN_NOTIFIER=ncp`를 켤지 | D8은 처리방침 v1.1 시행 뒤 허용한다. 하지만 POLICY §9는 본인확인 계약 전 미성년 결제 차단을 요구하고, 코드에는 본인확인이 보호자 결제 흐름에 연결돼 있지 않다(`identityVerificationService.ts` 주석) |
+| Q12 | 12/30 뒤 `GUARDIAN_NOTIFIER=ncp`를 켤지 | ~~D8은 처리방침 v1.1 시행 뒤 허용한다. 하지만 POLICY §9는 본인확인 계약 전 미성년 결제 차단을 요구하고, 코드에는 본인확인이 보호자 결제 흐름에 연결돼 있지 않다~~ (2026-12-20) 미성년 결제 차단은 코드(`minorPaymentPolicy.ts`)가 맡아 `ncp`를 켜도 미성년 결제는 열리지 않는다. 남은 판단은 결제 밖 용도(만 14세 미만 가입 보호자 메일)로 켤지와 5.7 확인 SQL 결과뿐이다 |
 | Q13 | 토스 계약 미완료 시 선택(7절)과, 그때 약관·처리방침 시행일과 공지를 어떻게 바꿀지 | FACT_CHECKS F-02, POLICY §7 |
 | Q14 | `refund_notice`·`refund_policy_version`·`refund_policy_url`의 확정 문구와 앵커 | 약관 v1.2 환불 조항과 맞춘다. 공개 문안에 "확인 필요"를 남기지 않는다 |
 | Q15 | 운영 `chat_limit_per_problem`·`uncharged_precall_daily_limit` 값(null = 제한 없음) | FACT_CHECKS F-04, 결제 화면 표시 |

@@ -384,7 +384,11 @@ describe("결제 3A — 구독 관리 Apple 하위 상태(/billing/manage, W1·W
 describe("결제 3A — 미성년 Apple 구독자 보호자 동의 안내(W4)", () => {
   it("동의 없음: 보호자 안내 상자(알림 아님) + '보호자 동의 요청하기' → /billing/subscribe 보호자 입력(5A)", async () => {
     vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(
-      subscriptionOf({ ...APPLE_BASE, guardian: { status: "none", decidedAt: null, nameMasked: null } }),
+      subscriptionOf({
+        ...APPLE_BASE,
+        actions: { ...NO_ACTIONS, manageInAppStore: true, requestGuardian: true },
+        guardian: { status: "none", decidedAt: null, nameMasked: null },
+      }),
     );
     vi.mocked(checkout.fetchCheckoutPreview).mockResolvedValue({
       ...OPEN_PREVIEW,
@@ -411,7 +415,11 @@ describe("결제 3A — 미성년 Apple 구독자 보호자 동의 안내(W4)", 
 
   it("대기 중(pending): 'L1 기다리고 있어요' 문구 + 요청 버튼 → 5B 대기 화면", async () => {
     vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(
-      subscriptionOf({ ...APPLE_PAST_DUE, guardian: { status: "pending", decidedAt: null, nameMasked: "김*희" } }),
+      subscriptionOf({
+        ...APPLE_PAST_DUE,
+        actions: { ...NO_ACTIONS, manageInAppStore: true, requestGuardian: true },
+        guardian: { status: "pending", decidedAt: null, nameMasked: "김*희" },
+      }),
     );
     vi.mocked(checkout.fetchCheckoutPreview).mockResolvedValue({
       ...OPEN_PREVIEW,
@@ -426,6 +434,20 @@ describe("결제 3A — 미성년 Apple 구독자 보호자 동의 안내(W4)", 
     expect(plan).toHaveTextContent("App Store에서 결제 수단을 확인하거나 구독을 해지해 주세요.");
     fireEvent.click(within(plan).getByRole("button", { name: "보호자 동의 요청하기" }));
     expect(await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" })).toBeInTheDocument();
+  });
+
+  it("보호자 본인확인 절차 전(actions.requestGuardian false): 요청 불가 안내, '보호자 동의 요청하기' 없음", async () => {
+    vi.mocked(manageApi.fetchBillingSubscription).mockResolvedValue(
+      subscriptionOf({
+        ...APPLE_BASE,
+        actions: { ...NO_ACTIONS, manageInAppStore: true, requestGuardian: false },
+        guardian: { status: "none", decidedAt: null, nameMasked: null },
+      }),
+    );
+    renderApp(["/billing/manage"]);
+    const plan = await planCard();
+    expect(plan).toHaveTextContent("보호자 동의가 필요해요. 보호자 본인확인 절차가 준비되면 동의를 요청할 수 있어요.");
+    expect(within(plan).queryByRole("button", { name: "보호자 동의 요청하기" })).not.toBeInTheDocument();
   });
 
   it("철회(revoked): 해지 방법 안내만, 버튼 없음", async () => {

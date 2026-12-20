@@ -199,6 +199,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 - 요청 본문의 금액·가격 값은 무시한다(z.object가 모르는 키를 버림). 금액은 항상 `plans.amount`.
 - 새 오류 코드: `billing_unavailable`(403), `guardian_consent_required`(403), `age_declaration_required`(409), `subscription_exists_other_provider`(409), `already_subscribed`(409), `checkout_session_invalid`(409), `customer_key_mismatch`(403), `billing_provider_error`(502), `guardian_token_invalid`(404), `guardian_token_expired`(410), `guardian_notifier_unavailable`(503). 기존 `validation_error`(400)·`conflict`(409)·`rate_limited`(429) 재사용.
 - **결제 실패는 HTTP 오류가 아니다.** confirm·retry는 `200`에 `CheckoutResult.outcome`으로 알린다: `succeeded` | `payment_failed` | `processing` | `auth_failed`.
+- **만 19세 미만 결제 정책(2026-12-20, 약관 v1.2 제6조의8 제2항, 서버 `minorPaymentPolicy`):** 보호자 본인확인 절차를 제공하기 전에는 만 19세 미만(`minor_under_19`)이 Basic(토스·Apple) 결제를 **새로 시작할 수 없다** — 승인된 보호자 동의가 있어도. 열림 조건 = 본인확인 서비스 사용 가능(`IDENTITY_VERIFICATION_ENABLED` + PortOne 설정) **그리고** 코드 상수 `GUARDIAN_IDENTITY_FLOW_READY`(지금 `false` — 보호자 동의 흐름이 본인확인을 부르지 않으므로 env만으로는 열 수 없다. 연결할 때 env `MINOR_BASIC_PURCHASE_ENABLED`로 바꾼다). 닫혀 있으면 `403 guardian_consent_required` + `details.reason: "guardian_verification_unavailable"`, 메시지 "만 19세 미만은 보호자 본인확인 절차가 준비된 뒤 결제할 수 있어요."(새 ErrorCode 없음 — C2 충전 초안과 같은 이름). 미성년이면 **동의 조회보다 먼저** 막는다. 적용: `checkout-preview` blocker, `checkout/start`·`confirm`, `retry`(incomplete·past_due), `POST /api/billing/guardian-consents`, `GET /api/billing/apple/purchase-eligibility`·`purchase-start`. 바뀌지 않는 것: 보호자 공개 링크(조회·결정·철회), 카드 변경, 정기 갱신·해지 취소(SQL RPC는 승인 동의 기준 그대로).
 
 ### GET `/api/billing/status` (Phase 2 추가 필드)
 
@@ -211,7 +212,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 | 필드 | 설명 |
 |---|---|
 | `available` | `true` |
-| `blocker` | `null`(신청 가능) \| `age_declaration_required` \| `guardian_consent_required` \| `guardian_pending` \| `other_provider` \| `already_subscribed` |
+| `blocker` | `null`(신청 가능) \| `age_declaration_required` \| `guardian_verification_unavailable`(2026-12-20: 만 19세 미만 + 정책 닫힘 — 승인 동의가 있어도. 웹은 보호자 입력을 열지 않고 안내만) \| `guardian_consent_required` \| `guardian_pending` \| `other_provider` \| `already_subscribed` \| `free_access_active` |
 | `ageDeclaration` | `adult_19_plus` \| `minor_under_19` \| null |
 | `plan` | `{ id, name, amount, interval }` |
 | `todayAmount` | 오늘 결제 금액(원) |
@@ -220,7 +221,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 | `termsVersion`·`refundPolicyVersion`·`refundNotice`·`refundPolicyUrl` | `billing_settings` 값(Q-O13) |
 | `freeAccessNotice` | `{ willForfeit, freeAccessEndAt, message }` — 체험·무료 운영 중이면 소멸 고지 문구(Q-O14) |
 | `retry` | incomplete 구독 + active 카드면 `{ available, card{company,numberMasked}, lastFailureMessage, consentRequired }`, 아니면 null |
-| `otherProvider` | `{ provider: "apple", status }` \| null — 진행 중 Apple 구독과 그 상태(3A DA7-5b: 웹이 active와 past_due를 구분한다). 미성년 Apple 구독자가 승인된 보호자 동의가 없으면 `blocker`는 `other_provider`보다 보호자 단계(`guardian_consent_required`·`guardian_pending`)가 먼저 온다(3A DA7-5). Apple 구독자도 `POST /api/billing/guardian-consents`로 동의를 요청할 수 있다 |
+| `otherProvider` | `{ provider: "apple", status }` \| null — 진행 중 Apple 구독과 그 상태(3A DA7-5b: 웹이 active와 past_due를 구분한다). 미성년 Apple 구독자가 승인된 보호자 동의가 없으면 `blocker`는 `other_provider`보다 보호자 단계(`guardian_consent_required`·`guardian_pending`, 정책 닫힘이면 `guardian_verification_unavailable`)가 먼저 온다(3A DA7-5). 승인 동의가 있는 Apple 구독자는 정책과 무관하게 `other_provider`. Apple 구독자도 `POST /api/billing/guardian-consents`로 동의를 요청할 수 있다 |
 
 ### POST `/api/billing/age-declaration`
 
@@ -231,6 +232,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 본문 `{ guardianName(1~30자), relation: father|mother|legal_guardian, email }`.
 
 - 미성년 신고가 아니면 `409 age_declaration_required`.
+- (2026-12-20) 만 19세 미만 결제 정책이 닫혀 있으면 `403 guardian_consent_required` + `details.reason: "guardian_verification_unavailable"` — 발송기 `503`·승인 동의 재사용 `200`보다 먼저. 저장·발송 없음. 그래서 `GUARDIAN_NOTIFIER=ncp`를 켜도 미성년 결제는 열리지 않는다.
 - 같은 조건(플랜·금액·주기) 승인 동의가 있으면 `200 { status: "approved", ... }`(재사용).
 - `503 guardian_notifier_unavailable`: ① 발송기가 없을 때 — `GUARDIAN_NOTIFIER`가 비었거나(운영 기본) `ncp`인데 NCP 설정(키·발신 주소·https URL)이 틀렸을 때. ② 메일 발송이 실패했을 때 — NCP 타임아웃(10초)·연결 실패·5xx·인증/권한 오류·거부(4xx)·응답 형식 오류. 이때 발송 기록(`send_count`·`last_sent_at`)은 바뀌지 않아 쿨다운·하루 횟수에 세지 않는다. 자동 재시도는 없다(학생이 다시 누른다).
 - pending이 있으면 정보 수정 + 토큰 재발급. **새 토큰·정보는 발송에 성공한 뒤에만 저장한다**(성공하면 이전 링크 무효, 발송 실패 503이면 이전 링크·이전 보호자 정보 그대로 유효). 발송 뒤 그 행이 그사이 pending이 아니게 됐으면(이전 링크로 결정됨 등) `409 conflict`. 재발송 60초 쿨다운·KST 하루 5회 → 초과 `429 rate_limited`(쿨다운이면 `details.resendAvailableAt`).
@@ -244,7 +246,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 
 본문 `{ planId: "basic_monthly", agreeRecurring: true, agreeTermsRefund: true, shownNextBillingDate: "YYYY-MM-DD" }`(동의 두 개가 true가 아니면 400).
 
-검사 순서: 열림 → Apple 진행 중 `409 subscription_exists_other_provider` → active·cancel_scheduled·past_due `409 already_subscribed` → 연령 미신고 `409 age_declaration_required` → 미성년 + 같은 조건 승인 없음 `403 guardian_consent_required` → 진행 중 주문이 남아 있으면 `409 conflict`.
+검사 순서: 열림 → Apple 진행 중 `409 subscription_exists_other_provider` → active·cancel_scheduled·past_due `409 already_subscribed` → 연령 미신고 `409 age_declaration_required` → 미성년 + 정책 닫힘 `403 guardian_consent_required` + `details.reason: "guardian_verification_unavailable"`(2026-12-20) → 미성년 + 같은 조건 승인 없음 `403 guardian_consent_required` → 진행 중 주문이 남아 있으면 `409 conflict`.
 
 통과하면 동의 기록(`subscription_consents`: 약관·환불 버전, 보여 준 금액·주기·다음 결제일, 연령 신고, 보호자 동의 id — IP·UA는 정책 2026-12 P1b부터 저장하지 않음(컬럼은 null)) + 12/30부터 `consent_events` `paid_subscription` 1건 → `customerKey`(UUID v4) 없으면 생성 → 이전 started 세션 대체 → 새 세션(60분).
 
@@ -257,7 +259,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 - 세션이 없거나 남의 것·만료·대체 → `409 checkout_session_invalid`.
 - **같은 authKey 재방문**(새로고침·중복 복귀): 토스를 다시 부르지 않고 저장한 결과를 돌려준다. `processing`이면 진행 중 주문을 다시 조회해 정리한 결과.
 - `customerKey`가 로그인 사용자의 값과 다르면 `403 customer_key_mismatch`(토스 호출 없음, 마스킹 경고 로그).
-- 다른 결제사·이미 구독·보호자 동의를 다시 검사.
+- 다른 결제사·이미 구독·보호자 동의를 다시 검사(만 19세 미만 정책 닫힘이면 `403 guardian_consent_required` + `details.reason: "guardian_verification_unavailable"` — 정책이 열려 있을 때 만든 세션도, 청구 없음).
 - 동시 요청: 세션 CAS(started → confirming) 하나만 진행, 나머지는 최대 10초 결과를 기다렸다가 같은 결과(아니면 `processing`).
 - 빌링키 발급 실패(카드 문제, 토스 4xx) → `200 { outcome: "auth_failed", failure }`. 토스 키 오류·5xx·네트워크·**409·429(결제 3-2a: 처리 중·과다 요청)** → `502 billing_provider_error`(잠시 후 다시 시도).
 - 빌링키는 AES-256-GCM으로 암호화해 저장하고 incomplete 구독·주문(orderId, 금액 = plans)을 만든 뒤 빌링 결제(`Idempotency-Key = orderId`).
@@ -312,7 +314,7 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 | `cardStatus` | `"active" \| "replaced" \| "deleted" \| null` | |
 | `pastDue` | `{ failedAt, message } \| null` | `past_due`일 때만. `message`는 마지막 실패 시도의 사유 |
 | `guardian` | `{ status, decidedAt, nameMasked } \| null` | 미성년 신고자만. 동의 이력이 없으면 `{ status: "none", decidedAt: null, nameMasked: null }` |
-| `actions` | `{ cancel, undoCancel, changeCard, retry, manageInAppStore }` | 아래 표 |
+| `actions` | `{ cancel, undoCancel, changeCard, retry, manageInAppStore, cancelImmediate?, requestGuardian? }` | 아래 표 |
 | `notice` | string \| null | 서버 문구(해지 예약 "M월 D일까지 이용할 수 있고, 이후 결제는 진행되지 않아요.", past_due, Apple 안내). 토스 `expired`·`refunded`는 V-5b 사유별 문구(402 표의 refunded·canceled·payment_failed·ended — 이 화면은 구독 자체를 설명하므로 `trial_ended`는 나오지 않는다). Apple `expired`·`refunded`는 만료 사유가 `payment_failed`(결제 재시도 끝 만료 — `decideExpiredReason`)일 때만 402와 같은 Apple 결제 실패 문구("App Store 결제가 완료되지 않아 Basic 이용이 멈췄어요. 결제 수단을 확인해 주세요.", 2026-11-29 오너 결정), 해지·환불·종료 만료는 null(3A A6 유지) |
 | `noticeCode` | `"card_deleted"` \| `"apple_payment_failed"` \| null(3-2, 생략 가능) | 토스 `active`·`cancel_scheduled`이고 기간 안인데 카드(`cardStatus`)가 `deleted`(토스 `BILLING_DELETED` 웹훅)일 때 `"card_deleted"`. **문구는 웹이 정한다**(오너 O-3) — 서버는 코드만 주고 `notice`는 바꾸지 않는다. 이때도 `actions.changeCard`는 true다(오너 결정 B2). `"apple_payment_failed"`(2026-11-29): Apple `expired`·`refunded`이고 만료 사유가 `payment_failed`일 때 — 문구는 `notice`(Apple 결제 실패 문구), 웹은 Apple past_due와 같은 안내(문구 + iPad 설정 경로)로 그린다. 그 밖은 null |
 | `recentPayments` | `PaymentItem[]` | 최근 결제 최신순. 개수는 서버 상수 1건(Figma 8A 실측) |
@@ -326,6 +328,7 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 | `changeCard` | 토스 + 기간 안 + (`active`·`cancel_scheduled`·`past_due`) + env 결제 설정 유효 |
 | `retry` | 토스 `past_due` + 기간 안 + 카드 `active` + 결제 열림(DB·env) |
 | `manageInAppStore` | `provider === "apple"` |
+| `requestGuardian` | (2026-12-20, 선택 필드) Apple + (`active`·`cancel_scheduled`·`past_due`) + 만 19세 미만 결제 정책 열림. 웹은 true일 때만 "보호자 동의 요청하기"를 그린다(생략 = false) |
 
 오류: 401만(조회 실패는 `500 internal_error`).
 
@@ -426,7 +429,7 @@ Phase 2의 incomplete 재결제에 더해 **토스 `past_due` 구독도 재결�
 - 주문은 `kind = retry`, 기간 `[current_period_end, 다음 period_end)`, orderId는 무작위(`pq_r_…`). 저장된 카드로 청구한다 — 카드를 바꾸려면 카드 변경이 먼저다.
 - 성공하면 기준일을 유지한 채 원래 기간에 이어서 `active`로 돌아간다. 실패하면 `payment_failed`이고 `past_due`가 유지된다.
 - 같은 기간의 실패한 갱신 주문과 `period_start`가 같아도 주문을 만들 수 있다(G2: 실패·중복 주문은 고유 인덱스에서 빠진다).
-- 추가 오류: `409 period_ended`(기간 종료 → 새로 신청), `409 conflict`(등록된 카드 없음, 구독 상태가 바뀜), `403 guardian_consent_required`.
+- 추가 오류: `409 period_ended`(기간 종료 → 새로 신청), `409 conflict`(등록된 카드 없음, 구독 상태가 바뀜), `403 guardian_consent_required`(만 19세 미만 정책 닫힘이면 `details.reason: "guardian_verification_unavailable"`, 2026-12-20 — 청구 없음).
 - Apple 구독의 `retry`·진행 중 주문이 있는 경우는 Phase 2 규칙대로다.
 
 ### 정기 작업 — `POST /internal/billing/tick`·`run-renewals`·`reconcile`
@@ -588,6 +591,7 @@ iOS 앱(StoreKit 2)이 쓰는 서버 API와 App Store Server Notifications V2 �
 | 409 | `conflict` | 토스 incomplete + 진행 중 주문(pending·unknown) |
 | 409 | `already_subscribed` | 진행 중 Apple 구독 |
 | 409 | `age_declaration_required` | 연령 미신고 |
+| 403 | `guardian_consent_required` + `details.reason: "guardian_verification_unavailable"` | (2026-12-20) 만 19세 미만이고 정책 닫힘 — 승인 동의가 있어도(`purchase-start`도 같다) |
 | 403 | `guardian_consent_required` | 만 19세 미만이고 같은 조건(플랜·금액·주기)의 승인 동의 없음(Q23 기본안: App Store 가격 = 27,000원) |
 
 ### POST `/api/billing/apple/purchase-start`

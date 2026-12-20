@@ -102,12 +102,29 @@ describe("SubscriptionRequiredModal", () => {
     expect(onDismiss).toHaveBeenCalledTimes(2);
   });
 
+  it("만 19세 미만 결제 불가(guardian_verification_unavailable): CTA·InfoRows 없는 닫힘 형태, 이동하지 않는다", async () => {
+    vi.mocked(fetchCheckoutPreview).mockResolvedValue({
+      ...OPEN_PREVIEW,
+      blocker: "guardian_verification_unavailable",
+      ageDeclaration: "minor_under_19",
+    });
+    renderModal();
+
+    await screen.findByRole("dialog", { name: "Basic 구독이 필요해요" });
+    expect(screen.queryByRole("button", { name: CTA })).not.toBeInTheDocument();
+    expect(screen.queryByText("플랜")).not.toBeInTheDocument();
+    expect(screen.getByText(/지금까지의 풀이 기록은 계속 볼 수 있어요/)).toBeInTheDocument();
+    expect(screen.queryByText("구독 신청 화면")).not.toBeInTheDocument();
+    expect(screen.getByText(/만 19세 미만은 보호자 본인확인 절차가 준비되면/)).toBeInTheDocument();
+  });
+
   it("미리보기 오류: 닫힘 형태", async () => {
     vi.mocked(fetchCheckoutPreview).mockRejectedValue(new Error("boom"));
     renderModal();
 
     await screen.findByRole("dialog", { name: "Basic 구독이 필요해요" });
     expect(screen.queryByRole("button", { name: CTA })).not.toBeInTheDocument();
+    expect(screen.queryByText(/만 19세 미만은 보호자 본인확인 절차가 준비되면/)).not.toBeInTheDocument();
   });
 
   it("미리보기 대기: 3초 전에는 아무것도 없고, 3초가 지나면 닫힘 형태 — 늦게 온 열림 응답으로 바뀌지 않는다", async () => {

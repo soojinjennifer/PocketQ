@@ -632,6 +632,11 @@ export type GuardianConsentStatus = "none" | "pending" | "approved" | "declined"
 export type CheckoutBlocker =
   | "age_declaration_required"
   | "guardian_consent_required"
+  /**
+   * 만 19세 미만인데 보호자 본인확인 절차가 아직 없어 결제를 시작할 수 없다(약관 v1.2 제6조의8 제2항, 2026-12-20).
+   * 승인된 보호자 동의가 있어도 이 값이 온다. 화면은 보호자 동의 요청 폼을 열지 않고 안내만 한다.
+   */
+  | "guardian_verification_unavailable"
   | "guardian_pending"
   | "other_provider"
   | "already_subscribed"
@@ -888,6 +893,11 @@ export interface SubscriptionActions {
    * `USER_IMMEDIATE_REFUND_ENABLED`가 꺼져 있으면 false(또는 생략 — 구 서버) → 웹은 선택지를 그리지 않는다.
    */
   cancelImmediate?: boolean;
+  /**
+   * 보호자 동의 요청(`POST /api/billing/guardian-consents`)을 보낼 수 있는지(미성년 Apple 구독자 안내의 "보호자 동의 요청하기").
+   * 보호자 본인확인 절차 전(약관 v1.2 제6조의8 제2항, 2026-12-20)에는 false. 생략(구 서버)도 false로 본다.
+   */
+  requestGuardian?: boolean;
 }
 
 /** `GET /api/billing/subscription` — 구독 관리 화면(8A/8B/8D) 데이터. 구독 이력이 없으면 provider·status가 null. */

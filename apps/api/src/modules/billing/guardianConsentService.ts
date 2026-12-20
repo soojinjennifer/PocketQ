@@ -18,6 +18,7 @@ import { PLAN_ID } from "./checkoutService";
 import { kstDayNumber } from "./kstTime";
 import { maskEmail, maskName, normalizeNameForCompare } from "./maskers";
 import { billingAlert } from "./opsAlert";
+import type { MinorPaymentPolicy } from "./minorPaymentPolicy";
 import { createSecretBox, guardianContactAad } from "./secretBox";
 import { generateLinkToken, isLinkTokenShape, sha256Hex } from "./tokens";
 
@@ -54,6 +55,11 @@ export interface GuardianConsentServiceDeps {
   clock: () => Date;
   /** 정책 2026-12 P1b: 보호자 결정·철회의 `consent_events` 기록(12/30부터). 생략하면 남기지 않는다. */
   consentEvents?: BillingConsentRecorder;
+  /**
+   * 만 19세 미만 Basic 결제 열림 정책(약관 v1.2 제6조의8 제2항). 닫혀 있으면 학생의 보호자 동의 요청(POST)을 받지 않는다 —
+   * 본인확인 없이 받은 동의로는 결제를 열 수 없기 때문이다. 보호자 공개 링크(조회·결정)·철회는 그대로 둔다.
+   */
+  minorPayment: MinorPaymentPolicy;
 }
 
 export interface GuardianConsentService {
@@ -85,7 +91,7 @@ function alertMailFailure(error: unknown, step: string): void {
 const TOKEN_INVALID = () => new AppError("guardian_token_invalid", "링크를 찾을 수 없어요.", 404);
 const TOKEN_EXPIRED = () => new AppError("guardian_token_expired", "링크가 만료됐어요. 학생에게 동의 요청을 다시 보내 달라고 해 주세요.", 410);
 
-export function createGuardianConsentService({ repo, guardianRepo, notifier, clock, consentEvents = NOOP_BILLING_CONSENT_RECORDER }: GuardianConsentServiceDeps): GuardianConsentService {
+export function createGuardianConsentService({ repo, guardianRepo, notifier, clock, consentEvents = NOOP_BILLING_CONSENT_RECORDER, minorPayment }: GuardianConsentServiceDeps): GuardianConsentService {
   async function requirePlan(): Promise<PlanRecord> {
     const plan = await repo.getPlan(PLAN_ID);
     if (!plan?.isActive) throw new AppError("billing_unavailable", "지금은 구독을 신청할 수 없어요.", 403);
@@ -115,6 +121,8 @@ export function createGuardianConsentService({ repo, guardianRepo, notifier, clo
       if (profile?.ageDeclaration !== "minor_under_19") {
         throw new AppError("age_declaration_required", "보호자 동의는 만 19세 미만으로 신고한 경우에만 요청할 수 있어요.", 409);
       }
+      // 발송기 503·승인 동의 조기 반환보다 먼저 막는다(동의가 이미 있어도 결제는 열리지 않는다).
+      minorPayment.assertMinorPaymentOpen(profile.ageDeclaration);
       const plan = await requirePlan();
       const approved = await guardianRepo.findApproved(user.id, { planId: plan.id, amount: plan.amount, interval: plan.interval });
       if (approved) {

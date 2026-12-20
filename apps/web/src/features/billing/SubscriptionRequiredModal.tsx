@@ -15,6 +15,8 @@ export const SUBSCRIPTION_PREVIEW_WAIT_MS = 3000;
 const SUBTITLE = "Basic으로 학습을 이어가세요.";
 const FOOTER_NOTICE =
   "지금까지의 풀이 기록은 계속 볼 수 있어요. 새 AI 풀이와 후속 질문은 구독 후 이용할 수 있어요.";
+/** 만 19세 미만 결제 불가(보호자 본인확인 전) 때 하단 안내에 덧붙이는 이유 — 구독 신청 화면 안내(`SubscribeStatusNotice` minorUnavailable)와 같은 뜻. */
+const MINOR_UNAVAILABLE_NOTICE = "만 19세 미만은 보호자 본인확인 절차가 준비되면 보호자 동의를 받아 결제할 수 있어요.";
 
 /** 한 번 정해진 형태는 바꾸지 않는다 — 3초 뒤 늦게 도착한 미리보기로 카드가 갑자기 커지지 않게 한다. */
 type SettledView =
@@ -24,7 +26,7 @@ type SettledView =
       /** 연령 미신고(`blocker === "age_declaration_required"`)면 CTA가 이동 대신 연령 확인 팝업을 연다. */
       needsAge: boolean;
     }
-  | { kind: "closed" };
+  | { kind: "closed"; minorUnavailable: boolean };
 
 type ModalStep = "paywall" | "age";
 
@@ -41,7 +43,8 @@ interface SubscriptionRequiredModalProps {
  *   `/billing/subscribe`(오류 상태를 지우지 않고 이동한다 — 지우면 `/solve/landscape` 가드가 먼저 `/camera`로 보낸다).
  *   연령 미신고(`blocker === "age_declaration_required"`)면 이동하지 않고 같은 자리에 연령 확인 팝업(`AgeDeclarationDialog`,
  *   Figma `517:1208`)을 띄운다. 저장 뒤 이동은 그 팝업이 한다. 그 밖의 blocker(보호자·이미 구독 등)는 바로 이동한다.
- * - 결제 닫힘·미리보기 오류·약 3초 안에 응답 없음: CTA·InfoRows 없이 X로만 닫는다.
+ * - 결제 닫힘·미리보기 오류·약 3초 안에 응답 없음·만 19세 미만 결제 불가(`guardian_verification_unavailable`):
+ *   CTA·InfoRows 없이 X로만 닫는다.
  * - 미리보기를 기다리는 동안(최대 `SUBSCRIPTION_PREVIEW_WAIT_MS`)은 아무것도 그리지 않는다.
  *
  * 접근성은 `PanelDialog`(dialog·aria-modal·제목 연결, 처음 포커스 X, Escape 닫기, 배경 클릭 무시)를 따른다.
@@ -57,19 +60,23 @@ export function SubscriptionRequiredModal({ onDismiss }: SubscriptionRequiredMod
   // 미리보기가 기다리는 시간 안에 도착하면 그 결과로 형태를 정한다(렌더 중 state 조정 패턴).
   if (settled === null && state.kind !== "loading") {
     setSettled(
-      state.kind === "ready" && state.preview.available
+      // 만 19세 미만 결제 불가(보호자 본인확인 전, 2026-12-20)는 결제 닫힘과 같은 CTA 없는 형태 — 신청 화면으로 보내지 않는다.
+      state.kind === "ready" && state.preview.available && state.preview.blocker !== "guardian_verification_unavailable"
         ? {
             kind: "open",
             plan: state.preview.plan,
             needsAge: state.preview.blocker === "age_declaration_required",
           }
-        : { kind: "closed" },
+        : {
+            kind: "closed",
+            minorUnavailable: state.kind === "ready" && state.preview.available && state.preview.blocker === "guardian_verification_unavailable",
+          },
     );
   }
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setSettled((prev) => prev ?? { kind: "closed" });
+      setSettled((prev) => prev ?? { kind: "closed", minorUnavailable: false });
     }, SUBSCRIPTION_PREVIEW_WAIT_MS);
     return () => window.clearTimeout(timer);
   }, []);
@@ -99,6 +106,9 @@ export function SubscriptionRequiredModal({ onDismiss }: SubscriptionRequiredMod
         />
       ) : null}
       <p className={`${FOOTNOTE} break-keep`}>{FOOTER_NOTICE}</p>
+      {settled.kind === "closed" && settled.minorUnavailable ? (
+        <p className={`${FOOTNOTE} break-keep`}>{MINOR_UNAVAILABLE_NOTICE}</p>
+      ) : null}
       {settled.kind === "open" ? (
         <Button variant="primary" onClick={handleStart}>
           월 {formatWon(settled.plan.amount)}원으로 시작하기

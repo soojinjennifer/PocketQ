@@ -54,6 +54,7 @@ export function SubscribePage() {
       {view === "error" ||
       view === "unavailable" ||
       view === "freeAccessActive" ||
+      view === "minorUnavailable" ||
       view === "otherProvider" ||
       view === "alreadySubscribed" ? (
         <SubscribeStatusNotice kind={view} onRetry={flow.refresh} otherProvider={preview?.otherProvider ?? null} />

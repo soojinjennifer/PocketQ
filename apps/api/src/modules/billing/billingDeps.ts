@@ -49,6 +49,8 @@ import {
 import { createCheckoutService, type CheckoutService } from "./checkoutService";
 import { entitlementService, type EntitlementService } from "./getEntitlement";
 import { createGuardianConsentService, type GuardianConsentService } from "./guardianConsentService";
+import { CLOSED_MINOR_PAYMENT_POLICY, createMinorPaymentPolicy, type MinorPaymentPolicy } from "./minorPaymentPolicy";
+import { createIdentityVerificationService } from "../../infrastructure/identity/identityVerificationService";
 
 /** 결제 Phase 3 관리자·내부 작업 인증 설정. 값이 비면 닫힘(계획 §7.3). */
 export interface BillingOpsAccess {
@@ -136,6 +138,11 @@ export interface BillingPhase2Parts {
   basicRefundRepo?: BasicRefundRepository;
   /** 정책 2026-12 P1b: 결제·Apple·보호자 동의의 `consent_events` 기록 저장소. 생략하면 기록하지 않는다(운영 기본 구성은 Supabase). */
   consentRepo?: Pick<ConsentRepository, "insertEvents">;
+  /**
+   * 만 19세 미만 Basic 결제 열림 정책(약관 v1.2 제6조의8 제2항, 2026-12-20). 생략하면 닫힘 — 운영 기본 구성은
+   * 본인확인 서비스로 만든 정책(지금은 `GUARDIAN_IDENTITY_FLOW_READY = false`라 항상 닫힘)을 넘긴다.
+   */
+  minorPayment?: MinorPaymentPolicy;
 }
 
 export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase2Deps {
@@ -143,6 +150,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   // 알림 억제·집계 시계를 앱 시계에 맞춘다(3-2 §5).
   setBillingAlertClock(() => clock().getTime());
   const consentEvents = createBillingConsentRecorder(parts.consentRepo, clock);
+  const minorPayment = parts.minorPayment ?? CLOSED_MINOR_PAYMENT_POLICY;
   const loadSettings = parts.loadSettings ?? (() => repo.getCheckoutSettings());
   const availability = createCheckoutAvailability({
     config,
@@ -182,7 +190,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   });
   const apple: AppleBillingDeps = {
     config: appleParts.config,
-    eligibility: createAppleEligibilityService({ config: appleParts.config, appleRepo: appleParts.repo, repo, guardianRepo, expiry, loadSettings, clock, consentEvents }),
+    eligibility: createAppleEligibilityService({ config: appleParts.config, appleRepo: appleParts.repo, repo, guardianRepo, expiry, loadSettings, clock, consentEvents, minorPayment }),
     transactions: createAppleTransactionService({
       config: appleParts.config,
       clientsFactory: appleParts.clientsFactory,
@@ -228,7 +236,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   return {
     availability,
     entitlement,
-    management: createSubscriptionManagementService({ repo, ops, guardianRepo, history, expiry, renewal, availability, config, clock, immediateRefundEnabled }),
+    management: createSubscriptionManagementService({ repo, ops, guardianRepo, history, expiry, renewal, availability, config, clock, immediateRefundEnabled, minorPayment }),
     cardChange: createCardChangeService({ repo, ops, expiry, tossFactory, config, clock, ...(parts.sleep ? { sleep: parts.sleep } : {}) }),
     history,
     jobs: createBillingJobs({
@@ -277,12 +285,13 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
       entitlement,
       tossFactory,
       clock,
+      minorPayment,
       ...(parts.sleep ? { sleep: parts.sleep } : {}),
       ...(parts.confirmWaitMs !== undefined ? { confirmWaitMs: parts.confirmWaitMs } : {}),
       ...(parts.confirmPollMs !== undefined ? { confirmPollMs: parts.confirmPollMs } : {}),
     }),
     ageDeclaration: createAgeDeclarationService({ repo, clock }),
-    guardian: createGuardianConsentService({ repo, guardianRepo, notifier, clock, consentEvents }),
+    guardian: createGuardianConsentService({ repo, guardianRepo, notifier, clock, consentEvents, minorPayment }),
   };
 }
 
@@ -368,6 +377,8 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
     tossFactory: createLazyTossClientFactory(),
     entitlement: entitlementService,
     consentRepo: createConsentRepository(),
+    // 약관 v1.2 제6조의8 제2항: 보호자 본인확인 절차가 준비될 때까지 만 19세 미만 Basic 결제는 닫힌다(minorPaymentPolicy).
+    minorPayment: createMinorPaymentPolicy(createIdentityVerificationService()),
     clock: () => new Date(),
     loadSettings: () => (isBillingCheckoutDatabaseActive() ? repo.getCheckoutSettings() : Promise.resolve(null)),
     apple: {

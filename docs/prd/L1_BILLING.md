@@ -311,7 +311,7 @@ free_access_end   = max(trial_end, open_promo_end)
 
 **결정:** 결제는 학생 계정에서 학생이 진행하고, 만 19세 미만이면 결제 전에 보호자가 결제 조건에 동의해야 한다. 약관 제6조(`apps/web/public/terms.html:62`)의 "만 19세 미만은 법정대리인의 명시적인 동의" 약속을 이행하는 절차다.
 
-**(2026-12-20, L0 2026-12-19 ④·POLICY §9)** 보호자 본인확인 절차(휴대폰 본인확인, 서버 env `IDENTITY_VERIFICATION_ENABLED`)를 제공하기 전에는 **Basic·충전 모두** 만 19세 미만은 결제할 수 없다(약관 제6조의8 제2항). 아래 흐름은 본인확인 연동 뒤에 연다. 메모: 현재 코드는 Basic 미성년을 이메일 보호자 동의만으로 연다(`checkoutService.ts`) — 코드 정정 필요, 별도 작업.
+**(2026-12-20, L0 2026-12-19 ④·POLICY §9)** 보호자 본인확인 절차(휴대폰 본인확인, 서버 env `IDENTITY_VERIFICATION_ENABLED`)를 제공하기 전에는 **Basic·충전 모두** 만 19세 미만은 결제할 수 없다(약관 제6조의8 제2항). 아래 흐름은 본인확인 연동 뒤에 연다. ~~메모: 현재 코드는 Basic 미성년을 이메일 보호자 동의만으로 연다(`checkoutService.ts`) — 코드 정정 필요, 별도 작업.~~ **2026-12-20 반영(`apps/api/src/modules/billing/minorPaymentPolicy.ts`):** 열림 조건 = 본인확인 서비스 사용 가능 **그리고** 코드 상수 `GUARDIAN_IDENTITY_FLOW_READY`(지금 `false` — 보호자 동의 흐름이 본인확인을 부르지 않으므로 env만으로 열 수 없다. 연결할 때 env `MINOR_BASIC_PURCHASE_ENABLED`로 바꾸고, 충전 `MINOR_CREDIT_PURCHASE_ENABLED`도 같은 헬퍼로 판정한다). 닫혀 있으면 미성년은 승인 동의가 있어도 `checkout-preview` blocker `guardian_verification_unavailable`, `checkout/start`·`confirm`·`retry`(incomplete·past_due)·보호자 동의 요청 POST·Apple 구매 자격이 `403 guardian_consent_required` + `details.reason = "guardian_verification_unavailable"`. 보호자 공개 링크(조회·결정·철회)·카드 변경·정기 갱신·해지 취소(SQL RPC)는 바꾸지 않았다. 웹은 연령 단계 안내를 "만 19세 미만은 지금 결제할 수 없어요"로 바꾸고, 미성년에게 보호자 입력 대신 결제 불가 안내를 보여 준다.
 
 **흐름**
 
@@ -1218,6 +1218,7 @@ iOS 앱                        수풀잉 서버                            Apple
 - 결제사 관련 오류 코드(2026-11-23 추가): `subscription_exists_other_provider`(409, 다른 결제사로 진행 중인 구독이 있음), `managed_by_app_store`(409, Apple 구독은 App Store에서 관리), `apple_transaction_invalid`(400, 서명·번들·상품 검증 실패), `apple_transaction_owned_by_other_user`(409), `apple_iap_disabled`(403, Apple 결제 개시 전).
 - 구독 관리 오류 코드(결제 Phase 3 추가): `subscription_not_found`(404, 관리할 토스 구독 없음), `not_cancellable`(409, incomplete·expired·refunded·기간 종료), `cancel_not_scheduled`(409), `cancel_not_undoable`(409, 관리자 해지 예약 — Phase 3-3), `period_ended`(409, 이용 기간 종료 — 해지 취소·카드 변경·재결제), `order_not_found`(404, 관리자 환불), `refund_exceeds_amount`(409), `refund_in_progress`(409), `admin_unauthorized`(401 토큰·설정 / 403 허용 목록), `internal_unavailable`(503, `CRON_SECRET` 미설정). `managed_by_app_store`는 Apple 구독의 해지·해지 취소·카드 변경에 적용한다.
 - 웹훅 오류 코드(3-2 추가): `webhook_unavailable`(503, 웹훅 서명 키 미설정), `webhook_signature_invalid`(401).
+- 만 19세 미만 결제 정책(2026-12-20, §4.5, 약관 v1.2 제6조의8 제2항): 새 코드 없이 `403 guardian_consent_required` + `details.reason = "guardian_verification_unavailable"`(Basic 토스 start·confirm·retry, 보호자 동의 요청 POST, Apple 구매 자격·구매 시작). `checkout-preview`는 `blocker = "guardian_verification_unavailable"`, 구독 조회 `actions.requestGuardian`은 false.
 - 토스 결제 엔드포인트(`checkout/start`·`checkout/confirm`·`retry`)도 Apple 구독이 진행 중이면 `409 subscription_exists_other_provider`를 반환한다.
 - 선불 충전 규칙(2026-12-16)
   - `GET /api/billing/status`는 `credit` 판정과 `expiredReason`을 준다. 잔액·충전권은 `GET /api/billing/credits`가 준다(C1, `docs/API_SPEC.md`). 402 응답은 `{ error: { code: "subscription_required", message, details: { reason: "credits_exhausted" } } }` 형식이다(크레딧 계정이 있을 때만 `reason`).
