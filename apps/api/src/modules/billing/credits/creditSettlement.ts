@@ -2,13 +2,15 @@ import type { CreditOrderRecord, CreditOrderRepository } from "../../../infrastr
 import { isTossPaymentNotFound, sumDoneCancels, type TossPayment } from "../../../infrastructure/payments/toss/tossClient";
 import type { TossPaymentClient } from "../../../infrastructure/payments/toss/tossPaymentClient";
 import { billingAlert } from "../opsAlert";
+import { autoRemainderIdempotencyKey, type CreditAutoRemainder } from "./creditAutoRemainder";
 
 /**
  * 충전 주문 결과 반영(C2). confirm·tick·웹훅·일일 대조가 같은 경로를 쓴다 — 지급은 RPC `credit_order_apply_paid` 한 번(멱등)뿐이다.
  *
  * - **지급은 토스 status가 `DONE`일 때만**(orderId·금액이 주문과 같을 때). 지급 전인 주문이 토스에서 이미 `CANCELED`·`PARTIAL_CANCELED`면
  *   돈이 (일부) 돌아간 결제이므로 지급하지 않고 주문을 `failed`(`TOSS_CANCELED_BEFORE_GRANT`)로 닫은 뒤 critical 알림
- *   `credit_canceled_before_grant`(코드 리뷰 HIGH, 2026-12-20 오너 결정 — 취소된 결제에는 크레딧을 주지 않는다). 부분 취소의 남은 금액은 관리자가 판단한다.
+ *   `credit_canceled_before_grant`(코드 리뷰 HIGH, 2026-12-20 오너 결정 — 취소된 결제에는 크레딧을 주지 않는다). 부분 취소(`PARTIAL_CANCELED`)면
+ *   남은 금액을 자동 취소한다(2026-12-20 오너 결정, `creditAutoRemainder.ts`).
  * - 금액이 다르면 지급하지 않고 `amount_mismatch` 알림 — 주문은 그대로 둔다(운영 확인).
  * - ABORTED·EXPIRED는 실패 확정. READY·IN_PROGRESS·WAITING_FOR_DEPOSIT 등은 미확정 — 승인 시작(없으면 생성) 뒤
  *   `CREDIT_NONTERMINAL_CUTOFF_MS`(24시간, 2026-12-20 오너 결정)가 지나도 그대로면 `failed`(`TOSS_NONTERMINAL_TIMEOUT`) + 알림 `credit_order_stuck`.
@@ -58,8 +60,11 @@ export interface CreditSettlement {
   readonly mode: "test" | "live" | null;
   /** 주문 모드가 지금 키 모드와 같은지. 다르면(alert가 false가 아니면) 알림을 내고 false. */
   modeMatches(order: CreditOrderRecord, step: string, alert?: boolean): boolean;
-  /** 토스 Payment 한 건으로 주문을 정리한다. */
-  applyPayment(order: CreditOrderRecord, payment: TossPayment): Promise<CreditSettleResult>;
+  /**
+   * 토스 Payment 한 건으로 주문을 정리한다. toss가 있으면 지급 전 일부 취소 결제의 남은 금액 자동 취소도 바로 보낸다
+   * (없으면 기록만 — tick이 보낸다).
+   */
+  applyPayment(order: CreditOrderRecord, payment: TossPayment, toss?: TossPaymentClient | null): Promise<CreditSettleResult>;
   /** orderId로 조회해 정리한다(다시 승인하지 않는다). 모드가 다르면 조회하지 않는다. */
   lookup(toss: TossPaymentClient, order: CreditOrderRecord): Promise<CreditSettleResult>;
   /** 토스 취소 금액과 우리 환불 기록을 맞춘다(웹훅·일일 대조). 맞췄거나 할 일이 없으면 true, 불일치(알림)면 false. */
@@ -71,9 +76,11 @@ export interface CreditSettlementDeps {
   clock: () => Date;
   /** 지금 일반결제 키 모드. 기본 null(키 없음). */
   mode?: "test" | "live" | null;
+  /** 지급 전 일부 취소 결제의 남은 금액 자동 취소(2026-12-20 오너 결정). 없으면 알림만. */
+  autoRemainder?: CreditAutoRemainder;
 }
 
-export function createCreditSettlement({ orders, clock, mode = null }: CreditSettlementDeps): CreditSettlement {
+export function createCreditSettlement({ orders, clock, mode = null, autoRemainder }: CreditSettlementDeps): CreditSettlement {
   async function fail(order: CreditOrderRecord, code: string, message: string): Promise<CreditSettleResult> {
     const marked = await orders.markFailed(order.orderId, code, message, ["pending", "confirming", "unknown"]);
     if (marked.outcome === "not_found") return { type: "unresolved", order };
@@ -100,7 +107,37 @@ export function createCreditSettlement({ orders, clock, mode = null }: CreditSet
     return false;
   }
 
-  async function applyPayment(order: CreditOrderRecord, payment: TossPayment): Promise<CreditSettleResult> {
+  /**
+   * 지급 전 주문이 토스에서 CANCELED·PARTIAL_CANCELED — 모든 감지 경로(confirm·tick·웹훅·일일 대조)가 여기로 온다. 크레딧은 주지 않는다.
+   * 처음 감지면 failed(`TOSS_CANCELED_BEFORE_GRANT`) + critical 알림. 남은 금액이 있으면(PARTIAL_CANCELED) 자동 취소(2026-12-20 오너 결정),
+   * 이미 닫힌 주문이면 알림 없이 자동 취소 기록만 이어 본다(우리 취소가 반영되면 웹훅이 다시 오므로).
+   */
+  async function canceledBeforeGrant(order: CreditOrderRecord, payment: TossPayment, toss: TossPaymentClient | null): Promise<CreditSettleResult> {
+    const partial = payment.status === "PARTIAL_CANCELED";
+    const open = order.status === "pending" || order.status === "confirming" || order.status === "unknown";
+    let result: CreditSettleResult;
+    let firstDetection: boolean;
+    if (open) {
+      result = await fail(order, "TOSS_CANCELED_BEFORE_GRANT", CREDIT_PAYMENT_FAILED_MESSAGE);
+      firstDetection = true;
+    } else {
+      // 이미 닫힌(failed·expired) 주문: 처음 보는 건 "부분 취소인데 자동 취소 기록이 아직 없음"뿐이다. 전액 취소된 닫힌 주문은
+      // 돌려줄 것도 지급할 것도 없어 알리지 않는다 — 일일 대조가 같은 주문을 날마다 다시 알리지 않게(2026-12-20 리뷰).
+      result = { type: "failed", order, failure: { code: order.failureCode ?? "TOSS_CANCELED_BEFORE_GRANT", message: order.failureMessage ?? CREDIT_PAYMENT_FAILED_MESSAGE } };
+      firstDetection = partial && autoRemainder !== undefined && (await orders.getRefundByKey(autoRemainderIdempotencyKey(order.orderId))) === null;
+    }
+    if (firstDetection) {
+      billingAlert("credit_canceled_before_grant", {
+        orderId: order.orderId,
+        code: payment.status ?? "unknown",
+        detail: `지급 전 충전 주문이 토스에서 ${payment.status ?? "?"} — 크레딧 지급 안 함(취소 ${sumDoneCancels(payment.cancels)}원)${partial ? ", 남은 금액은 자동 취소" : ""}`,
+      });
+    }
+    if (autoRemainder && result.type !== "paid") await autoRemainder.start(toss, result.order, payment);
+    return result;
+  }
+
+  async function applyPayment(order: CreditOrderRecord, payment: TossPayment, toss: TossPaymentClient | null = null): Promise<CreditSettleResult> {
     if (payment.orderId !== null && payment.orderId !== order.orderId) {
       billingAlert("amount_mismatch", { orderId: order.orderId, code: "order_id_mismatch", detail: "토스 응답의 orderId가 충전 주문과 다름 — 지급하지 않음" });
       return { type: "unresolved", order };
@@ -109,15 +146,7 @@ export function createCreditSettlement({ orders, clock, mode = null }: CreditSet
       if (isPaidLike(order)) return { type: "paid", order };
       return fail(order, payment.failure?.code ?? payment.status, payment.failure?.message ?? CREDIT_PAYMENT_FAILED_MESSAGE);
     }
-    if (payment.status !== null && TOSS_CANCELED_STATUSES.has(payment.status) && !isPaidLike(order)) {
-      // 지급 전에 이미 (일부) 취소된 결제: 지급하지 않는다. 즉시 critical 알림 — 남은 금액을 지급할지·고객 안내는 관리자가 판단.
-      billingAlert("credit_canceled_before_grant", {
-        orderId: order.orderId,
-        code: payment.status,
-        detail: `지급 전 충전 주문이 토스에서 ${payment.status} — 크레딧 지급 안 함(취소 ${sumDoneCancels(payment.cancels)}원), 관리자 확인`,
-      });
-      return fail(order, "TOSS_CANCELED_BEFORE_GRANT", CREDIT_PAYMENT_FAILED_MESSAGE);
-    }
+    if (payment.status !== null && TOSS_CANCELED_STATUSES.has(payment.status) && !isPaidLike(order)) return canceledBeforeGrant(order, payment, toss);
     if (payment.status !== "DONE") {
       if (isPaidLike(order)) return { type: "paid", order };
       const since = (order.confirmStartedAt ?? order.createdAt).getTime();
@@ -153,6 +182,18 @@ export function createCreditSettlement({ orders, clock, mode = null }: CreditSet
       case "amount_mismatch":
         billingAlert("amount_mismatch", { orderId: order.orderId, code: "credit_amount" });
         return { type: "unresolved", order: applied.order };
+      case "canceled_before_grant":
+        // confirm이 DONE을 들고 있는 사이 웹훅·tick이 지급 전 취소로 닫았다 — 지급하지 않는다(늦은 DONE은 이 주문에 한 번뿐).
+        billingAlert("credit_canceled_before_grant", {
+          orderId: order.orderId,
+          code: "late_done",
+          detail: "지급 전 취소로 닫힌 충전 주문에 늦은 DONE 응답 — 크레딧 지급 안 함(남은 금액은 자동 취소 경로가 처리)",
+        });
+        return {
+          type: "failed",
+          order: applied.order,
+          failure: { code: "TOSS_CANCELED_BEFORE_GRANT", message: applied.order.failureMessage ?? CREDIT_PAYMENT_FAILED_MESSAGE },
+        };
       case "user_missing":
         billingAlert("paid_unapplied", { orderId: order.orderId, code: "user_missing", detail: "탈퇴 회원의 충전 주문이 승인됨 — 크레딧 지급 불가, 환불 처리 필요" });
         return { type: "unresolved", order: applied.order };
@@ -195,7 +236,7 @@ export function createCreditSettlement({ orders, clock, mode = null }: CreditSet
         }
         return fail(order, "NOT_FOUND_PAYMENT", CREDIT_PAYMENT_FAILED_MESSAGE);
       }
-      return applyPayment(order, payment);
+      return applyPayment(order, payment, toss);
     },
 
     async syncCancels(order, payment) {

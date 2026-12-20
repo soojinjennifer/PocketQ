@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CreditOrderStatus } from "shared-types";
 import type {
   ApplyPaidInput,
+  AutoRemainderRequestResult,
   ApplyPaidResult,
   CreateCreditOrderInput,
   CreateCreditOrderResult,
@@ -186,6 +187,10 @@ export class FakeCreditStore extends FakeCreditRepository implements CreditOrder
       const order = this.find(input.orderId);
       if (!order) return { outcome: "not_found" };
       if (PAID_LIKE.includes(order.status)) return { outcome: "duplicate", order: { ...order } };
+      // SQL과 같다: 지급 전 취소가 확인된 주문은 늦게 온 DONE으로도 지급하지 않는다.
+      if (order.failureCode === "TOSS_CANCELED_BEFORE_GRANT" || this.refunds.some((r) => r.creditOrderId === order.id && r.kind === "auto_remainder")) {
+        return { outcome: "canceled_before_grant", order: { ...order } };
+      }
       if (input.totalAmount !== order.amount) return { outcome: "amount_mismatch", order: { ...order } };
       if (!order.userId) return { outcome: "user_missing", order: { ...order } };
       const previousStatus = order.status;
@@ -365,6 +370,47 @@ export class FakeCreditStore extends FakeCreditRepository implements CreditOrder
     });
   }
 
+  /** SQL `credit_auto_remainder_request`와 같다: 주문 잠금(사용자 큐) 안에서 키 `cra_{orderId}` 1건, 보내기 전(requested)만 금액 갱신. */
+  async requestAutoRemainder(orderId: string, amount: number, reason: string): Promise<AutoRemainderRequestResult> {
+    this.enterOrder("requestAutoRemainder");
+    if (amount <= 0 || reason.trim() === "") throw Object.assign(new Error("credit_auto_remainder_request: invalid arguments"), { code: "22023" });
+    const order = this.find(orderId);
+    if (!order) return { outcome: "order_not_found" };
+    return this.withUserLock(order.userId ?? `orphan:${order.id}`, async (): Promise<AutoRemainderRequestResult> => {
+      await this.yieldNow();
+      if (PAID_LIKE.includes(order.status) || order.grantedAt !== null) return { outcome: "order_granted" };
+      if (amount > order.amount) throw Object.assign(new Error("credit_auto_remainder_request: amount exceeds order"), { code: "22023" });
+      const key = `cra_${order.orderId}`;
+      const existing = this.refunds.find((r) => r.idempotencyKey === key);
+      if (existing) {
+        if (existing.status === "requested") existing.refundAmount = amount;
+        return existing.status === "requested" ? { outcome: "requested", refund: { ...existing } } : { outcome: "existing", refund: { ...existing } };
+      }
+      const refund = {
+        id: randomUUID(),
+        creditOrderId: order.id,
+        userId: order.userId,
+        kind: "auto_remainder" as const,
+        refundAmount: amount,
+        reclaimedPaid: 0,
+        reclaimedBonus: 0,
+        status: "requested" as const,
+        idempotencyKey: key,
+        adminUserId: null,
+        reason,
+        requestedAt: this.now(),
+        tossCode: null,
+        resendCount: 0,
+        lastResentAt: null,
+        createdAt: this.now(),
+        doneAt: null,
+        allocations: [],
+      };
+      this.refunds.push(refund);
+      return { outcome: "requested", refund: { ...refund } };
+    });
+  }
+
   async applyRefund(refundId: string, outcome: RefundApplyOutcome, tossCode: string | null): Promise<RefundApplyResult> {
     this.enterOrder("applyRefund");
     const refund = this.refunds.find((r) => r.id === refundId);
@@ -389,8 +435,10 @@ export class FakeCreditStore extends FakeCreditRepository implements CreditOrder
         if (total > 0) {
           this.ledger.push({ userId: owner, entryType: "refund", delta: 0, paidDelta: 0, bonusDelta: 0, balanceAfter: this.balanceOf(owner), chargeId: null, idempotencyKey: `refund:${refund.id}` });
         }
-        const refunded = order.refundedAmount + refund.refundAmount;
-        this.touch(order, { refundedAmount: refunded, status: refunded >= order.amount ? "canceled" : "partial_canceled" });
+        if (refund.kind !== "auto_remainder") {
+          const refunded = order.refundedAmount + refund.refundAmount;
+          this.touch(order, { refundedAmount: refunded, status: refunded >= order.amount ? "canceled" : "partial_canceled" });
+        }
         refund.status = "done";
         refund.doneAt = this.now();
         refund.tossCode = null;

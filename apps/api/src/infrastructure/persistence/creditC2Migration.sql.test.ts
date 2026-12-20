@@ -37,6 +37,7 @@ const RPCS = [
   "credit_refund_request",
   "credit_refund_apply",
   "credit_reconcile_report",
+  "credit_auto_remainder_request",
 ];
 
 describe("20270206000000_billing_credits_c2.sql", () => {
@@ -149,6 +150,23 @@ describe("20270206000000_billing_credits_c2.sql", () => {
       expect(SQL, name).toMatch(new RegExp(`revoke execute on function public\\.${name}\\([^)]*\\) from public, anon, authenticated;`));
       expect(SQL, name).toMatch(new RegExp(`grant execute on function public\\.${name}\\([^)]*\\) to service_role;`));
     }
+  });
+
+  it("남은 금액 자동 취소: kind auto_remainder, 키 cra_||order_id(주문당 1건), 지급된 주문 거부, 보내기 전만 금액 갱신, 반영 때 주문·원장 불변", () => {
+    expect(SQL).toMatch(/kind in \('withdrawal_7d', 'paid_balance', 'claim', 'apple_refund', 'auto_remainder'\)/);
+    const body = functionBody("credit_auto_remainder_request");
+    expect(body).toMatch(/v_key := 'cra_' \|\| v_order\.order_id/);
+    expect(body).toMatch(/from credit_orders where order_id = p_order_id for update/);
+    expect(body).toContain("'outcome', 'order_granted'");
+    expect(body).toMatch(/if v_refund\.status = 'requested' and v_refund\.refund_amount <> p_amount then/);
+    expect(body).not.toMatch(/credit_ledger/);
+    expect(functionBody("credit_refund_apply")).toMatch(/if v_refund\.kind <> 'auto_remainder' then\s+update credit_orders/);
+    // 재실행 안전: 이미 적용된 테이블의 kind 제약도 바꾼다.
+    expect(SQL).toMatch(/alter table credit_refunds drop constraint if exists credit_refunds_kind_check;\s+alter table credit_refunds add constraint credit_refunds_kind_check\s+check \(kind in \('withdrawal_7d', 'paid_balance', 'claim', 'apple_refund', 'auto_remainder'\)\);/);
+    // 늦은 지급 차단: 지급 전 취소 주문은 apply_paid가 canceled_before_grant(금액 검사·지급보다 앞).
+    const paid = functionBody("credit_order_apply_paid");
+    expect(paid).toMatch(/v_order\.failure_code = 'TOSS_CANCELED_BEFORE_GRANT'\s+or exists \(select 1 from credit_refunds where credit_order_id = v_order\.id and kind = 'auto_remainder'\)/);
+    expect(paid.indexOf("'canceled_before_grant'")).toBeLessThan(paid.indexOf("insert into credit_lots"));
   });
 
   it("guardian scope 변경은 이 파일에 없다(별도 마이그레이션)", () => {

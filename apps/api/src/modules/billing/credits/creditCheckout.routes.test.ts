@@ -972,3 +972,141 @@ describe("코드 리뷰 수정(2026-12-20)", () => {
     expect(h.credits.store.balanceOf(ADULT)).toBe(0);
   });
 });
+
+describe("지급 전 일부 취소 → 남은 금액 자동 취소(2026-12-20 오너 결정)", () => {
+  const tick = async () => (await h.deps.jobs.run("all")).creditOrders;
+
+  /** 토스에 결제를 만들고 1,000원을 먼저 취소해 둔다(지급 전 PARTIAL_CANCELED). */
+  function partiallyCanceled(orderId: string) {
+    const payment = h.credits.toss.approve(orderId, `pk_${orderId}`, 30000);
+    payment.status = "PARTIAL_CANCELED";
+    payment.cancels = [{ transactionKey: "tx-first", cancelAmount: 1000, canceledAt: h.now().toISOString(), cancelStatus: "DONE" }];
+    return payment;
+  }
+
+  function expectAutoRemainderDone(orderId: string, failureCode = "TOSS_CANCELED_BEFORE_GRANT") {
+    expect(h.credits.toss.cancelCalls).toEqual([
+      { paymentKey: `pk_${orderId}`, input: { cancelReason: "결제 일부 취소로 남은 금액 자동 환불", cancelAmount: 29000, idempotencyKey: `cra_${orderId}` } },
+    ]);
+    expect(h.credits.toss.payments.get(orderId)?.status).toBe("CANCELED");
+    expect(h.credits.store.refunds).toHaveLength(1);
+    expect(h.credits.store.refunds[0]).toMatchObject({ kind: "auto_remainder", status: "done", refundAmount: 29000, reclaimedPaid: 0, reclaimedBonus: 0, idempotencyKey: `cra_${orderId}` });
+    expect(h.credits.store.orders[0]).toMatchObject({ status: "failed", failureCode, refundedAmount: 0 });
+    expect(h.credits.store.balanceOf(ADULT)).toBe(0);
+    expect(h.credits.store.ledger).toHaveLength(0);
+    expect(alerts("credit_auto_remainder_done")).toHaveLength(1);
+  }
+
+  it("confirm 경로: 승인 응답 유실 → 조회에 PARTIAL_CANCELED → 지급 0, 남은 29,000원 바로 자동 취소", async () => {
+    const { orderId } = await startOrder();
+    partiallyCanceled(orderId);
+    h.credits.toss.confirmPlan.push({ type: "error", error: new TossNetworkError("timeout", "t") });
+    const res = await confirm(orderId);
+    expect(res.body.outcome).toBe("payment_failed");
+    expectAutoRemainderDone(orderId);
+    expect(alerts("credit_canceled_before_grant")).toHaveLength(1);
+  });
+
+  it("tick 조회 경로: unknown 주문 → 자동 취소, 다음 tick·웹훅(우리 취소 반영 CANCELED)은 알림·전송을 반복하지 않는다", async () => {
+    const { orderId } = await startOrder();
+    h.credits.toss.confirmPlan.push({ type: "error", error: new TossNetworkError("timeout", "t") });
+    h.credits.toss.lookupErrors.push(new TossNetworkError("timeout", "t"));
+    await confirm(orderId);
+    partiallyCanceled(orderId);
+    h.setNow(new Date(h.now().getTime() + 3 * 60_000));
+    await tick();
+    expectAutoRemainderDone(orderId);
+    const raw = JSON.stringify({ eventType: "CANCEL_STATUS_CHANGED", data: { paymentKey: `pk_${orderId}`, orderId, status: "CANCELED", cancels: [{ transactionKey: `cra_${orderId}` }] } });
+    const { signature, time } = signTossWebhook(raw, TEST_PAYMENT_WEBHOOK_SECRET, { time: String(Math.floor(h.now().getTime() / 1000)) });
+    await request(h.app).post("/api/billing/credits/webhook").set("Content-Type", "application/json").set("tosspayments-webhook-signature", signature).set("tosspayments-webhook-transmission-time", time).send(raw);
+    h.setNow(new Date(h.now().getTime() + 10 * 60_000));
+    await tick();
+    expect(h.credits.toss.cancelCalls).toHaveLength(1);
+    expect(alerts("credit_canceled_before_grant")).toHaveLength(1);
+  });
+
+  it("웹훅 경로: 기록만 하고(5초 예산) tick이 보낸다", async () => {
+    const { orderId } = await startOrder();
+    partiallyCanceled(orderId);
+    const raw = JSON.stringify({ eventType: "PAYMENT_STATUS_CHANGED", data: { paymentKey: `pk_${orderId}`, orderId, status: "PARTIAL_CANCELED" } });
+    const { signature, time } = signTossWebhook(raw, TEST_PAYMENT_WEBHOOK_SECRET, { time: String(Math.floor(h.now().getTime() / 1000)) });
+    await request(h.app).post("/api/billing/credits/webhook").set("Content-Type", "application/json").set("tosspayments-webhook-signature", signature).set("tosspayments-webhook-transmission-time", time).send(raw);
+    expect(h.credits.toss.cancelCalls).toHaveLength(0);
+    expect(h.credits.store.refunds[0]).toMatchObject({ kind: "auto_remainder", status: "requested", refundAmount: 29000 });
+    h.setNow(new Date(h.now().getTime() + 3 * 60_000));
+    await tick();
+    expectAutoRemainderDone(orderId);
+  });
+
+  it("일일 대조 경로: 닫힌(failed) 주문이 토스에서 PARTIAL_CANCELED → 자동 취소", async () => {
+    const { orderId } = await startOrder();
+    await h.credits.store.markFailed(orderId, "PAY_PROCESS_CANCELED", "x", ["pending"]);
+    partiallyCanceled(orderId);
+    h.credits.toss.transactions = [{ transactionKey: "tx1", paymentKey: `pk_${orderId}`, orderId, status: "PARTIAL_CANCELED", transactionAt: h.now().toISOString(), amount: 30000, method: "카드" }];
+    h.setNow(kst("2027-01-11T05:10"));
+    await tick();
+    expectAutoRemainderDone(orderId, "PAY_PROCESS_CANCELED"); // 이미 닫힌 주문의 실패 사유는 바꾸지 않는다
+  });
+
+  it("늦은 지급 경합: confirm이 DONE을 기다리는 사이 웹훅이 PARTIAL_CANCELED로 닫음 → 늦은 DONE으로도 지급 0, critical(late_done) 1회", async () => {
+    const { orderId } = await startOrder();
+    let release: () => void = () => undefined;
+    h.credits.toss.confirmPlan.push({ type: "hang", release: new Promise<void>((r) => (release = r)) });
+    const pending = confirm(orderId);
+    for (let i = 0; i < 20 && h.credits.store.orders[0]?.status !== "confirming"; i += 1) await new Promise((r) => setTimeout(r, 5));
+    partiallyCanceled(orderId);
+    const raw = JSON.stringify({ eventType: "PAYMENT_STATUS_CHANGED", data: { paymentKey: `pk_${orderId}`, orderId, status: "PARTIAL_CANCELED" } });
+    const { signature, time } = signTossWebhook(raw, TEST_PAYMENT_WEBHOOK_SECRET, { time: String(Math.floor(h.now().getTime() / 1000)) });
+    await request(h.app).post("/api/billing/credits/webhook").set("Content-Type", "application/json").set("tosspayments-webhook-signature", signature).set("tosspayments-webhook-transmission-time", time).send(raw);
+    expect(h.credits.store.orders[0]).toMatchObject({ status: "failed", failureCode: "TOSS_CANCELED_BEFORE_GRANT" });
+    release();
+    const res = await pending;
+    expect(res.body.outcome).toBe("payment_failed");
+    expect(h.credits.store.balanceOf(ADULT)).toBe(0);
+    expect(h.credits.store.ledger.filter((e) => e.entryType === "grant")).toHaveLength(0);
+    expect(h.credits.store.orders[0]?.status).toBe("failed");
+    expect(alerts("credit_canceled_before_grant").filter((l) => l.includes("late_done"))).toHaveLength(1);
+  });
+
+  it("일일 대조: 이미 닫힌 주문은 처음 감지 때만 알림(다음 날 다시 알리지 않음), 전액 취소된 닫힌 주문은 알림 없음", async () => {
+    const { orderId } = await startOrder();
+    await h.credits.store.markFailed(orderId, "PAY_PROCESS_CANCELED", "x", ["pending"]);
+    partiallyCanceled(orderId);
+    h.credits.toss.transactions = [{ transactionKey: "tx1", paymentKey: `pk_${orderId}`, orderId, status: "PARTIAL_CANCELED", transactionAt: h.now().toISOString(), amount: 30000, method: "카드" }];
+    h.setNow(kst("2027-01-11T05:10"));
+    await tick();
+    expect(alerts("credit_canceled_before_grant")).toHaveLength(1);
+    h.setNow(kst("2027-01-12T05:10"));
+    await tick();
+    h.setNow(kst("2027-01-13T05:10"));
+    await tick();
+    expect(alerts("credit_canceled_before_grant")).toHaveLength(1);
+    expect(h.credits.toss.cancelCalls).toHaveLength(1);
+  });
+
+  it("일일 대조: 전액 CANCELED인 닫힌 주문은 알림·기록·전송 없음", async () => {
+    const { orderId } = await startOrder();
+    await h.credits.store.markFailed(orderId, "PAY_PROCESS_CANCELED", "x", ["pending"]);
+    const payment = partiallyCanceled(orderId);
+    payment.status = "CANCELED";
+    payment.cancels = [{ transactionKey: "tx-all", cancelAmount: 30000, canceledAt: h.now().toISOString(), cancelStatus: "DONE" }];
+    h.credits.toss.transactions = [{ transactionKey: "tx1", paymentKey: `pk_${orderId}`, orderId, status: "CANCELED", transactionAt: h.now().toISOString(), amount: 30000, method: "카드" }];
+    h.setNow(kst("2027-01-11T05:10"));
+    await tick();
+    expect(alerts("credit_canceled_before_grant")).toHaveLength(0);
+    expect(h.credits.store.refunds).toHaveLength(0);
+    expect(h.credits.toss.cancelCalls).toHaveLength(0);
+  });
+
+  it("전부 CANCELED인 지급 전 주문은 지금처럼(지급 0, 알림), 자동 취소 기록·전송 없음", async () => {
+    const { orderId } = await startOrder();
+    const payment = partiallyCanceled(orderId);
+    payment.status = "CANCELED";
+    payment.cancels = [{ transactionKey: "tx-all", cancelAmount: 30000, canceledAt: h.now().toISOString(), cancelStatus: "DONE" }];
+    h.credits.toss.confirmPlan.push({ type: "error", error: new TossNetworkError("timeout", "t") });
+    await confirm(orderId);
+    expect(h.credits.toss.cancelCalls).toHaveLength(0);
+    expect(h.credits.store.refunds).toHaveLength(0);
+    expect(alerts("credit_canceled_before_grant")).toHaveLength(1);
+  });
+});

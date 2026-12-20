@@ -95,6 +95,8 @@ create index if not exists credit_lots_account_fifo_idx on credit_lots (account_
 -- ───────────────────────────────────────────────────────────────────────────
 -- 4. credit_refunds (충전 환불). 관리자가 수동으로 만든다(D-8). 수수료는 항상 0(check).
 --    kind: withdrawal_7d(7일 안 전부 미사용 전액) / paid_balance(남은 유상 × 단가) / claim(관리자 판단) / apple_refund(2차)
+--          / auto_remainder(지급 전에 토스에서 일부 취소된 결제의 남은 금액 자동 취소 — 2026-12-20 오너 결정. 지급한 크레딧이 없으므로
+--            회수·원장 없음, 주문 상태·refunded_amount도 바꾸지 않는다(주문은 failed 유지). 키 'cra_' || order_id로 주문당 1건)
 --    reclaim_allocations: refund_hold 때 뺀 lot 목록 [{lot_id, kind, credits}] — 취소 실패면 같은 lot으로 되돌린다.
 --    requested_at: 사용자가 환불을 신청한 시각(관리자 입력). 3영업일 기한·withdrawal_7d 7일 판정 기준.
 -- ───────────────────────────────────────────────────────────────────────────
@@ -102,7 +104,7 @@ create table if not exists credit_refunds (
   id uuid primary key default gen_random_uuid(),
   credit_order_id uuid not null references credit_orders(id) on delete restrict,
   user_id uuid references auth.users(id) on delete set null,
-  kind text not null check (kind in ('withdrawal_7d', 'paid_balance', 'claim', 'apple_refund')),
+  kind text not null check (kind in ('withdrawal_7d', 'paid_balance', 'claim', 'apple_refund', 'auto_remainder')),
   refund_amount int not null check (refund_amount > 0),
   fee_amount int not null default 0 check (fee_amount = 0),
   reclaimed_paid int not null default 0 check (reclaimed_paid >= 0),
@@ -123,6 +125,11 @@ create table if not exists credit_refunds (
 );
 
 -- 같은 주문의 진행 중 환불은 1건(동시 환불·중복 환불 차단).
+-- 이전 버전을 이미 적용한 DB에서도(create table if not exists는 제약을 바꾸지 않는다) kind 목록을 맞춘다 — 재실행 안전.
+alter table credit_refunds drop constraint if exists credit_refunds_kind_check;
+alter table credit_refunds add constraint credit_refunds_kind_check
+  check (kind in ('withdrawal_7d', 'paid_balance', 'claim', 'apple_refund', 'auto_remainder'));
+
 create unique index if not exists credit_refunds_active_order_key on credit_refunds (credit_order_id) where status in ('requested', 'unknown');
 create index if not exists credit_refunds_open_idx on credit_refunds (created_at) where status in ('requested', 'unknown');
 
@@ -412,6 +419,12 @@ begin
   select * into v_order from credit_orders where order_id = p_order_id for update;
   if v_order.status in ('paid', 'canceled', 'partial_canceled') then
     return jsonb_build_object('outcome', 'duplicate', 'order', public.credit_order_json(v_order));
+  end if;
+  -- 지급 전 취소가 확인된 주문(실패 사유 TOSS_CANCELED_BEFORE_GRANT, 또는 남은 금액 자동 취소 기록이 있음)은 늦게 온 DONE 응답으로도
+  -- 지급하지 않는다(confirm이 DONE을 들고 있는 사이 웹훅·tick이 PARTIAL_CANCELED로 닫은 경우 — 2026-12-20 리뷰).
+  if v_order.failure_code = 'TOSS_CANCELED_BEFORE_GRANT'
+     or exists (select 1 from credit_refunds where credit_order_id = v_order.id and kind = 'auto_remainder') then
+    return jsonb_build_object('outcome', 'canceled_before_grant', 'order', public.credit_order_json(v_order));
   end if;
   if p_total_amount is distinct from v_order.amount then
     return jsonb_build_object('outcome', 'amount_mismatch', 'order', public.credit_order_json(v_order));
@@ -723,11 +736,14 @@ begin
       values (v_account_id, v_order.user_id, 'refund', 0, 0, 0, v_balance,
               'refund:' || v_refund.id::text, 'toss', v_order.order_id, v_refund.reason, v_refund.admin_user_id::text);
     end if;
-    update credit_orders
-       set refunded_amount = refunded_amount + v_refund.refund_amount,
-           status = case when refunded_amount + v_refund.refund_amount >= amount then 'canceled' else 'partial_canceled' end
-     where id = v_order.id
-    returning * into v_order;
+    -- auto_remainder는 지급 전 주문의 남은 금액 취소라 주문(failed)·refunded_amount를 바꾸지 않는다(canceled로 바꾸면 지급된 주문처럼 보인다).
+    if v_refund.kind <> 'auto_remainder' then
+      update credit_orders
+         set refunded_amount = refunded_amount + v_refund.refund_amount,
+             status = case when refunded_amount + v_refund.refund_amount >= amount then 'canceled' else 'partial_canceled' end
+       where id = v_order.id
+      returning * into v_order;
+    end if;
     update credit_refunds set status = 'done', done_at = now(), toss_code = null where id = v_refund.id returning * into v_refund;
   else
     for v_alloc in
@@ -748,6 +764,49 @@ begin
   end if;
 
   return jsonb_build_object('outcome', 'applied', 'refund', to_jsonb(v_refund), 'order', public.credit_order_json(v_order));
+end;
+$$;
+
+-- 8-9b. 남은 금액 자동 취소 요청(2026-12-20 오너 결정). 지급 전 주문이 토스에서 PARTIAL_CANCELED일 때 서버가 부른다.
+--   키 'cra_' || order_id로 주문당 1건(동시 감지 → 1행). 아직 보내지 않은(requested) 행은 금액을 토스 최신 값으로 고친다.
+--   반환 outcome: requested(refund) | existing(refund — 보낸 뒤라 금액 고정, 또는 끝남) | order_not_found | order_granted(지급된 주문 — 대상 아님)
+create or replace function public.credit_auto_remainder_request(p_order_id text, p_amount int, p_reason text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_order credit_orders%rowtype;
+  v_refund credit_refunds%rowtype;
+  v_key text;
+begin
+  if p_amount is null or p_amount <= 0 or p_reason is null or length(p_reason) not between 1 and 200 then
+    raise exception 'credit_auto_remainder_request: invalid arguments' using errcode = '22023';
+  end if;
+  select * into v_order from credit_orders where order_id = p_order_id for update;
+  if not found then
+    return jsonb_build_object('outcome', 'order_not_found');
+  end if;
+  if v_order.status in ('paid', 'partial_canceled', 'canceled') or v_order.granted_at is not null then
+    return jsonb_build_object('outcome', 'order_granted');
+  end if;
+  if p_amount > v_order.amount then
+    raise exception 'credit_auto_remainder_request: amount exceeds order' using errcode = '22023';
+  end if;
+  v_key := 'cra_' || v_order.order_id;
+  select * into v_refund from credit_refunds where idempotency_key = v_key for update;
+  if found then
+    if v_refund.status = 'requested' and v_refund.refund_amount <> p_amount then
+      update credit_refunds set refund_amount = p_amount where id = v_refund.id returning * into v_refund;
+    end if;
+    return jsonb_build_object('outcome', case when v_refund.status = 'requested' then 'requested' else 'existing' end, 'refund', to_jsonb(v_refund));
+  end if;
+  insert into credit_refunds (credit_order_id, user_id, kind, refund_amount, fee_amount, reclaimed_paid, reclaimed_bonus,
+                              reclaim_allocations, status, idempotency_key, admin_user_id, reason, requested_at)
+  values (v_order.id, v_order.user_id, 'auto_remainder', p_amount, 0, 0, 0, '[]'::jsonb, 'requested', v_key, null, p_reason, now())
+  returning * into v_refund;
+  return jsonb_build_object('outcome', 'requested', 'refund', to_jsonb(v_refund));
 end;
 $$;
 
@@ -809,6 +868,7 @@ revoke execute on function public.credit_order_mark_unknown(text, text) from pub
 revoke execute on function public.credit_order_expire_pending(text, timestamptz) from public, anon, authenticated;
 revoke execute on function public.credit_refund_request(text, text, int, int, int, int, int, timestamptz, text, text, uuid) from public, anon, authenticated;
 revoke execute on function public.credit_refund_apply(uuid, text, text) from public, anon, authenticated;
+revoke execute on function public.credit_auto_remainder_request(text, int, text) from public, anon, authenticated;
 revoke execute on function public.credit_reconcile_report() from public, anon, authenticated;
 grant execute on function public.credit_order_json(credit_orders) to service_role;
 grant execute on function public.credit_hold(uuid, text, int, text, text, int) to service_role;
@@ -820,6 +880,7 @@ grant execute on function public.credit_order_mark_unknown(text, text) to servic
 grant execute on function public.credit_order_expire_pending(text, timestamptz) to service_role;
 grant execute on function public.credit_refund_request(text, text, int, int, int, int, int, timestamptz, text, text, uuid) to service_role;
 grant execute on function public.credit_refund_apply(uuid, text, text) to service_role;
+grant execute on function public.credit_auto_remainder_request(text, int, text) to service_role;
 grant execute on function public.credit_reconcile_report() to service_role;
 
 commit;

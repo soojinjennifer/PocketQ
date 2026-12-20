@@ -99,7 +99,8 @@ export function createCreditWebhookService(deps: CreditWebhookDeps): CreditWebho
         return "ignored";
       }
       if (!isPaidLike(order)) {
-        const result = await settlement.applyPayment(order, payment);
+        // 남은 금액 자동 취소는 기록만 한다(웹훅 5초 예산) — 토스 전송은 tick 재전송이 한다.
+        const result = await settlement.applyPayment(order, payment, null);
         await finish(id, "processed", `settle_${result.type}`, null);
         return "processed";
       }

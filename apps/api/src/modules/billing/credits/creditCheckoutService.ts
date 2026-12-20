@@ -315,7 +315,7 @@ export function createCreditCheckoutService(deps: CreditCheckoutDeps): CreditChe
       return fromSettle(await settlement.lookup(toss, current));
     }
     try {
-      return await fromSettle(await settlement.applyPayment(order, payment));
+      return await fromSettle(await settlement.applyPayment(order, payment, toss));
     } catch (error) {
       // 승인은 됐는데 지급 RPC가 실패했다 — unknown으로 두면 tick이 조회해 지급한다(지급은 1회).
       try {

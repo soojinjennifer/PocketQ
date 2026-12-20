@@ -38,11 +38,14 @@ export interface CreditOrderRecord {
 
 export type CreditRefundStatus = "requested" | "done" | "failed" | "unknown";
 
+/** credit_refunds.kind. 관리자 API 종류(CreditRefundKind) + 서버 전용 `auto_remainder`(지급 전 일부 취소된 결제의 남은 금액 자동 취소). */
+export type CreditRefundRowKind = CreditRefundKind | "auto_remainder";
+
 export interface CreditRefundRecord {
   id: string;
   creditOrderId: string;
   userId: string | null;
-  kind: CreditRefundKind;
+  kind: CreditRefundRowKind;
   refundAmount: number;
   reclaimedPaid: number;
   reclaimedBonus: number;
@@ -103,6 +106,8 @@ export interface ApplyPaidInput {
 export type ApplyPaidResult =
   | { outcome: "paid"; previousStatus: CreditOrderStatus; balance: number; order: CreditOrderRecord }
   | { outcome: "duplicate" | "amount_mismatch" | "user_missing"; order: CreditOrderRecord }
+  /** 지급 전 취소가 확인된 주문(TOSS_CANCELED_BEFORE_GRANT 또는 auto_remainder 기록) — 늦은 DONE으로도 지급하지 않는다. */
+  | { outcome: "canceled_before_grant"; order: CreditOrderRecord }
   | { outcome: "not_found" };
 
 export interface RefundRequestInput {
@@ -118,6 +123,13 @@ export interface RefundRequestInput {
   reason: string;
   adminUserId: string | null;
 }
+
+/** requested = 아직 보내지 않음(금액은 이번 값으로 갱신됨), existing = 이미 보냈거나 끝남(금액 고정). */
+export type AutoRemainderRequestResult =
+  | { outcome: "requested"; refund: CreditRefundRecord }
+  | { outcome: "existing"; refund: CreditRefundRecord }
+  | { outcome: "order_not_found" }
+  | { outcome: "order_granted" };
 
 export type RefundRequestResult =
   | { outcome: "requested" | "existing"; refund: CreditRefundRecord }
@@ -160,13 +172,15 @@ export interface CreditOrderRepository {
   listOpenRefunds(limit: number): Promise<CreditRefundRecord[]>;
   getOrderByUuid(orderUuid: string): Promise<CreditOrderRecord | null>;
   requestRefund(input: RefundRequestInput): Promise<RefundRequestResult>;
+  /** 남은 금액 자동 취소 기록(키 `cra_{orderId}`, 주문당 1건). 지급된 주문은 order_granted. */
+  requestAutoRemainder(orderId: string, amount: number, reason: string): Promise<AutoRemainderRequestResult>;
   applyRefund(refundId: string, outcome: RefundApplyOutcome, tossCode: string | null): Promise<RefundApplyResult>;
   reconcileReport(): Promise<CreditReconcileReport>;
 }
 
 const ORDER_STATUSES: ReadonlySet<string> = new Set(["pending", "confirming", "paid", "failed", "unknown", "expired", "canceled", "partial_canceled"]);
 const REFUND_STATUSES: ReadonlySet<string> = new Set(["requested", "done", "failed", "unknown"]);
-const REFUND_KINDS: ReadonlySet<string> = new Set(["withdrawal_7d", "paid_balance", "claim"]);
+const REFUND_KINDS: ReadonlySet<string> = new Set(["withdrawal_7d", "paid_balance", "claim", "auto_remainder"]);
 
 function asRow(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -231,7 +245,7 @@ export function mapCreditRefund(raw: unknown): CreditRefundRecord {
     id: required(str(row["id"]), "id"),
     creditOrderId: required(str(row["credit_order_id"]), "credit_order_id"),
     userId: str(row["user_id"]),
-    kind: kind as CreditRefundKind,
+    kind: kind as CreditRefundRowKind,
     refundAmount: int(row["refund_amount"]),
     reclaimedPaid: int(row["reclaimed_paid"]),
     reclaimedBonus: int(row["reclaimed_bonus"]),
@@ -366,6 +380,7 @@ export function createCreditOrderRepository(getClient: () => SupabaseClient): Cr
         return { outcome, previousStatus: (previous && ORDER_STATUSES.has(previous) ? previous : "pending") as CreditOrderStatus, balance: int(row["balance"]), order };
       }
       if (outcome === "duplicate" || outcome === "amount_mismatch" || outcome === "user_missing") return { outcome, order };
+      if (outcome === "canceled_before_grant") return { outcome, order };
       throw new Error("credit_order_apply_paid 응답 형식이 올바르지 않습니다");
     },
 
@@ -472,6 +487,16 @@ export function createCreditOrderRepository(getClient: () => SupabaseClient): Cr
       throw new Error("credit_refund_request 응답 형식이 올바르지 않습니다");
     },
 
+    async requestAutoRemainder(orderId, amount, reason) {
+      const row = asRow(await rpc("credit_auto_remainder_request", { p_order_id: orderId, p_amount: amount, p_reason: reason }));
+      const outcome = row["outcome"];
+      if (outcome === "requested") return { outcome, refund: mapCreditRefund(row["refund"]) };
+      if (outcome === "existing") return { outcome, refund: mapCreditRefund(row["refund"]) };
+      if (outcome === "order_not_found") return { outcome };
+      if (outcome === "order_granted") return { outcome };
+      throw new Error("credit_auto_remainder_request 응답 형식이 올바르지 않습니다");
+    },
+
     async applyRefund(refundId, outcome, tossCode) {
       const row = asRow(await rpc("credit_refund_apply", { p_refund_id: refundId, p_outcome: outcome, p_toss_code: tossCode }));
       const result = row["outcome"];
@@ -539,6 +564,7 @@ export const creditOrderRepository: CreditOrderRepository = {
   getRefundByKey: (key) => (databaseActive ? getDefault().getRefundByKey(key) : Promise.resolve(null)),
   listOpenRefunds: (limit) => (databaseActive ? getDefault().listOpenRefunds(limit) : Promise.resolve([])),
   requestRefund: (input) => (databaseActive ? getDefault().requestRefund(input) : inactive("requestRefund")),
+  requestAutoRemainder: (orderId, amount, reason) => (databaseActive ? getDefault().requestAutoRemainder(orderId, amount, reason) : inactive("requestAutoRemainder")),
   applyRefund: (id, outcome, code) => (databaseActive ? getDefault().applyRefund(id, outcome, code) : inactive("applyRefund")),
   reconcileReport: () => (databaseActive ? getDefault().reconcileReport() : Promise.resolve({ accounts: [], orders: [], charges: [] })),
 };

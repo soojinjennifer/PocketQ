@@ -7,6 +7,7 @@ import { AppError } from "../../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../../shared/types/auth-user";
 import { maskForLog } from "../maskers";
 import { billingAlert } from "../opsAlert";
+import type { CreditAutoRemainder } from "./creditAutoRemainder";
 import type { CreditPaymentConfigResult } from "./creditPaymentConfig";
 import { quoteCreditRefund, toQuoteResponse, type CreditRefundQuote } from "./creditRefundRules";
 
@@ -66,6 +67,8 @@ export interface CreditAdminDeps {
   paymentConfig: CreditPaymentConfigResult;
   paymentFactory: TossPaymentClientFactory;
   clock: () => Date;
+  /** 남은 금액 자동 취소(kind auto_remainder) 재전송. 없으면 그 행은 건너뛴다. */
+  autoRemainder?: CreditAutoRemainder;
 }
 
 function orderNotFound(): AppError {
@@ -76,7 +79,7 @@ function logAdmin(fields: Record<string, unknown>): void {
   console.info(`[billing-admin] ${JSON.stringify(fields)}`);
 }
 
-export function createCreditAdminService({ credits, orders, paymentConfig, paymentFactory, clock }: CreditAdminDeps): CreditAdminService {
+export function createCreditAdminService({ credits, orders, paymentConfig, paymentFactory, clock, autoRemainder }: CreditAdminDeps): CreditAdminService {
   function toss(): TossPaymentClient {
     if (!paymentConfig.ok) {
       console.error(`[creditAdmin] 일반결제 키 설정이 없어 토스 취소를 부를 수 없습니다(${paymentConfig.reason})`);
@@ -322,8 +325,16 @@ export function createCreditAdminService({ credits, orders, paymentConfig, payme
         const last = (refund.lastResentAt ?? refund.createdAt).getTime();
         if (now - last < CREDIT_REFUND_RESEND_GRACE_MS) continue;
         const order = await orders.getOrderByUuid(refund.creditOrderId);
-        if (!order || !modeMatches(order, "credit_refund_retry")) continue;
+        if (!order) continue;
         try {
+          // 지급 전 일부 취소 결제의 남은 금액 자동 취소 — 전용 경로(키 cra_, 매번 토스 재조회로 금액 확인, 모드 검사 포함).
+          if (refund.kind === "auto_remainder") {
+            if (!autoRemainder) continue;
+            const result = await autoRemainder.retry(toss(), order, refund);
+            if (result.status === "done" || result.status === "failed") processed += 1;
+            continue;
+          }
+          if (!modeMatches(order, "credit_refund_retry")) continue;
           const result = await sendCancel(toss(), order, refund, true);
           if (result.status === "done" || result.status === "failed") processed += 1;
         } catch (error) {

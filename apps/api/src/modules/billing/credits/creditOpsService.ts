@@ -166,7 +166,7 @@ export function createCreditOpsService(deps: CreditOpsDeps): CreditOpsService {
         const approved = isTossCaptured(payment);
         // 지급 전 주문: settlement가 DONE이면 지급, 이미 취소(CANCELED·PARTIAL_CANCELED)면 지급하지 않고 실패 + critical 알림.
         if (approved && !isPaidLike(order)) {
-          const settled = await settlement.applyPayment(order, payment);
+          const settled = await settlement.applyPayment(order, payment, toss);
           if (settled.type === "paid") result.autoFixed += 1;
           else result.mismatches += 1;
           continue;

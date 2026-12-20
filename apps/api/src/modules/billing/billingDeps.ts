@@ -34,6 +34,7 @@ import { creditOrderRepository, type CreditOrderRepository } from "../../infrast
 import { creditRepository, type CreditRepository } from "../../infrastructure/persistence/creditRepository";
 import { createLazyTossPaymentClientFactory, type TossPaymentClientFactory } from "../../infrastructure/payments/toss/tossPaymentClient";
 import { createCreditAdminService, type CreditAdminService } from "./credits/creditAdminService";
+import { createCreditAutoRemainder } from "./credits/creditAutoRemainder";
 import { createCreditCheckoutService, createCreditGate, type CreditCheckoutService, type CreditGateService } from "./credits/creditCheckoutService";
 import { createCreditOpsService } from "./credits/creditOpsService";
 import { CREDIT_PAYMENT_CLOSED, evaluateCreditPaymentConfig, type CreditPaymentConfigResult } from "./credits/creditPaymentConfig";
@@ -265,8 +266,10 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   const creditRepo = creditParts.credits ?? creditRepository;
   const creditOrders = creditParts.orders ?? creditOrderRepository;
   const paymentFactory = creditParts.paymentFactory ?? createLazyTossPaymentClientFactory();
-  const creditSettlement = createCreditSettlement({ orders: creditOrders, clock, mode: creditParts.paymentConfig.ok ? creditParts.paymentConfig.config.mode : null });
-  const creditAdmin = createCreditAdminService({ credits: creditRepo, orders: creditOrders, paymentConfig: creditParts.paymentConfig, paymentFactory, clock });
+  const creditMode = creditParts.paymentConfig.ok ? creditParts.paymentConfig.config.mode : null;
+  const creditAutoRemainder = createCreditAutoRemainder({ orders: creditOrders, mode: creditMode });
+  const creditSettlement = createCreditSettlement({ orders: creditOrders, clock, mode: creditMode, autoRemainder: creditAutoRemainder });
+  const creditAdmin = createCreditAdminService({ credits: creditRepo, orders: creditOrders, paymentConfig: creditParts.paymentConfig, paymentFactory, clock, autoRemainder: creditAutoRemainder });
   const credits: BillingCreditDeps = {
     gate: createCreditGate({ paymentConfig: creditParts.paymentConfig, credits: creditRepo, orders: creditOrders, loadCheckoutSettings: loadSettings, clock }),
     checkout: createCreditCheckoutService({

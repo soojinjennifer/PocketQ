@@ -85,6 +85,11 @@ export type BillingAlertKind =
   | "credit_order_stuck"
   | "credit_mode_mismatch"
   | "credit_refund_unclear"
+  // 지급 전 일부 취소 결제의 남은 금액 자동 취소(2026-12-20 오너 결정): 완료(warn) / 끝나지 않은 토스 취소가 있어 미룸(warn) /
+  // 거절·금액 변경·재전송 반복(critical)
+  | "credit_auto_remainder_done"
+  | "credit_auto_remainder_pending"
+  | "credit_auto_remainder_failed"
   // Basic 즉시 중도해지(정책 2026-12 §9): 권한은 끝났는데 토스 취소가 거절됐거나 실행 중 오류(critical — 환불 수동 처리)
   | "user_refund_failed"
   // 정책 2026-12 P1b: 결제·보호자 동의의 consent_events 기록 실패(결제는 진행, subscription_consents·guardian_consents 증빙은 남음, warn)
@@ -113,6 +118,8 @@ export const WARN_ALERT_KINDS: ReadonlySet<BillingAlertKind> = new Set<BillingAl
   "consent_record_failed",
   "credit_paid_recovered",
   "credit_mode_mismatch",
+  "credit_auto_remainder_done",
+  "credit_auto_remainder_pending",
 ]);
 
 /** 종류 단위로 10분 집계하는 소음 큰 종류. */

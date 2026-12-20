@@ -22,11 +22,13 @@ select p.proname,
   join pg_namespace n on n.oid = p.pronamespace and n.nspname = 'public'
  where p.proname in ('credit_hold', 'credit_order_create', 'credit_order_begin_confirm', 'credit_order_apply_paid', 'credit_order_mark_failed',
                      'credit_order_mark_unknown', 'credit_order_expire_pending', 'credit_refund_request', 'credit_refund_apply',
-                     'credit_reconcile_report', 'credit_order_json')
+                     'credit_reconcile_report', 'credit_order_json', 'credit_auto_remainder_request')
  order by p.proname;
 
 -- V3. 제약. 기대: entry_type에 refund_hold·refund·refund_release, consent_type에 credit_purchase, credit_refund_notice 컬럼(기본 null)
 select pg_get_constraintdef(oid) from pg_constraint where conname = 'credit_ledger_entry_type_check';
+-- 기대: kind에 auto_remainder 포함(제약 1개)
+select pg_get_constraintdef(oid) from pg_constraint where conname = 'credit_refunds_kind_check';
 select pg_get_constraintdef(oid) from pg_constraint where conname = 'consent_events_consent_type_check';
 select credit_refund_notice from billing_settings;
 
@@ -114,6 +116,40 @@ begin
     (select sum(remaining_credits) from credit_lots l join credit_orders o on o.id = l.credit_order_id where o.order_id = v_order);
   v_req := public.credit_refund_request(v_order, 'paid_balance', 100, 0, 0, 0, 0, now(), 'verify-refund-key-3', 'verify', null);
   raise notice 'second=%', v_req ->> 'outcome';
+end;
+$$;
+rollback;
+
+-- V6b. 남은 금액 자동 취소(auto_remainder). 기대 notice: first=requested second=requested amount=25000 granted=order_granted
+--      apply_done status=done order=failed refunded=0 ledger=0
+begin;
+do $$
+declare
+  v_user uuid := (select id from auth.users limit 1);
+  v_order text := 'cr_' || md5('verify-auto-remainder');
+  v_paid text := 'cr_' || md5('verify-auto-remainder-paid');
+  v_a jsonb;
+  v_b jsonb;
+begin
+  perform public.credit_order_create(v_user, 'credit_30000', v_order, 'test', 'cpp10-wpc100', 'terms-v1.2', 'refund-v1',
+                                     30000, 320, 10, 'adult_19_plus', null, now());
+  perform public.credit_order_mark_failed(v_order, 'TOSS_CANCELED_BEFORE_GRANT', 'verify', array['pending'], null);
+  v_a := public.credit_auto_remainder_request(v_order, 29000, '결제 일부 취소로 남은 금액 자동 환불');
+  v_b := public.credit_auto_remainder_request(v_order, 25000, '결제 일부 취소로 남은 금액 자동 환불');
+  perform public.credit_order_create(v_user, 'credit_10000', v_paid, 'test', 'cpp10-wpc100', 'terms-v1.2', 'refund-v1',
+                                     10000, 100, 10, 'adult_19_plus', null, now());
+  perform public.credit_order_apply_paid(v_paid, 'pk_verify_auto_paid', 10000, now(), null);
+  raise notice 'first=% second=% amount=% granted=%', v_a ->> 'outcome', v_b ->> 'outcome',
+    (select refund_amount from credit_refunds where idempotency_key = 'cra_' || v_order),
+    public.credit_auto_remainder_request(v_paid, 1000, 'verify') ->> 'outcome';
+  perform public.credit_refund_apply((v_b -> 'refund' ->> 'id')::uuid, 'done', null);
+  -- 늦게 온 DONE으로도 지급하지 않는다. 기대 notice: late=canceled_before_grant
+  raise notice 'late=%', public.credit_order_apply_paid(v_order, 'pk_verify_auto_late', 30000, now(), null) ->> 'outcome';
+  raise notice 'apply_done status=% order=% refunded=% ledger=%',
+    (select status from credit_refunds where idempotency_key = 'cra_' || v_order),
+    (select status from credit_orders where order_id = v_order),
+    (select refunded_amount from credit_orders where order_id = v_order),
+    (select count(*) from credit_ledger where ref = v_order);
 end;
 $$;
 rollback;
