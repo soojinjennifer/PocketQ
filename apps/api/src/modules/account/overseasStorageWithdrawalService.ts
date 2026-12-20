@@ -126,6 +126,25 @@ export function createOverseasStorageWithdrawalService(deps: OverseasStorageWith
       if (blocker) {
         throw new AppError("withdrawal_blocked", WITHDRAWAL_MESSAGES[blocker], 409, { reason: blocker });
       }
+      // 결제창만 열린 충전 주문(pending)은 탈퇴를 막지 않고 닫는다(2026-12-20 오너 결정). 그 사이 승인이 시작됐으면 다시 막는다.
+      if (deps.reader.closePendingCreditOrders) {
+        try {
+          await deps.reader.closePendingCreditOrders(userId);
+        } catch (error) {
+          // 닫기 실패는 탈퇴를 막지 않는다: 탈퇴 뒤 주문의 user_id가 비어 confirm이 404가 되고, tick이 30분 뒤 expired로 닫는다.
+          console.error("[overseasStorageWithdrawal] pending 충전 주문 닫기 실패", error instanceof Error ? error.message : "unknown");
+        }
+        // 승인 경합 재확인은 닫기 성공·실패와 상관없이 항상 한다. 읽지 못하면 지우지 않는다(fail-closed, 503).
+        let inflight: boolean;
+        try {
+          inflight = await deps.reader.hasInflightCreditOrder(userId);
+        } catch {
+          throw new AppError("internal_unavailable", UNAVAILABLE_MESSAGE, 503);
+        }
+        if (inflight) {
+          throw new AppError("withdrawal_blocked", WITHDRAWAL_MESSAGES.credit_payment_in_progress, 409, { reason: "credit_payment_in_progress" });
+        }
+      }
       const document = findConsentDocument("overseas_transfer", OVERSEAS_TRANSFER_DOCUMENT_VERSION);
       const bundles: readonly OverseasTransferBundle[] = ["storage", "ai_processing"];
       const events: NewConsentEvent[] = bundles.map((bundle) => ({

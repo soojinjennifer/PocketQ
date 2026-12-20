@@ -8,13 +8,14 @@ import { billingAlert } from "../opsAlert";
  *
  * - **지급은 토스 status가 `DONE`일 때만**(orderId·금액이 주문과 같을 때). 지급 전인 주문이 토스에서 이미 `CANCELED`·`PARTIAL_CANCELED`면
  *   돈이 (일부) 돌아간 결제이므로 지급하지 않고 주문을 `failed`(`TOSS_CANCELED_BEFORE_GRANT`)로 닫은 뒤 critical 알림
- *   `credit_canceled_before_grant`(코드 리뷰 HIGH, 2026-12-20). 부분 취소분을 지급할지는 관리자가 판단한다.
+ *   `credit_canceled_before_grant`(코드 리뷰 HIGH, 2026-12-20 오너 결정 — 취소된 결제에는 크레딧을 주지 않는다). 부분 취소의 남은 금액은 관리자가 판단한다.
  * - 금액이 다르면 지급하지 않고 `amount_mismatch` 알림 — 주문은 그대로 둔다(운영 확인).
  * - ABORTED·EXPIRED는 실패 확정. READY·IN_PROGRESS·WAITING_FOR_DEPOSIT 등은 미확정 — 승인 시작(없으면 생성) 뒤
- *   `CREDIT_NONTERMINAL_CUTOFF_MS`(24시간, 결정 필요)가 지나도 그대로면 `failed`(`TOSS_NONTERMINAL_TIMEOUT`) + 알림 `credit_order_stuck`.
+ *   `CREDIT_NONTERMINAL_CUTOFF_MS`(24시간, 2026-12-20 오너 결정)가 지나도 그대로면 `failed`(`TOSS_NONTERMINAL_TIMEOUT`) + 알림 `credit_order_stuck`.
  * - 조회 404(NOT_FOUND_PAYMENT): 승인 호출이 토스에 닿지 않았다. 승인 시작 뒤 30분이 지나면 실패로 확정한다(토스 승인 유효 시간 10분 — Q42 확인 필요).
- * - 주문의 키 모드(`toss_mode`)가 지금 일반결제 키 모드와 다르면(테스트 → 라이브 전환 뒤 남은 주문) 토스를 부르지 않고 알림
- *   `credit_mode_mismatch`만 낸다 — 다른 MID·키로는 그 결제를 조회·취소할 수 없다.
+ * - 주문의 키 모드(`toss_mode`)가 지금 일반결제 키 모드와 다르면(테스트 → 라이브 전환 뒤 남은 주문) 토스를 부르지 않는다 — 다른 MID·키로는
+ *   그 결제를 조회·취소할 수 없다. 열린 주문(pending·confirming·unknown)은 조회 때 `failed`(`TOSS_MODE_CHANGED`)로 닫고 알림 1회
+ *   (pending은 warn `credit_mode_mismatch`, 승인 호출 뒤인 confirming·unknown은 critical `credit_order_stuck`). 지급된 주문은 알림만.
  * - 토스 쪽 취소 금액이 우리 기록보다 크면: 우리 미확정 환불이 그 금액이면 확정, 아니면 상점관리자 직접 취소로 보고 `credit_external_cancel`
  *   알림만 낸다(자동 회수 없음 — 관리자가 처리, 계획 §7).
  */
@@ -22,7 +23,7 @@ import { billingAlert } from "../opsAlert";
 export const CREDIT_LOOKUP_NOT_FOUND_GRACE_MS = 30 * 60 * 1000;
 /** confirming이 이 시간 동안 바뀌지 않으면 처리하던 요청이 죽은 것으로 보고 조회로만 정리한다(Basic STALE_CONFIRMING_MS와 같다). */
 export const CREDIT_STALE_CONFIRMING_MS = 2 * 60 * 1000;
-/** 토스 status가 READY·IN_PROGRESS 등 미확정으로 남아도 이 시간이 지나면 실패로 닫는다(결정 필요: 24시간 — 승인 유효 시간 10분의 넉넉한 배수). */
+/** 토스 status가 READY·IN_PROGRESS 등 미확정으로 남아도 이 시간이 지나면 실패로 닫는다(24시간 — 2026-12-20 오너 결정). */
 export const CREDIT_NONTERMINAL_CUTOFF_MS = 24 * 60 * 60 * 1000;
 /** 토스에서 승인된 적이 있는 상태(돈을 받았다가 취소된 것 포함). 지급된 주문과 토스를 비교할 때 쓴다. */
 export const TOSS_CAPTURED_STATUSES: ReadonlySet<string> = new Set(["DONE", "CANCELED", "PARTIAL_CANCELED"]);
@@ -55,8 +56,8 @@ function rawSummary(payment: TossPayment): Record<string, unknown> {
 export interface CreditSettlement {
   /** 지금 일반결제 키 모드(없으면 null — 조회하지 않는다). */
   readonly mode: "test" | "live" | null;
-  /** 주문 모드가 지금 키 모드와 같은지. 다르면 알림을 내고 false. */
-  modeMatches(order: CreditOrderRecord, step: string): boolean;
+  /** 주문 모드가 지금 키 모드와 같은지. 다르면(alert가 false가 아니면) 알림을 내고 false. */
+  modeMatches(order: CreditOrderRecord, step: string, alert?: boolean): boolean;
   /** 토스 Payment 한 건으로 주문을 정리한다. */
   applyPayment(order: CreditOrderRecord, payment: TossPayment): Promise<CreditSettleResult>;
   /** orderId로 조회해 정리한다(다시 승인하지 않는다). 모드가 다르면 조회하지 않는다. */
@@ -87,8 +88,9 @@ export function createCreditSettlement({ orders, clock, mode = null }: CreditSet
     return { type: "unresolved", order: marked.order };
   }
 
-  function modeMatches(order: CreditOrderRecord, step: string): boolean {
+  function modeMatches(order: CreditOrderRecord, step: string, alert = true): boolean {
     if (mode !== null && order.tossMode === mode) return true;
+    if (!alert) return false;
     billingAlert("credit_mode_mismatch", {
       orderId: order.orderId,
       code: `${order.tossMode}->${mode ?? "none"}`,
@@ -165,7 +167,21 @@ export function createCreditSettlement({ orders, clock, mode = null }: CreditSet
     applyPayment,
 
     async lookup(toss, order) {
-      if (!modeMatches(order, "lookup")) return { type: "unresolved", order };
+      if (!modeMatches(order, "lookup", false)) {
+        // 열린 주문(pending·confirming·unknown)은 지금 키로 조회할 수 없으니 실패로 닫는다(알림 1회 — 닫힌 뒤에는 다시 보지 않는다).
+        if (order.status === "pending") {
+          billingAlert("credit_mode_mismatch", { orderId: order.orderId, code: `${order.tossMode}->${mode ?? "none"}`, step: "lookup", detail: "키 모드가 바뀐 결제 전 주문 — 실패로 닫음" });
+        } else {
+          // 승인 호출 뒤라 이전 키로 돈을 받았을 수 있다 — critical. 이전 키의 상점관리자에서 확인하고 필요하면 adjust·취소.
+          billingAlert("credit_order_stuck", {
+            orderId: order.orderId,
+            code: "TOSS_MODE_CHANGED",
+            step: "lookup",
+            detail: `키 모드가 바뀌어(${order.tossMode}->${mode ?? "none"}) 승인 결과를 조회할 수 없는 주문 — 실패로 닫음, 이전 키 상점관리자에서 결제 여부 확인`,
+          });
+        }
+        return fail(order, "TOSS_MODE_CHANGED", CREDIT_PAYMENT_FAILED_MESSAGE);
+      }
       let payment: TossPayment;
       try {
         payment = await toss.getPaymentByOrderId(order.orderId);

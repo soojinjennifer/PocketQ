@@ -31,6 +31,11 @@ export interface AccountWithdrawalReader {
   inflightOrderSubscriptionId(userId: string): Promise<string | null>;
   /** 승인 중(confirming·unknown)인 크레딧 충전 주문이 있는지(C2 D-6). */
   hasInflightCreditOrder(userId: string): Promise<boolean>;
+  /**
+   * 탈퇴 직전: 결제창만 열린(`pending`) 충전 주문을 `failed`(`ACCOUNT_WITHDRAWN`)로 닫는다(2026-12-20 오너 결정). 닫은 수를 돌려준다.
+   * 토스는 우리 confirm 없이는 청구하지 않으므로, 닫힌 주문으로는 나중에 승인·지급이 일어나지 않는다. 없으면(테스트 fake) 건너뛴다.
+   */
+  closePendingCreditOrders?(userId: string): Promise<number>;
   /** 지금 쓸 수 있는 유상(paid)·무상(bonus) 크레딧 잔액(만료분 제외). */
   creditBalances(userId: string): Promise<{ paid: number; bonus: number }>;
 }
@@ -46,7 +51,7 @@ export interface AccountWithdrawalReaderParts {
   ops?: Pick<BillingOpsRepository, "getLatestSubscription">;
   checkout?: Pick<BillingCheckoutRepository, "findInflightOrder">;
   credits?: Pick<CreditRepository, "getBalanceDetail">;
-  creditOrders?: Pick<CreditOrderRepository, "findInflightOrder">;
+  creditOrders?: Pick<CreditOrderRepository, "findInflightOrder" | "listUserOrders" | "markFailed">;
   /** 결제 DB가 활성화됐는지. 기본 `isBillingCheckoutDatabaseActive`. */
   databaseActive?: () => boolean;
   /** 크레딧 충전 주문 DB가 활성화됐는지. 기본 `isCreditOrderDatabaseActive`. */
@@ -105,6 +110,17 @@ export function createAccountWithdrawalReader(parts: AccountWithdrawalReaderPart
       // 테이블 없음(C2 SQL 적용 전)은 저장소가 빈 값으로 돌려준다. 그 밖의 오류는 던진다(fail-closed).
       if (!creditOrderDatabaseActive()) return false;
       return (await creditOrders.findInflightOrder(userId)) !== null;
+    },
+
+    async closePendingCreditOrders(userId) {
+      if (!creditOrderDatabaseActive()) return 0;
+      let closed = 0;
+      for (const order of await creditOrders.listUserOrders(userId, ["pending"], 50)) {
+        // pending에서만 바꾼다(CAS) — 그 사이 승인이 시작됐으면 그대로 두고 호출 측이 승인 중으로 다시 막는다.
+        const marked = await creditOrders.markFailed(order.orderId, "ACCOUNT_WITHDRAWN", "회원 탈퇴로 충전 주문을 닫았어요.", ["pending"]);
+        if (marked.outcome === "failed") closed += 1;
+      }
+      return closed;
     },
 
     async creditBalances(userId) {

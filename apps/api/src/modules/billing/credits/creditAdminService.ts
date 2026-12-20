@@ -1,7 +1,7 @@
 import type { CreditAdjustResponse, CreditRefundKind, CreditRefundQuoteResponse, CreditRefundResponse } from "shared-types";
 import type { CreditOrderRecord, CreditOrderRepository, CreditRefundRecord } from "../../../infrastructure/persistence/creditOrderRepository";
 import type { CreditRepository } from "../../../infrastructure/persistence/creditRepository";
-import { isTossCredentialError, sumDoneCancels, TossApiError, TossNetworkError, TOSS_MAYBE_PROCESSED_CODES } from "../../../infrastructure/payments/toss/tossClient";
+import { isTossCredentialError, sumDoneCancels, TossApiError, TossNetworkError, TOSS_MAYBE_PROCESSED_CODES, type TossPayment } from "../../../infrastructure/payments/toss/tossClient";
 import type { TossPaymentClient, TossPaymentClientFactory } from "../../../infrastructure/payments/toss/tossPaymentClient";
 import { AppError } from "../../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../../shared/types/auth-user";
@@ -131,7 +131,7 @@ export function createCreditAdminService({ credits, orders, paymentConfig, payme
    * 토스가 취소를 4xx로 거절했을 때: 바로 되돌리지 않고 결제를 다시 조회한다(재전송·상점관리자 취소와 겹치면 이미 취소됐을 수 있다).
    * - 토스 취소 합계 ≥ 이전 환불 + 이번 금액 → 반영된 것(done)
    * - 토스 취소 합계 = 이전 환불(이번 취소 없음)이고 오류가 "이미 취소" 계열이 아니면 → 거절 확정(failed, `refund_release`)
-   * - 그 밖(조회 실패·금액 애매·"이미 취소"인데 합계가 안 맞음) → unknown 유지 + `credit_refund_unclear`(tick이 같은 키로 다시 본다)
+   * - 그 밖(조회 실패·DONE이 아닌 취소가 있음·금액 애매·"이미 취소"인데 합계가 안 맞음) → unknown 유지 + `credit_refund_unclear`(tick이 같은 키로 다시 본다)
    */
   async function resolveRejected(client: TossPaymentClient, order: CreditOrderRecord, refund: CreditRefundRecord, code: string, resend: boolean): Promise<CreditRefundRecord> {
     const keep = async (why: string) => {
@@ -139,12 +139,15 @@ export function createCreditAdminService({ credits, orders, paymentConfig, payme
       const applied = await orders.applyRefund(refund.id, resend ? "resent" : "unknown", code);
       return applied.outcome === "not_found" ? refund : applied.refund;
     };
-    let canceled: number;
+    let payment: TossPayment;
     try {
-      canceled = sumDoneCancels((await client.getPayment(order.paymentKey ?? "")).cancels);
+      payment = await client.getPayment(order.paymentKey ?? "");
     } catch {
       return keep("재조회 실패");
     }
+    // 아직 끝나지 않은 취소(IN_PROGRESS 등)가 있으면 그 결과를 모른다 — 확정·복구하지 않는다(재조회·tick이 다시 본다).
+    if ((payment.cancels ?? []).some((c) => c.cancelStatus !== null && c.cancelStatus !== "DONE")) return keep("진행 중인 토스 취소 있음");
+    const canceled = sumDoneCancels(payment.cancels);
     if (canceled >= order.refundedAmount + refund.refundAmount) {
       const applied = await orders.applyRefund(refund.id, "done", null);
       return applied.outcome === "not_found" ? refund : applied.refund;

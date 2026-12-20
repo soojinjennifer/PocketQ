@@ -157,6 +157,17 @@ export class FakeCreditStore extends FakeCreditRepository implements CreditOrder
     return Promise.resolve(order ? { ...order } : null);
   }
 
+  listUserOrders(userId: string, statuses: readonly CreditOrderStatus[], limit: number): Promise<CreditOrderRecord[]> {
+    this.enterOrder("listUserOrders");
+    return Promise.resolve(
+      this.orders
+        .filter((o) => o.userId === userId && statuses.includes(o.status))
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+        .slice(0, limit)
+        .map((o) => ({ ...o })),
+    );
+  }
+
   beginConfirm(orderId: string): Promise<OrderTransition<"claimed" | "not_pending">> {
     this.enterOrder("beginConfirm");
     const order = this.find(orderId);

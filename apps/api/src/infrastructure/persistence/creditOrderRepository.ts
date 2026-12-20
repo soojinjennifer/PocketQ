@@ -141,6 +141,8 @@ export interface CreditOrderRepository {
   getOrderByPaymentKey(paymentKey: string): Promise<CreditOrderRecord | null>;
   /** 이 회원의 승인 중(confirming·unknown) 주문(가장 최근). */
   findInflightOrder(userId: string): Promise<CreditOrderRecord | null>;
+  /** 이 회원의 주문 중 status가 statuses인 것(오래된 것부터, 최대 limit). 탈퇴 때 결제창이 열린 pending 주문을 닫는 데 쓴다. */
+  listUserOrders(userId: string, statuses: readonly CreditOrderStatus[], limit: number): Promise<CreditOrderRecord[]>;
   /** pending → confirming(하나만). paymentKey는 저장하지 않는다(apply_paid가 토스 응답 값으로 저장). */
   beginConfirm(orderId: string): Promise<OrderTransition<"claimed" | "not_pending">>;
   applyPaid(input: ApplyPaidInput): Promise<ApplyPaidResult>;
@@ -338,6 +340,10 @@ export function createCreditOrderRepository(getClient: () => SupabaseClient): Cr
       return (await selectOrders((q) => q.eq("user_id", userId).in("status", ["confirming", "unknown"]).order("created_at", { ascending: false }).limit(1)))[0] ?? null;
     },
 
+    async listUserOrders(userId, statuses, limit) {
+      return selectOrders((q) => q.eq("user_id", userId).in("status", [...statuses]).order("created_at", { ascending: true }).limit(limit));
+    },
+
     async beginConfirm(orderId) {
       return transition(await rpc("credit_order_begin_confirm", { p_order_id: orderId }), ["claimed", "not_pending"] as const);
     },
@@ -518,6 +524,7 @@ export const creditOrderRepository: CreditOrderRepository = {
   getOrderByUuid: (id) => (databaseActive ? getDefault().getOrderByUuid(id) : Promise.resolve(null)),
   getOrderByPaymentKey: (key) => (databaseActive ? getDefault().getOrderByPaymentKey(key) : Promise.resolve(null)),
   findInflightOrder: (userId) => (databaseActive ? getDefault().findInflightOrder(userId) : Promise.resolve(null)),
+  listUserOrders: (userId, statuses, limit) => (databaseActive ? getDefault().listUserOrders(userId, statuses, limit) : Promise.resolve([])),
   beginConfirm: (orderId) => (databaseActive ? getDefault().beginConfirm(orderId) : inactive("beginConfirm")),
   applyPaid: (input) => (databaseActive ? getDefault().applyPaid(input) : inactive("applyPaid")),
   markFailed: (orderId, code, message, from) => (databaseActive ? getDefault().markFailed(orderId, code, message, from) : inactive("markFailed")),

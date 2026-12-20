@@ -795,6 +795,20 @@ describe("코드 리뷰 수정(2026-12-20)", () => {
     expect(h.credits.toss.lookupCalls).toContain(`pk_${orderId}`);
   });
 
+  it("[2] 취소 4xx인데 재조회에 끝나지 않은 취소(IN_PROGRESS)가 있음 → unknown 유지 + 알림, refund_release 없음", async () => {
+    const orderId = await buy();
+    const payment = h.credits.toss.payments.get(orderId);
+    expect(payment).toBeDefined();
+    if (payment) payment.cancels = [{ transactionKey: "tx-ip", cancelAmount: 30000, canceledAt: h.now().toISOString(), cancelStatus: "IN_PROGRESS" }];
+    h.credits.toss.cancelErrors.push(new TossApiError(400, "NOT_CANCELABLE_PAYMENT", "x"));
+    const res = await adminRefund({ orderId, kind: "withdrawal_7d", expectedAmount: 30000, requestedAt: h.now().toISOString(), reason: "x", idempotencyKey: "fix-key-0004" });
+    expect(res.body.status).toBe("unknown");
+    expect(alerts("credit_refund_unclear")).toHaveLength(1);
+    expect(alerts("credit_refund_failed")).toHaveLength(0);
+    expect(h.credits.store.ledger.map((e) => e.entryType)).toEqual(["grant", "refund_hold"]);
+    expect(h.credits.store.balanceOf(ADULT)).toBe(0);
+  });
+
   it("[2] 재조회도 실패하면 unknown 유지", async () => {
     const orderId = await buy();
     h.credits.toss.cancelErrors.push(new TossApiError(400, "NOT_CANCELABLE_PAYMENT", "x"));
@@ -834,7 +848,7 @@ describe("코드 리뷰 수정(2026-12-20)", () => {
     expect((await h.credits.store.requestRefund({ ...base, orderId: a })).outcome).toBe("existing");
   });
 
-  it("[7] 주문 키 모드 ≠ 지금 키 모드: tick이 조회하지 않고 알림만", async () => {
+  it("[7] 키 모드가 다른 unknown 주문: tick이 조회하지 않고 failed(TOSS_MODE_CHANGED)로 닫음 + critical 알림 1회", async () => {
     const { orderId } = await startOrder();
     h.credits.toss.confirmPlan.push({ type: "error", error: new TossNetworkError("timeout", "t") });
     await confirm(orderId);
@@ -843,8 +857,24 @@ describe("코드 리뷰 수정(2026-12-20)", () => {
     h.setNow(new Date(h.now().getTime() + 3 * 60_000));
     await tick();
     expect(h.credits.toss.lookupCalls.length).toBe(lookupsBefore);
-    expect(h.credits.store.orders[0]?.status).toBe("unknown");
-    expect(alerts("credit_mode_mismatch").length).toBeGreaterThan(0);
+    expect(h.credits.store.orders[0]).toMatchObject({ status: "failed", failureCode: "TOSS_MODE_CHANGED" });
+    const stuck = alerts("credit_order_stuck");
+    expect(stuck).toHaveLength(1);
+    expect(stuck[0]).toContain("TOSS_MODE_CHANGED");
+    h.setNow(new Date(h.now().getTime() + 20 * 60_000));
+    await tick();
+    expect(alerts("credit_order_stuck")).toHaveLength(1); // 닫힌 뒤에는 다시 보지 않는다
+    expect(h.credits.store.balanceOf(ADULT)).toBe(0);
+  });
+
+  it("[7] 키 모드가 다른 pending 주문: 30분 뒤 tick이 failed(TOSS_MODE_CHANGED)로 닫음 + warn 1회", async () => {
+    const { orderId } = await startOrder();
+    h.credits.store.patchOrder(orderId, { tossMode: "live" });
+    h.setNow(new Date(h.now().getTime() + 31 * 60_000));
+    await tick();
+    expect(h.credits.store.orders[0]).toMatchObject({ status: "failed", failureCode: "TOSS_MODE_CHANGED" });
+    expect(alerts("credit_mode_mismatch")).toHaveLength(1);
+    expect(h.credits.toss.lookupCalls).toHaveLength(0);
   });
 
   it("[7] 관리자 환불: 주문 키 모드가 다르면 409, 토스 취소 없음", async () => {

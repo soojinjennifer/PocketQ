@@ -7,6 +7,7 @@ import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountWithdrawalReader, WithdrawalSubscriptionSnapshot } from "../../infrastructure/persistence/accountWithdrawalRepository";
 import { FakeConsentRepository } from "../../test-support/fakeConsentRepository";
+import { FakeCreditStore } from "../../test-support/fakeCreditStore";
 
 const getUserMock = vi.fn();
 vi.mock("@supabase/supabase-js", () => ({
@@ -36,6 +37,12 @@ interface ReaderState {
   paid: number;
   bonus: number;
   fail: boolean;
+  /** 결제창만 열린 pending 충전 주문 수. 있으면 reader에 closePendingCreditOrders를 붙인다. */
+  pendingCredit?: number;
+  /** pending을 닫는 사이 승인이 시작된 경우(닫은 뒤 승인 중으로 보임). */
+  raceToConfirming?: boolean;
+  closeFails?: boolean;
+  closed?: number;
 }
 
 function fakeReader(state: ReaderState): AccountWithdrawalReader {
@@ -46,6 +53,16 @@ function fakeReader(state: ReaderState): AccountWithdrawalReader {
     inflightOrderSubscriptionId: () => guard(state.inflight),
     hasInflightCreditOrder: () => guard(state.creditInflight),
     creditBalances: () => guard({ paid: state.paid, bonus: state.bonus }),
+    ...(state.pendingCredit !== undefined
+      ? {
+          closePendingCreditOrders: () => {
+            if (state.raceToConfirming) state.creditInflight = true;
+            if (state.closeFails) return Promise.reject(new Error("db down"));
+            state.closed = state.pendingCredit ?? 0;
+            return Promise.resolve(state.closed);
+          },
+        }
+      : {}),
   };
 }
 
@@ -170,6 +187,35 @@ describe("POST /api/account/overseas-storage-withdrawal", () => {
     expect(w.deleteUser).toHaveBeenCalledTimes(1);
   });
 
+  it("결제창만 열린 pending 충전 주문은 막지 않는다 → 닫고 204(2026-12-20 오너 결정)", async () => {
+    const w = world({ pendingCredit: 2 });
+    expect((await post(w.app)).status).toBe(204);
+    expect(w.state.closed).toBe(2);
+    expect(w.deleteUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("pending을 닫는 사이 승인이 시작됐으면 → 409 credit_payment_in_progress, 삭제 0", async () => {
+    const w = world({ pendingCredit: 1, raceToConfirming: true });
+    const res = await post(w.app);
+    expect(res.status).toBe(409);
+    expect(res.body.error.details).toEqual({ reason: "credit_payment_in_progress" });
+    expect(w.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("pending 닫기가 실패해도 탈퇴는 진행(탈퇴 뒤 confirm은 본인 주문이 아니라 404, tick이 30분 뒤 만료)", async () => {
+    const w = world({ pendingCredit: 1, closeFails: true });
+    expect((await post(w.app)).status).toBe(204);
+    expect(w.deleteUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("pending 닫기가 실패해도 승인 경합 재확인은 한다: 그 사이 confirming이 됐으면 409, 지우지 않는다", async () => {
+    const w = world({ pendingCredit: 1, closeFails: true, raceToConfirming: true });
+    const res = await post(w.app);
+    expect(res.status).toBe(409);
+    expect(res.body.error.details).toEqual({ reason: "credit_payment_in_progress" });
+    expect(w.deleteUser).not.toHaveBeenCalled();
+  });
+
   it("허용 → 204, storage·ai_processing withdraw 2행 + deleteUser 1회", async () => {
     const w = world({ bonus: 3 });
     const res = await post(w.app);
@@ -225,6 +271,42 @@ describe("POST /api/account/overseas-storage-withdrawal", () => {
 });
 
 describe("createAccountWithdrawalReader(기본 결제 상태 읽기)", () => {
+  it("closePendingCreditOrders: 그 회원의 pending만 failed(ACCOUNT_WITHDRAWN), confirming·다른 회원은 그대로 / DB 비활성이면 0", async () => {
+    const store = new FakeCreditStore();
+    store.nowMs = () => NOW.getTime();
+    const base = {
+      packId: "credit_10000",
+      tossMode: "test" as const,
+      pricingVersion: "cpp10-wpc100",
+      termsVersion: "terms-v1.2",
+      refundPolicyVersion: "refund-v1",
+      shownAmount: 10000,
+      shownCredits: 100,
+      shownCreditsPerProblem: 10,
+      ageDeclaration: "adult_19_plus" as const,
+      guardianConsentId: null,
+      consentedAt: NOW,
+    };
+    await store.createOrder({ ...base, userId: USER, orderId: `cr_${"1".repeat(32)}` });
+    await store.createOrder({ ...base, userId: "other-user", orderId: `cr_${"3".repeat(32)}` });
+    const reader = createAccountWithdrawalReader({
+      credits: { getBalanceDetail: () => Promise.resolve({ hasAccount: false, balance: 0, paid: 0, bonus: 0 }) },
+      creditOrders: store,
+      creditOrderDatabaseActive: () => true,
+      databaseActive: () => false,
+    });
+    expect(await reader.closePendingCreditOrders?.(USER)).toBe(1);
+    expect(store.orders.find((o) => o.userId === USER)).toMatchObject({ status: "failed", failureCode: "ACCOUNT_WITHDRAWN" });
+    expect(store.orders.find((o) => o.userId === "other-user")?.status).toBe("pending");
+    await store.createOrder({ ...base, userId: USER, orderId: `cr_${"2".repeat(32)}` });
+    await store.beginConfirm(`cr_${"2".repeat(32)}`);
+    expect(await reader.closePendingCreditOrders?.(USER)).toBe(0);
+    expect(await reader.hasInflightCreditOrder(USER)).toBe(true);
+
+    const inactive = createAccountWithdrawalReader({ creditOrders: store, creditOrderDatabaseActive: () => false, databaseActive: () => false });
+    expect(await inactive.closePendingCreditOrders?.("other-user")).toBe(0);
+  });
+
   it("결제 DB 비활성이면 Supabase를 부르지 않고 없음", async () => {
     const from = vi.fn();
     const ops = { getLatestSubscription: vi.fn() };

@@ -531,8 +531,8 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://pocketq-api.groundmoyo
 | critical | `credit_ledger_mismatch` | (C2) 충전 일일 대조의 원장 정합성 불일치(`code` = 계정/주문/차감 건수). `select credit_reconcile_report();`로 확인 |
 | critical | `credit_refund_failed` | (C2) 충전 환불을 토스가 거절(회수한 크레딧은 되돌림) 또는 미확정 14일 초과(`code: resend_deadline`) — 상점관리자에서 확인 후 수동 처리 |
 | critical | `credit_canceled_before_grant` | (C2) 지급 전 충전 주문이 토스에서 이미 `CANCELED`·`PARTIAL_CANCELED` — 지급 안 함, 주문 `failed`. 아래 "선불 크레딧 C2 적용" 7 |
-| critical | `credit_order_stuck` | (C2) 토스 상태가 24시간 넘게 미확정 — 주문 `failed`(`TOSS_NONTERMINAL_TIMEOUT`). 상점관리자에서 그 결제 확인 |
-| critical | `credit_refund_unclear` | (C2) 충전 환불을 토스가 4xx로 거절했는데 재조회로 결과를 확정할 수 없음 — 환불 `unknown` 유지(회수 예약 유지), 상점관리자에서 취소 내역 확인. 14일 넘으면 아래 "14일이 지난 미확정 충전 환불" |
+| critical | `credit_order_stuck` | (C2) 토스 상태가 24시간(오너 결정 2026-12-20) 넘게 미확정 — 주문 `failed`(`TOSS_NONTERMINAL_TIMEOUT`), 또는 키 모드가 바뀌어 승인 결과를 조회할 수 없는 `confirming`·`unknown` 주문을 `failed`(`code: TOSS_MODE_CHANGED`)로 닫음. 상점관리자(이전 키 포함)에서 그 결제 확인 |
+| critical | `credit_refund_unclear` | (C2) 충전 환불을 토스가 4xx로 거절했는데 재조회로 결과를 확정할 수 없음(재조회 실패·`DONE`이 아닌 취소 있음·금액 애매) — 환불 `unknown` 유지(회수 예약 유지), 상점관리자에서 취소 내역 확인. 14일 넘으면 아래 "14일이 지난 미확정 충전 환불" |
 | warn | `credit_paid_recovered` | (C2) 실패·만료로 닫힌 충전 주문이 토스에서 승인돼 있어 크레딧을 지급함(돈을 받았으므로). 사용자 문의 대비 확인 |
 | warn | `credit_mode_mismatch` | (C2) 충전 주문의 키 모드(`code` = `주문->지금`)가 지금 일반결제 키와 달라 조회·취소를 건너뜀. 아래 "테스트 키 → 라이브 키 전환" |
 | warn | `renewal_no_card`·`renewal_guardian_missing` | 카드 없음·보호자 동의 없음으로 past_due(사용자 조치 대기) |
@@ -1058,13 +1058,15 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 5. **켜기**: `update billing_settings set credits_enabled = true;`(C1과 같은 스위치 — 차감도 같이 켜진다). 약관 v1.2 시행(`checkout_opens_at`)이 지나 있어야 열린다.
    - **주의: `credits_enabled = true`는 충전 결제만 여는 게 아니라 C1 크레딧 차감도 바로 시작한다**(Basic·체험·무료 운영이 아닌 사용자는 문제마다 10크레딧을 쓰고, 잔액이 없으면 `402 credits_exhausted`). 웹 충전 화면(C4)이 배포되기 전에 켜면 잔액이 없는 사용자는 충전할 방법 없이 막힌다. **C4 배포·확인 뒤에만 켠다.** 테스트는 Supabase 테스트 브랜치에서만 켠다.
 6. **운영**: 10분 tick에 `credit_orders` 단계가 붙는다(승인 미확정 주문 조회·pending 30분 만료·충전 환불 재전송, KST 05:00 이후 하루 1회 충전 일일 대조 `[credit-reconcile-daily]`). 관리자 API: `POST /admin/billing/credits/adjust`·`refund-quote`·`refund`(기존 관리자 환불과 같은 3중 인증·`[billing-admin]` 로그). 상점관리자에서 직접 취소하면 `credit_external_cancel` 알림만 나고 크레딧은 그대로다 — `adjust`로 회수한다.
-7. **지급 전 취소·미확정 주문**: 지급 전 주문이 토스에서 이미 `CANCELED`·`PARTIAL_CANCELED`면 서버는 지급하지 않고 주문을 `failed`(`TOSS_CANCELED_BEFORE_GRANT`)로 닫으며 critical `credit_canceled_before_grant`를 낸다. 부분 취소라 남은 금액이 있으면 상점관리자에서 결제를 확인하고 ① 남은 금액도 취소하거나 ② 그 금액만큼 `adjust`로 지급한다(사용자 안내 포함). 토스 상태가 24시간 넘게 `READY`·`IN_PROGRESS`로 남으면 `failed`(`TOSS_NONTERMINAL_TIMEOUT`) + `credit_order_stuck` — 상점관리자에서 그 결제를 확인한다(나중에 `DONE`이 되면 tick·대조가 지급하고 `credit_paid_recovered`).
+7. **지급 전 취소·미확정 주문**(2026-12-20 오너 결정: 취소된 결제에는 크레딧을 주지 않는다, 미확정 기한 24시간): 지급 전 주문이 토스에서 이미 `CANCELED`·`PARTIAL_CANCELED`면 서버는 지급하지 않고 주문을 `failed`(`TOSS_CANCELED_BEFORE_GRANT`)로 닫으며 critical `credit_canceled_before_grant`를 낸다. 부분 취소라 남은 금액이 있으면 상점관리자에서 결제를 확인하고 ① 남은 금액도 취소하거나 ② 그 금액만큼 `adjust`로 지급한다(사용자 안내 포함). 토스 상태가 24시간 넘게 `READY`·`IN_PROGRESS`로 남으면 `failed`(`TOSS_NONTERMINAL_TIMEOUT`) + `credit_order_stuck` — 상점관리자에서 그 결제를 확인한다(나중에 `DONE`이 되면 tick·대조가 지급하고 `credit_paid_recovered`).
+
+8. **탈퇴와 충전 주문**(2026-12-20 오너 결정): 결제창만 연 `pending` 주문은 탈퇴를 막지 않는다. 탈퇴 처리 때 그 회원의 `pending` 주문을 `failed`(`ACCOUNT_WITHDRAWN`)로 닫는다. 토스는 서버의 승인 요청(`/v1/payments/confirm`) 없이는 청구하지 않으므로 그 주문으로는 돈이 나가지 않는다. 승인 중(`confirming`·`unknown`)이면 지금처럼 탈퇴를 막는다.
 
 ### 테스트 키 → 라이브 키 전환 (남은 테스트 주문)
 
-- 주문마다 만든 키 모드(`credit_orders.toss_mode`)가 남는다. 라이브 키로 바꾼 뒤 `toss_mode = 'test'` 주문은 **서버가 토스를 부르지 않는다**: tick 조회·일일 대조·환불 재전송은 건너뛰고 warn `credit_mode_mismatch`(`code` = `test->live`, `step`)만 남긴다. 관리자 환불은 `409 conflict`(`details.reason: "toss_mode_mismatch"`), 사용자가 남은 테스트 주문으로 confirm하면 `409 credit_order_not_payable`(`toss_mode_changed`, `pending`이면 `failed`로 닫음). 자동으로 정리하지 않는다.
+- 주문마다 만든 키 모드(`credit_orders.toss_mode`)가 남는다. 라이브 키로 바꾼 뒤 `toss_mode = 'test'` 주문은 **서버가 토스를 부르지 않는다**. 열린 주문(`pending`은 30분 뒤, `confirming`·`unknown`은 2분 뒤 tick)은 `failed`(`TOSS_MODE_CHANGED`)로 닫고 알림 1회를 낸다 — `pending`은 warn `credit_mode_mismatch`(`code` = `test->live`), 승인 호출 뒤였던 `confirming`·`unknown`은 critical `credit_order_stuck`(`code` = `TOSS_MODE_CHANGED`, 테스트 키 상점관리자에서 결제 여부 확인). 지급된 주문의 일일 대조·환불 재전송은 건너뛰고 `credit_mode_mismatch`만 남긴다. 관리자 환불은 `409 conflict`(`details.reason: "toss_mode_mismatch"`), 사용자가 남은 테스트 주문으로 confirm하면 `409 credit_order_not_payable`(`toss_mode_changed`, `pending`이면 `failed`로 닫음). 자동으로 정리하지 않는다.
 - 전환 전에 할 일: ① 테스트 주문 중 `confirming`·`unknown`·`requested`/`unknown` 환불이 없는지 확인(`select order_id, status from credit_orders where toss_mode = 'test' and status in ('pending','confirming','unknown');`, `select id, status from credit_refunds where status in ('requested','unknown');`). 있으면 테스트 키로 정리한 뒤 바꾼다. ② 테스트 주문으로 받은 크레딧은 실제 돈이 아니므로, 운영 DB에서 테스트를 했다면 `adjust`(음수)로 회수하고 사유를 남긴다.
-- 전환 뒤 남은 `pending` 테스트 주문은 위 confirm 경로나 tick이 건드리지 않으므로 그대로 남는다(지급 0, 영향 없음). 경고가 계속 나면 `update credit_orders set status = 'failed', failure_code = 'TOSS_MODE_CHANGED' where toss_mode = 'test' and status in ('pending','confirming','unknown');`로 닫는다(지급된 적 없는 주문만 — `paid` 계열은 건드리지 않는다).
+- 열린 테스트 주문은 tick이 위처럼 닫으므로 수동 SQL은 필요 없다(지급 0).
 
 ### 14일이 지난 미확정 충전 환불 (수동 정리)
 
