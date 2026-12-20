@@ -14,8 +14,22 @@ export interface TossBillingAuthRequest {
   failUrl: string;
 }
 
+/**
+ * 일반결제(카드) 결제창 — 크레딧 충전(C4). 금액은 start 응답 `amount`(서버 값) 그대로.
+ * 확인 필요(계획 R-3): iPad Safari 리다이렉트 동작·같은 orderId 재사용(L1 Q40) — 아래 이름은 토스 v2 문서 기준 기본안이다.
+ */
+export interface TossPaymentRequest {
+  method: "CARD";
+  amount: { currency: "KRW"; value: number };
+  orderId: string;
+  orderName: string;
+  successUrl: string;
+  failUrl: string;
+}
+
 export interface TossPaymentInstance {
   requestBillingAuth: (request: TossBillingAuthRequest) => Promise<void>;
+  requestPayment: (request: TossPaymentRequest) => Promise<void>;
 }
 
 export interface TossPaymentsInstance {

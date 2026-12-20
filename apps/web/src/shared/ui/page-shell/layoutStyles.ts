@@ -66,6 +66,15 @@ export const PLAN_CHECKOUT_COLUMNS =
   "grid w-full grid-cols-1 gap-4 lg:grid-cols-[minmax(0,424fr)_minmax(0,600fr)] lg:items-start";
 
 /**
+ * 크레딧 충전(BILL-12B `592:1036`) 콘텐츠 폭 — Figma `592:1045` 786 실측. 가로 1194에서도 한 칸(design 사전 검토 2026-12-20),
+ * iPad 세로·Split View는 `AppPageShell` 안쪽 여백까지 줄어든다.
+ */
+export const CREDIT_CHARGE_CONTENT = "w-full max-w-[786px]";
+
+/** 세로로 쌓는 카드·폼 묶음 간격 16(크레딧 충전 카드 1→카드 2, Figma `592:1047` / 보호자 동의 입력 폼 5A). */
+export const CARD_STACK = "flex flex-col gap-4";
+
+/**
  * 결제 내역·청구서(BILL-11 `494:841`) 콘텐츠 폭 — Figma History Card `494:854` 720 실측(기존 `PaymentHistoryList` 값 이동).
  */
 export const HISTORY_CONTENT = "w-full max-w-[720px]";

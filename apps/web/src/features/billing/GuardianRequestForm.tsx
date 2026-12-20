@@ -7,7 +7,7 @@ import { TextField } from "../../shared/ui/input/TextField";
 import { InlineAlert } from "../../shared/ui/inline-alert/InlineAlert";
 import { ScreenTitle } from "../../shared/ui/screen-title/ScreenTitle";
 import { billingErrorMessage } from "./billingErrors";
-import { CENTERED_PILL, FOOTNOTE_LABEL } from "../../shared/ui/page-shell/layoutStyles";
+import { CENTERED_PILL, FOOTNOTE_LABEL, CARD_STACK } from "../../shared/ui/page-shell/layoutStyles";
 
 const RELATIONS: readonly ChoiceOption<GuardianRelation>[] = [
   { value: "father", title: "부" },
@@ -60,7 +60,7 @@ export function GuardianRequestForm({ onSubmit, onCancel }: GuardianRequestFormP
   return (
     <PanelCard variant="form" tone="light-green" as="section" aria-labelledby={titleId}>
       <form
-        className="flex flex-col gap-4"
+        className={CARD_STACK}
         aria-labelledby={titleId}
         onSubmit={(event) => void handleSubmit(event)}
       >

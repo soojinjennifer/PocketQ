@@ -14,6 +14,9 @@ import { SolveLandscapePage } from "../pages/solve/landscape/SolveLandscapePage"
 import { SolvePencilcanvasPage } from "../pages/solve/pencilcanvas/SolvePencilcanvasPage";
 import { CardChangeReturnPage } from "../pages/billing/CardChangeReturnPage";
 import { CheckoutReturnPage } from "../pages/billing/CheckoutReturnPage";
+import { CreditChargePage } from "../pages/billing/CreditChargePage";
+import { CreditCheckoutReturnPage } from "../pages/billing/CreditCheckoutReturnPage";
+import { CreditsOpenGate } from "../features/billing/credits/CreditsOpenGate";
 import { ManageSubscriptionPage } from "../pages/billing/ManageSubscriptionPage";
 import { PaymentHistoryPage } from "../pages/billing/PaymentHistoryPage";
 import { SubscribePage } from "../pages/billing/SubscribePage";
@@ -147,6 +150,34 @@ const appRoutes: RouteObject[] = [
     element: (
       <ProtectedRoute>
         <CardChangeReturnPage mode="fail" />
+      </ProtectedRoute>
+    ),
+  },
+  // 선불 크레딧 충전 C4 — 12B 충전(게이트: 닫혀 있으면 없는 페이지와 같은 화면, D-W1) / 12C 결제창 복귀(게이트 없음 — 결제 도중
+  // 스위치가 닫히면 서버 403 → 실패 팝업). 복귀 화면은 `/billing/` 접두사라 비로그인이면 로그인 후 같은 URL(F7).
+  {
+    path: "/billing/credits",
+    element: (
+      <ProtectedRoute>
+        <CreditsOpenGate fallback={<NotFoundPage />}>
+          <CreditChargePage />
+        </CreditsOpenGate>
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/billing/credits/success",
+    element: (
+      <ProtectedRoute>
+        <CreditCheckoutReturnPage mode="success" />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/billing/credits/fail",
+    element: (
+      <ProtectedRoute>
+        <CreditCheckoutReturnPage mode="fail" />
       </ProtectedRoute>
     ),
   },

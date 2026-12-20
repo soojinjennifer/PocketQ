@@ -15,7 +15,18 @@ export type PaymentResultViewProps =
       /** 비활성 주 버튼 문구 — 누른 버튼 그대로(기본: 카드 등록 복귀 "동의하고 카드 등록·결제하기", 재결제는 "결제 다시 시도"). */
       actionLabel?: string;
     }
-  | { kind: "success"; nextBillingDate?: string }
+  | {
+      kind: "success";
+      nextBillingDate?: string;
+      /**
+       * 다른 결제(크레딧 충전 12C — Figma 없음, 7B 틀 임시 사용)의 성공 문구·이동. 넘기지 않으면 Basic 구독 성공 그대로
+       * ("Basic 구독이 시작되었어요" → "문제 풀기", 기존 DOM 불변). `description`을 넘기면 `nextBillingDate`는 무시한다.
+       */
+      title?: string;
+      description?: string;
+      actionLabel?: string;
+      onAction?: () => void;
+    }
   | { kind: "failure"; title: string; message: string; actionLabel: string; onAction: () => void };
 
 /**
@@ -36,14 +47,15 @@ export function PaymentResultView(props: PaymentResultViewProps) {
     return (
       <Modal
         icon="check"
-        title="Basic 구독이 시작되었어요"
+        title={props.title ?? "Basic 구독이 시작되었어요"}
         description={
-          props.nextBillingDate
+          props.description ??
+          (props.nextBillingDate
             ? `다음 결제일은 ${formatYmd(props.nextBillingDate)}이에요.`
-            : undefined
+            : undefined)
         }
-        actionLabel="문제 풀기"
-        onAction={() => void navigate("/solve/pencilcanvas", { replace: true })}
+        actionLabel={props.actionLabel ?? "문제 풀기"}
+        onAction={props.onAction ?? (() => void navigate("/solve/pencilcanvas", { replace: true }))}
       />
     );
   }

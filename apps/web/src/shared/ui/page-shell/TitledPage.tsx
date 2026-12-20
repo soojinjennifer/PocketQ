@@ -2,6 +2,7 @@ import { useId, type ReactNode } from "react";
 import { ScreenTitle } from "../screen-title/ScreenTitle";
 import {
   CHECKOUT_PAGE_CONTENT,
+  CREDIT_CHARGE_CONTENT,
   FLOW_CARD,
   HISTORY_CONTENT,
   PAGE_STACK,
@@ -10,7 +11,7 @@ import {
   WIDE_CONTENT,
 } from "./layoutStyles";
 
-export type TitledPageWidth = "flow" | "history" | "checkout" | "wide";
+export type TitledPageWidth = "flow" | "history" | "checkout" | "wide" | "credit";
 
 interface TitledPageProps {
   /** Title 1(28/34 Bold) 가운데 `<h1>` — 화면에 하나. */
@@ -24,7 +25,8 @@ interface TitledPageProps {
 }
 
 /**
- * flow 560(보호자 동의 5A) · history 720(결제 내역 11) · checkout 600 → `lg` 1040(구독 결제 3A/3B·재결제) · wide 1040(구독 관리 8A).
+ * flow 560(보호자 동의 5A) · history 720(결제 내역 11) · checkout 600 → `lg` 1040(구독 결제 3A/3B·재결제) · wide 1040(구독 관리 8A)
+ * · credit 786(크레딧 충전 12B, 한 칸).
  * 모두 `w-full max-w-*` — iPad 세로·Split View에서는 `AppPageShell` 안쪽 여백까지 줄어든다.
  */
 const WIDTH_STYLES: Record<TitledPageWidth, string> = {
@@ -32,6 +34,7 @@ const WIDTH_STYLES: Record<TitledPageWidth, string> = {
   history: HISTORY_CONTENT,
   checkout: CHECKOUT_PAGE_CONTENT,
   wide: WIDE_CONTENT,
+  credit: CREDIT_CHARGE_CONTENT,
 };
 
 /**

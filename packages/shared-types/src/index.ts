@@ -1288,11 +1288,17 @@ export interface CreditBalanceSummary {
   bonusBalance: number;
 }
 
+/** 12B 잔액 줄("N문제 · M크레딧")용. 문제 수도 서버 값이다(화면이 계산하지 않는다, D-W2 2026-12-20). */
+export interface CreditPreviewBalance extends CreditBalanceSummary {
+  /** floor(balance / creditsPerProblem). creditsPerProblem이 0 이하면 0. */
+  problems: number;
+}
+
 export interface CreditCheckoutPreviewOpen {
   available: true;
   blocker: CreditCheckoutBlocker | null;
   ageDeclaration: "adult_19_plus" | "minor_under_19" | null;
-  balance: CreditBalanceSummary;
+  balance: CreditPreviewBalance;
   creditsPerProblem: number;
   wonPerCredit: number;
   packs: CreditCheckoutPack[];

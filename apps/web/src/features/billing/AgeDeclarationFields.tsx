@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
+import type { AgeDeclaration } from "shared-types";
 import { Button } from "../../shared/ui/button/Button";
-import { ChoiceGroup } from "../../shared/ui/choice-group/ChoiceGroup";
+import { ChoiceGroup, type ChoiceOption } from "../../shared/ui/choice-group/ChoiceGroup";
 import { InlineAlert } from "../../shared/ui/inline-alert/InlineAlert";
 import { AGE_DECLARATION_HINT, AGE_DECLARATION_OPTIONS } from "./ageDeclarationCopy";
 import type { AgeDeclarationForm } from "./useAgeDeclarationForm";
@@ -9,6 +10,8 @@ interface AgeDeclarationFieldsProps {
   /** 라디오 그룹 이름 — 보이는 제목 id. */
   labelledBy: string;
   form: AgeDeclarationForm;
+  /** 선택지 문구. 기본은 구독용(`AGE_DECLARATION_OPTIONS`, 기존 DOM 그대로) — 크레딧 충전 연령 단계는 충전용 문구를 넘긴다. */
+  options?: readonly ChoiceOption<AgeDeclaration>[];
 }
 
 /**
@@ -17,7 +20,11 @@ interface AgeDeclarationFieldsProps {
  * 저장 중에는 "다음"(과 팝업 X)이 비활성이 되어 포커스가 body로 빠지므로, 저장 실패(오류 표시) 뒤에는
  * 다시 활성화된 "다음"으로 포커스를 되돌린다. 성공 경로는 호출 측이 단계 전환·이동하므로 건드리지 않는다.
  */
-export function AgeDeclarationFields({ labelledBy, form }: AgeDeclarationFieldsProps) {
+export function AgeDeclarationFields({
+  labelledBy,
+  form,
+  options = AGE_DECLARATION_OPTIONS,
+}: AgeDeclarationFieldsProps) {
   const hintId = useId();
   const { selected, submitting, error, select, submit } = form;
   const nextButtonRef = useRef<HTMLButtonElement>(null);
@@ -32,7 +39,7 @@ export function AgeDeclarationFields({ labelledBy, form }: AgeDeclarationFieldsP
       <ChoiceGroup
         variant="card"
         labelledBy={labelledBy}
-        options={AGE_DECLARATION_OPTIONS}
+        options={options}
         value={selected}
         onChange={select}
         disabled={submitting}

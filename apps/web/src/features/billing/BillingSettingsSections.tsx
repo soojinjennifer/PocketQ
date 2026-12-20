@@ -15,6 +15,7 @@ import { useBillingStatus } from "./useBillingStatus";
 import { useBillingSubscription } from "./useBillingSubscription";
 import { useGuardianCurrent } from "./useGuardianCurrent";
 import { useStartCardChange } from "./useStartCardChange";
+import { CreditSettingsRow } from "./credits/CreditSettingsRow";
 
 interface BillingSettingsSectionsProps {
   /**
@@ -101,6 +102,8 @@ export function BillingSettingsSections({ accountSection }: BillingSettingsSecti
           ) : unsubscribed?.cardChangeNone ? (
             <MenuRow label="결제 카드 변경" value="없음" />
           ) : null}
+          {/* 크레딧 충전(D-W9): 충전이 열려 있을 때만 — 닫혀 있으면 null이라 기존 DOM 그대로. */}
+          <CreditSettingsRow />
           {cardChange.error ? (
             <div className="py-3">
               <InlineAlert message={cardChange.error} />

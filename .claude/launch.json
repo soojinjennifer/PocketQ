@@ -1,0 +1,22 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web-subscribe-preview",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "VITE_SUPABASE_URL=https://placeholder.supabase.co",
+        "VITE_SUPABASE_ANON_KEY=placeholder",
+        "pnpm",
+        "-C",
+        "apps/web",
+        "exec",
+        "vite",
+        "--port",
+        "5179",
+        "--strictPort"
+      ],
+      "port": 5179
+    }
+  ]
+}
