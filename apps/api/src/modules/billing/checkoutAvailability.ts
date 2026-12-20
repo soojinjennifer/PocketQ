@@ -68,7 +68,7 @@ export interface OpenCheckoutSettings {
 const SECRET_KEY_PATTERN = /^(test|live)_sk_[A-Za-z0-9]+$/;
 const CLIENT_KEY_PATTERN = /^(test|live)_ck_[A-Za-z0-9]+$/;
 
-function parseWebOrigin(raw: string, nodeEnv: string): string | null {
+export function parseWebOrigin(raw: string, nodeEnv: string): string | null {
   const trimmed = raw.trim();
   if (trimmed === "") return null;
   let url: URL;

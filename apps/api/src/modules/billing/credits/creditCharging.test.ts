@@ -89,24 +89,41 @@ describe("동시 예약", () => {
 });
 
 describe("차감 순서·확정·반환", () => {
-  it("유상 크레딧을 보너스보다 먼저 쓴다(보너스가 먼저 지급돼도)", async () => {
+  it("충전 거래 오래된 순서로 쓴다(C2 FIFO) — 먼저 지급된 보너스를 나중 유상보다 먼저", async () => {
     await grant(0, 20, "bonus-first");
     await grant(15, 0, "paid-later");
-    const first = await charging.begin(creditRequest(), { problemId: "a", route: "solve" });
-    expect(first.ok).toBe(true);
     const paidLot = repo.lots.find((l) => l.kind === "paid");
     const bonusLot = repo.lots.find((l) => l.kind === "bonus");
-    expect(paidLot?.remaining).toBe(5);
-    expect(bonusLot?.remaining).toBe(20);
-    // 두 번째: 유상 5 + 보너스 5
+    await charging.begin(creditRequest(), { problemId: "a", route: "solve" });
+    expect(bonusLot?.remaining).toBe(10);
+    expect(paidLot?.remaining).toBe(15);
     await charging.begin(creditRequest(), { problemId: "b", route: "solve" });
-    expect(paidLot?.remaining).toBe(0);
-    expect(bonusLot?.remaining).toBe(15);
+    expect(bonusLot?.remaining).toBe(0);
+    expect(paidLot?.remaining).toBe(15);
+    // 세 번째: 보너스가 끝났으니 다음 거래(유상)
+    await charging.begin(creditRequest(), { problemId: "c", route: "solve" });
+    expect(paidLot?.remaining).toBe(5);
     const holds = repo.ledger.filter((e) => e.entryType === "hold");
     expect(holds.map((e) => [e.paidDelta, e.bonusDelta])).toEqual([
+      [0, -10],
+      [0, -10],
       [-10, 0],
-      [-5, -5],
     ]);
+  });
+
+  it("한 충전 거래 안에서는 유상 → 그 거래 보너스, 그다음 거래로 넘어간다", async () => {
+    await grant(5, 8, "txn-1");
+    await grant(20, 3, "txn-2");
+    await charging.begin(creditRequest(), { problemId: "a", route: "solve" });
+    await charging.begin(creditRequest(), { problemId: "b", route: "solve" });
+    const holds = repo.ledger.filter((e) => e.entryType === "hold");
+    // 1차: txn-1 유상 5 + txn-1 보너스 5 / 2차: txn-1 보너스 3 + txn-2 유상 7
+    expect(holds.map((e) => [e.paidDelta, e.bonusDelta])).toEqual([
+      [-5, -5],
+      [-7, -3],
+    ]);
+    const txn2Bonus = repo.lots.filter((l) => l.kind === "bonus")[1];
+    expect(txn2Bonus?.remaining).toBe(3);
   });
 
   it("성공하면 확정 — 같은 문제는 잔액 0이어도 계속 쓴다(새 차감 없음)", async () => {

@@ -21,11 +21,30 @@ import { createFakeAppleWorld, type FakeAppleWorld } from "./apple/fakeAppleWorl
 import { kst, PAID_SETTINGS } from "./billingFixtures";
 import { createInMemoryBillingStore, type InMemoryBillingStore } from "./inMemoryBillingStore";
 import { FakeConsentRepository } from "./fakeConsentRepository";
+import { FakeCreditStore } from "./fakeCreditStore";
+import { FakeTossPaymentClient } from "./fakeTossPaymentClient";
+import { evaluateCreditPaymentConfig, type CreditPaymentConfigResult } from "../modules/billing/credits/creditPaymentConfig";
 
 export const TEST_SECRET_KEY = "test_sk_FAKESECRETvalue0000000001";
 export const TEST_CLIENT_KEY = "test_ck_FAKECLIENTvalue000000001";
 export const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
 export const TEST_WEB_ORIGIN = "https://pocketq.test";
+/** 선불 크레딧 C2 일반결제 테스트 키(가짜 — 실제 키 아님). 빌링 키와 다른 값. */
+export const TEST_PAYMENT_SECRET_KEY = "test_sk_FAKEPAYMENTsecret000000001";
+export const TEST_PAYMENT_CLIENT_KEY = "test_ck_FAKEPAYMENTclient000000001";
+/** 충전 웹훅 테스트 보안 키(64자 hex, 실제 키 아님). */
+export const TEST_PAYMENT_WEBHOOK_SECRET = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+export function openCreditPaymentConfig(): CreditPaymentConfigResult {
+  return evaluateCreditPaymentConfig({
+    secretKey: TEST_PAYMENT_SECRET_KEY,
+    clientKey: TEST_PAYMENT_CLIENT_KEY,
+    billingSecretKey: TEST_SECRET_KEY,
+    liveKeysAllowed: false,
+    webOrigin: TEST_WEB_ORIGIN,
+    nodeEnv: "test",
+  });
+}
 
 export const OPEN_CHECKOUT_SETTINGS: CheckoutSettings = {
   checkoutOpensAt: kst("2026-12-01T00:00"),
@@ -93,6 +112,13 @@ export interface Harness {
    * 운영 기본(`createDefaultBillingDeps`)은 닫힘이다. 닫힘 동작은 `setMinorPaymentOpen(false)`로 확인한다.
    */
   setMinorPaymentOpen(open: boolean): void;
+  /** 선불 크레딧 C2(`options.credits`가 있을 때만 앱에 연결된다): 메모리 크레딧·주문 저장소와 가짜 토스 일반결제. */
+  credits: {
+    store: FakeCreditStore;
+    toss: FakeTossPaymentClient;
+    /** 일반결제 클라이언트를 만든 횟수(닫혀 있으면 0). */
+    factoryCalls(): number;
+  };
 }
 
 export const TEST_CRON_SECRET = "test-cron-secret-VALUE-0001";
@@ -119,6 +145,8 @@ export interface HarnessOptions {
   guardianNotifier?: GuardianNotifier;
   /** 만 19세 미만 Basic 결제 정책 초기값(기본 true — 열림). */
   minorPaymentOpen?: boolean;
+  /** 선불 크레딧 C2를 연결한다. paymentConfig 기본 = 테스트 일반결제 키(열림). 생략하면 C2는 기본(닫힘) 구성. */
+  credits?: { paymentConfig?: CreditPaymentConfigResult; webhookSecret?: string };
   /** 3A Apple을 연다(테스트 루트·가짜 App Store·온라인 검사 끔). 기본 닫힘. */
   apple?: {
     acceptedEnvironments?: string;
@@ -161,6 +189,12 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     assertMinorPaymentOpen: (ageDeclaration) => fixedMinorPaymentPolicy(minorOpen).assertMinorPaymentOpen(ageDeclaration),
   };
   const consent = new FakeConsentRepository(clock);
+  const creditStore = new FakeCreditStore();
+  creditStore.nowMs = () => clock().getTime();
+  creditStore.settings = { ...creditStore.settings, enabled: true };
+  const tossPayment = new FakeTossPaymentClient();
+  tossPayment.now = clock;
+  let paymentFactoryCalls = 0;
   const world = createFakeAppleWorld({ clock });
   const appleOptions = options.apple;
   const sandboxAllowed = new Set<string>(appleOptions?.sandboxAllowedUserIds ?? []);
@@ -214,6 +248,20 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     tossWebhook: { secret: options.webhook?.secret ?? TEST_WEBHOOK_SECRET, ...(options.webhook?.keyFormat ? { keyFormat: options.webhook.keyFormat } : {}) },
     nowMs: () => clock().getTime(),
     reconcileSleep: () => Promise.resolve(),
+    ...(options.credits
+      ? {
+          credits: {
+            paymentConfig: options.credits.paymentConfig ?? openCreditPaymentConfig(),
+            credits: creditStore,
+            orders: creditStore,
+            paymentFactory: () => {
+              paymentFactoryCalls += 1;
+              return tossPayment;
+            },
+            webhook: { secret: options.credits.webhookSecret ?? TEST_PAYMENT_WEBHOOK_SECRET },
+          },
+        }
+      : {}),
     apple: {
       config: appleConfig,
       repo: store.appleRepo,
@@ -247,5 +295,6 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     setMinorPaymentOpen(open) {
       minorOpen = open;
     },
+    credits: { store: creditStore, toss: tossPayment, factoryCalls: () => paymentFactoryCalls },
   };
 }

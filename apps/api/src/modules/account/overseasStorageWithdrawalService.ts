@@ -22,7 +22,7 @@ import { AppError } from "../../shared/errors/AppError";
  *
  * 오너 결정 2026-12-20(약관 v1.2 제11조 3항 "환불을 신청한 뒤 탈퇴할 수 있고, 환불을 받으려고 계정을 유지할 필요는 없다"):
  * 환불 진행·남은 크레딧은 막지 않고 안내만 한다. 막힘은 결제한 구독 기간(토스·App Store)과 처리 중인 첫 결제뿐이다.
- * 막힘 판정 순서: 첫 결제 처리 중 → 토스 이용 기간 → App Store 구독 기간.
+ * 막힘 판정 순서: 첫 결제 처리 중 → 크레딧 충전 승인 중(C2 D-6) → 토스 이용 기간 → App Store 구독 기간.
  * 결제 상태를 읽지 못하면 지울 수 없다(되돌릴 수 없는 작업이라 fail-closed, 503).
  *
  * 문구는 초안이다(D-8, 오너·법률 검토 대기). 크레딧 환불 안내의 이메일은 개인정보처리방침 v1.1 11번(개인정보 보호책임자) 값이다.
@@ -35,6 +35,7 @@ export const WITHDRAWAL_MESSAGES: Record<OverseasStorageWithdrawalBlocker | "all
   toss_paid_period: "Basic 이용 기간이 남아 있어요. 구독 관리에서 해지·환불을 먼저 마친 뒤 다시 시도해 주세요.",
   apple_subscription: "App Store 구독 기간이 남아 있어요. App Store에서 구독을 해지하고 이용 기간이 끝난 뒤 다시 시도해 주세요.",
   payment_in_progress: "결제를 처리하고 있어요. 결제 결과가 나온 뒤 다시 시도해 주세요.",
+  credit_payment_in_progress: "크레딧 충전 결제를 처리하고 있어요. 결제 결과가 나온 뒤 다시 시도해 주세요.",
   allowed: "해외 서버 저장 동의를 철회하면 계정과 학습 기록이 모두 삭제되고 되돌릴 수 없어요.",
 };
 
@@ -85,6 +86,7 @@ export function createOverseasStorageWithdrawalService(deps: OverseasStorageWith
       const sub = await deps.reader.latestSubscription(userId);
       const inflightSubscriptionId = await deps.reader.inflightOrderSubscriptionId(userId);
       const credits = await deps.reader.creditBalances(userId);
+      const creditInflight = await deps.reader.hasInflightCreditOrder(userId);
       const now = clock();
       const tossPeriod = sub?.provider === "toss" && hasPeriodLeft(sub, now, TOSS_PAID_STATUSES);
       const applePeriod = sub?.provider === "apple" && hasPeriodLeft(sub, now, APPLE_PAID_STATUSES);
@@ -92,6 +94,7 @@ export function createOverseasStorageWithdrawalService(deps: OverseasStorageWith
       const firstPaymentInflight = sub?.status === "incomplete" && inflightSubscriptionId !== null && inflightSubscriptionId === sub.id;
       let blocker: OverseasStorageWithdrawalBlocker | null = null;
       if (firstPaymentInflight) blocker = "payment_in_progress";
+      else if (creditInflight) blocker = "credit_payment_in_progress";
       else if (tossPeriod) blocker = "toss_paid_period";
       else if (applePeriod) blocker = "apple_subscription";
       const noticeCodes: OverseasStorageWithdrawalNoticeCode[] = [];

@@ -31,6 +31,8 @@ interface ReaderState {
   sub: WithdrawalSubscriptionSnapshot | null;
   /** 처리 중 주문이 걸린 구독 id. */
   inflight: string | null;
+  /** 승인 중 크레딧 충전 주문(C2 D-6). */
+  creditInflight: boolean;
   paid: number;
   bonus: number;
   fail: boolean;
@@ -42,12 +44,13 @@ function fakeReader(state: ReaderState): AccountWithdrawalReader {
     hasUnsettledRefund: () => guard(state.refund),
     latestSubscription: () => guard(state.sub),
     inflightOrderSubscriptionId: () => guard(state.inflight),
+    hasInflightCreditOrder: () => guard(state.creditInflight),
     creditBalances: () => guard({ paid: state.paid, bonus: state.bonus }),
   };
 }
 
 function world(overrides: Partial<ReaderState> = {}) {
-  const state: ReaderState = { refund: false, sub: null, inflight: null, paid: 0, bonus: 0, fail: false, ...overrides };
+  const state: ReaderState = { refund: false, sub: null, inflight: null, creditInflight: false, paid: 0, bonus: 0, fail: false, ...overrides };
   const consent = new FakeConsentRepository(() => NOW);
   const deleteUser = vi.fn<(userId: string) => Promise<void>>(() => Promise.resolve());
   const service = createOverseasStorageWithdrawalService({ reader: fakeReader(state), consent, deleteUser, clock: () => NOW });
@@ -85,6 +88,8 @@ describe("preview — 막힘 3종·안내·남은 이용(약관 v1.2 제11조 3�
     ["Apple active 기간 남음", { sub: apple("active", LATER) }, "apple_subscription", [], { ...NONE, basicPeriodEnd: LATER_ISO }],
     ["Apple cancel_scheduled 기간 남음", { sub: apple("cancel_scheduled", LATER) }, "apple_subscription", [], { ...NONE, basicPeriodEnd: LATER_ISO }],
     ["첫 결제 처리 중(incomplete + 그 구독의 pending·unknown 주문)", { sub: toss("incomplete", null), inflight: "sub-toss" }, "payment_in_progress", [], NONE],
+    ["크레딧 충전 승인 중(C2 D-6)", { creditInflight: true }, "credit_payment_in_progress", [], NONE],
+    ["크레딧 충전 승인 중 + 토스 기간 남음 → 충전 막힘이 먼저", { creditInflight: true, sub: toss("active", LATER) }, "credit_payment_in_progress", [], { ...NONE, basicPeriodEnd: LATER_ISO }],
     ["incomplete지만 처리 중 주문 없음 → 허용", { sub: toss("incomplete", null) }, null, [], NONE],
     ["다른 구독의 처리 중 주문 → 첫 결제 막힘 아님", { sub: toss("incomplete", null), inflight: "sub-other" }, null, [], NONE],
     ["환불 진행 → 허용 + 안내", { refund: true }, null, [NOTICE.refund], NONE],
@@ -146,6 +151,7 @@ describe("POST /api/account/overseas-storage-withdrawal", () => {
     ["toss_paid_period", { sub: toss("active", LATER) }],
     ["apple_subscription", { sub: apple("active", LATER) }],
     ["payment_in_progress", { sub: toss("incomplete", null), inflight: "sub-toss" }],
+    ["credit_payment_in_progress", { creditInflight: true }],
   ] as const)("막힘 %s → 409 withdrawal_blocked, 기록 0·삭제 0", async (reason, state) => {
     const w = world(state);
     const res = await post(w.app);
@@ -232,6 +238,7 @@ describe("createAccountWithdrawalReader(기본 결제 상태 읽기)", () => {
     expect(await reader.hasUnsettledRefund(USER)).toBe(false);
     expect(await reader.inflightOrderSubscriptionId(USER)).toBeNull();
     expect(await reader.latestSubscription(USER)).toBeNull();
+    expect(await reader.hasInflightCreditOrder(USER)).toBe(false);
     expect(from).not.toHaveBeenCalled();
     expect(ops.getLatestSubscription).not.toHaveBeenCalled();
   });

@@ -6,6 +6,7 @@ import { createRequireAdminToken, createRequireAdminUser } from "../../middlewar
 import { validateRequest } from "../../middleware/validate-request";
 import type { BillingPhase2Deps } from "./billingDeps";
 import { adminRefundSchema } from "./billing.schemas";
+import { creditAdjustSchema, creditRefundQuoteSchema, creditRefundSchema } from "./credits/credits.schemas";
 import { asyncHandler, requireUser } from "./routeHelpers";
 
 /**
@@ -29,6 +30,49 @@ export function createAdminBillingRouter(deps: BillingPhase2Deps): Router {
     asyncHandler(async (req, res) => {
       const body = req.body as z.infer<typeof adminRefundSchema>;
       res.status(200).json(await deps.refund.adminRefund(requireUser(req), body));
+    }),
+  );
+
+  // 선불 크레딧 C2: 관리자 조정·충전 환불 견적·환불(같은 3중 인증·호출량 제한, `[billing-admin]` 로그는 서비스).
+  const adminChain = [createRequireAdminToken(adminToken, adminUserIds), authenticate, adminLimiter, createRequireAdminUser(adminUserIds)];
+  router.post(
+    "/admin/billing/credits/adjust",
+    ...adminChain,
+    validateRequest(creditAdjustSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as z.infer<typeof creditAdjustSchema>;
+      res.status(200).json(await deps.credits.admin.adjust(requireUser(req), body));
+    }),
+  );
+  router.post(
+    "/admin/billing/credits/refund-quote",
+    ...adminChain,
+    validateRequest(creditRefundQuoteSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as z.infer<typeof creditRefundQuoteSchema>;
+      res.status(200).json(
+        await deps.credits.admin.quote(requireUser(req), { orderId: body.orderId, kind: body.kind, ...(body.requestedAt !== undefined ? { requestedAt: body.requestedAt } : {}) }),
+      );
+    }),
+  );
+  router.post(
+    "/admin/billing/credits/refund",
+    ...adminChain,
+    validateRequest(creditRefundSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as z.infer<typeof creditRefundSchema>;
+      res.status(200).json(
+        await deps.credits.admin.refund(requireUser(req), {
+          orderId: body.orderId,
+          kind: body.kind,
+          requestedAt: body.requestedAt,
+          reason: body.reason,
+          idempotencyKey: body.idempotencyKey,
+          ...(body.expectedAmount !== undefined ? { expectedAmount: body.expectedAmount } : {}),
+          ...(body.amount !== undefined ? { amount: body.amount } : {}),
+          ...(body.reclaim !== undefined ? { reclaim: body.reclaim } : {}),
+        }),
+      );
     }),
   );
   return router;

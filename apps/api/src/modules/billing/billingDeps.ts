@@ -30,6 +30,15 @@ import { createTossWebhookService, type TossWebhookService, type TossWebhookSett
 import { createAgeDeclarationService, type AgeDeclarationService } from "./ageDeclarationService";
 import { createBillingJobs, type BillingJobs } from "./billingJobs";
 import { creditSweep as defaultCreditSweep } from "./credits/creditCharging";
+import { creditOrderRepository, type CreditOrderRepository } from "../../infrastructure/persistence/creditOrderRepository";
+import { creditRepository, type CreditRepository } from "../../infrastructure/persistence/creditRepository";
+import { createLazyTossPaymentClientFactory, type TossPaymentClientFactory } from "../../infrastructure/payments/toss/tossPaymentClient";
+import { createCreditAdminService, type CreditAdminService } from "./credits/creditAdminService";
+import { createCreditCheckoutService, createCreditGate, type CreditCheckoutService, type CreditGateService } from "./credits/creditCheckoutService";
+import { createCreditOpsService } from "./credits/creditOpsService";
+import { CREDIT_PAYMENT_CLOSED, evaluateCreditPaymentConfig, type CreditPaymentConfigResult } from "./credits/creditPaymentConfig";
+import { createCreditSettlement } from "./credits/creditSettlement";
+import { createCreditWebhookService, type CreditWebhookService, type CreditWebhookSettings } from "./credits/creditWebhookService";
 import { createCardChangeService, type CardChangeService } from "./cardChangeService";
 import { createExpiryService } from "./expiryService";
 import { createPaymentHistoryService, type PaymentHistoryService } from "./paymentHistoryService";
@@ -103,6 +112,24 @@ export interface BillingPhase2Deps {
   renewal: RenewalService;
   /** 3-2 일일 대조 보고서 요약(`/internal/billing/reconcile-report`). date(KST "YYYY-MM-DD")가 없으면 최근 7일. */
   reconcileReports(date: string | null): Promise<ReconcileReportResponse>;
+  /** 선불 크레딧 C2: 충전 결제·관리자 조정/환불·충전 웹훅. 기본 닫힘(credits_enabled·약관·환불 요약·일반결제 키). */
+  credits: BillingCreditDeps;
+}
+
+export interface BillingCreditDeps {
+  gate: CreditGateService;
+  checkout: CreditCheckoutService;
+  admin: CreditAdminService;
+  webhook: CreditWebhookService;
+}
+
+/** 선불 크레딧 C2 구성. 생략하면 일반결제 키 없음(충전 결제 닫힘, tick 단계 없음, 웹훅 503). */
+export interface BillingCreditParts {
+  paymentConfig: CreditPaymentConfigResult;
+  credits?: CreditRepository;
+  orders?: CreditOrderRepository;
+  paymentFactory?: TossPaymentClientFactory;
+  webhook?: CreditWebhookSettings;
 }
 
 export interface BillingPhase2Parts {
@@ -143,6 +170,8 @@ export interface BillingPhase2Parts {
    * 본인확인 서비스로 만든 정책(지금은 `GUARDIAN_IDENTITY_FLOW_READY = false`라 항상 닫힘)을 넘긴다.
    */
   minorPayment?: MinorPaymentPolicy;
+  /** 선불 크레딧 C2. 생략하면 닫힘. */
+  credits?: BillingCreditParts;
 }
 
 export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase2Deps {
@@ -232,8 +261,56 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
     ...(parts.nowMs ? { nowMs: parts.nowMs } : {}),
     ...(parts.reconcileSleep ? { sleep: parts.reconcileSleep } : {}),
   });
+  const creditParts: BillingCreditParts = parts.credits ?? { paymentConfig: CREDIT_PAYMENT_CLOSED };
+  const creditRepo = creditParts.credits ?? creditRepository;
+  const creditOrders = creditParts.orders ?? creditOrderRepository;
+  const paymentFactory = creditParts.paymentFactory ?? createLazyTossPaymentClientFactory();
+  const creditSettlement = createCreditSettlement({ orders: creditOrders, clock, mode: creditParts.paymentConfig.ok ? creditParts.paymentConfig.config.mode : null });
+  const creditAdmin = createCreditAdminService({ credits: creditRepo, orders: creditOrders, paymentConfig: creditParts.paymentConfig, paymentFactory, clock });
+  const credits: BillingCreditDeps = {
+    gate: createCreditGate({ paymentConfig: creditParts.paymentConfig, credits: creditRepo, orders: creditOrders, loadCheckoutSettings: loadSettings, clock }),
+    checkout: createCreditCheckoutService({
+      credits: creditRepo,
+      orders: creditOrders,
+      profiles: repo,
+      entitlement,
+      paymentFactory,
+      settlement: creditSettlement,
+      minorPayment,
+      consentEvents,
+      clock,
+      ...(parts.sleep ? { sleep: parts.sleep } : {}),
+      ...(parts.confirmWaitMs !== undefined ? { confirmWaitMs: parts.confirmWaitMs } : {}),
+      ...(parts.confirmPollMs !== undefined ? { confirmPollMs: parts.confirmPollMs } : {}),
+    }),
+    admin: creditAdmin,
+    webhook: createCreditWebhookService({
+      ops,
+      orders: creditOrders,
+      settlement: creditSettlement,
+      paymentConfig: creditParts.paymentConfig,
+      paymentFactory,
+      settings: creditParts.webhook ?? { secret: "" },
+      clock,
+      ...(parts.nowMs ? { nowMs: parts.nowMs } : {}),
+    }),
+  };
+  const creditOps = creditParts.paymentConfig.ok
+    ? createCreditOpsService({
+        orders: creditOrders,
+        ops,
+        settlement: creditSettlement,
+        admin: creditAdmin,
+        paymentConfig: creditParts.paymentConfig,
+        paymentFactory,
+        clock,
+        holder: () => crypto.randomUUID(),
+        ...(parts.nowMs ? { nowMs: parts.nowMs } : {}),
+      })
+    : null;
   const kstDay = (date: Date) => new Date(date.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
   return {
+    credits,
     availability,
     entitlement,
     management: createSubscriptionManagementService({ repo, ops, guardianRepo, history, expiry, renewal, availability, config, clock, immediateRefundEnabled, minorPayment }),
@@ -248,6 +325,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
       tossDaily,
       tossWebhook,
       creditSweep: parts.creditSweep ?? defaultCreditSweep,
+      ...(creditOps ? { creditOrders: creditOps } : {}),
       clock,
     }),
     tossWebhook,
@@ -348,7 +426,20 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
     console.warn(`[billing] Apple 스위치는 켜졌지만 설정이 올바르지 않아 Apple 기능을 닫습니다(이유: ${appleConfig.reason}).`);
   }
   const appleRepo = getDefaultAppleBillingRepository();
+  // 선불 크레딧 C2 일반결제 키. 비어 있으면(기본) 조용히 닫힘, 값이 있는데 틀리면 이유 코드만 경고(키 값 없음).
+  const creditPaymentConfig = evaluateCreditPaymentConfig({
+    secretKey: env.tossPaymentSecretKey,
+    clientKey: env.tossPaymentClientKey,
+    billingSecretKey: env.tossSecretKey,
+    liveKeysAllowed: env.tossLiveKeysAllowed,
+    webOrigin: env.billingWebOrigin,
+    nodeEnv: env.nodeEnv,
+  });
+  if (!creditPaymentConfig.ok && creditPaymentConfig.reason !== "payment_keys_missing") {
+    console.warn(`[billing] 크레딧 충전 일반결제 설정이 올바르지 않아 충전 결제를 닫습니다(이유: ${creditPaymentConfig.reason}).`);
+  }
   return createBillingPhase2Deps({
+    credits: { paymentConfig: creditPaymentConfig, webhook: { secret: env.tossPaymentWebhookSecret, keyFormat: env.tossWebhookKeyFormat } },
     config,
     repo,
     ops: getDefaultBillingOpsRepository(),

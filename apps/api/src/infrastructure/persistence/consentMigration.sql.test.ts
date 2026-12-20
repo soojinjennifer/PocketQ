@@ -59,7 +59,8 @@ describe("20270202000000_consent_events.sql", () => {
 
   it("동의 유형·보관 등급 check가 validation 목록과 같다", () => {
     const table = tableBody("consent_events");
-    for (const type of CONSENT_TYPES) expect(table).toContain(`'${type}'`);
+    // credit_purchase는 C2 마이그레이션(20270206000000_billing_credits_c2.sql)이 check를 다시 만들며 더한다(creditC2Migration.sql.test.ts).
+    for (const type of CONSENT_TYPES.filter((t) => t !== "credit_purchase")) expect(table).toContain(`'${type}'`);
     for (const retention of CONSENT_RETENTION_CLASSES) expect(table).toContain(`'${retention}'`);
     expect(table).toMatch(/action in \('agree', 'decline', 'withdraw'\)/);
     expect(table).toMatch(/actor_type in \('self', 'guardian'\)/);

@@ -134,6 +134,29 @@ export type ErrorCode =
   | "overseas_consent_required"
   /** 해외 서버 저장 동의 철회(=계정 삭제)를 지금 할 수 없다(409 — 구독 기간·첫 결제 처리 중). `details: { reason: OverseasStorageWithdrawalBlocker }`. */
   | "withdrawal_blocked"
+  // 선불 크레딧 C2(토스 일반결제 충전·관리자 조정·환불, L1_BILLING §6B.6~§6B.7, docs/API_SPEC.md "선불 크레딧 C2")
+  /** 충전 결제가 닫혀 있다(스위치·약관 시행·환불 요약·일반결제 키 중 하나라도 없음, 403). */
+  | "credits_disabled"
+  /** 충전권이 없거나 판매 중이 아니다(404). */
+  | "credit_pack_not_found"
+  /** 승인 요청 금액이 주문 금액과 다르다(400 — 토스를 호출하지 않았다). */
+  | "credit_amount_mismatch"
+  /** 충전 주문이 없거나 본인 것이 아니다(404). */
+  | "credit_order_not_found"
+  /** 승인할 수 없는 주문(failed·expired·canceled 등, 409). 이미 paid면 오류 대신 저장 결과를 돌려준다. */
+  | "credit_order_not_payable"
+  /** 화면에 보여 준 금액·크레딧·차감액·약관·차감 조건 버전이 지금 값과 다르다(409, `details`에 지금 값). */
+  | "credit_conditions_changed"
+  /** 환불 대상 주문의 크레딧이 문제 차감 예약 중이다(409 — 예약이 풀린 뒤 다시). */
+  | "credit_hold_active"
+  /** 환불 금액·회수 수량이 미환불 금액·남은 양보다 크다(409). */
+  | "credit_refund_exceeds"
+  /** 환불 조건 불충족(withdrawal_7d 7일 경과·사용함, paid_balance 남은 유상 0 — 409, `details.reason`). */
+  | "credit_refund_not_allowed"
+  /** 환불 요청의 expectedAmount가 서버 재계산과 다르다(409, `details.quote`에 새 견적). */
+  | "credit_refund_quote_changed"
+  /** 관리자 크레딧 회수할 잔액이 모자란다(409). */
+  | "credit_adjust_insufficient"
   | "internal_error";
 
 /**
@@ -147,7 +170,9 @@ export type OverseasStorageWithdrawalBlocker =
   /** App Store 구독 기간이 남아 있다(App Store에서 해지 후 기간 종료까지, D-3). */
   | "apple_subscription"
   /** 첫 결제가 처리 중이다(incomplete 구독 + pending·unknown 주문). 결과가 나온 뒤 다시 시도한다. */
-  | "payment_in_progress";
+  | "payment_in_progress"
+  /** 크레딧 충전 결제를 승인하는 중이다(credit_orders confirming·unknown, D-6). 결과가 나온 뒤 다시 시도한다. */
+  | "credit_payment_in_progress";
 
 /** 철회 전에 알릴 것(막지 않음). */
 export type OverseasStorageWithdrawalNoticeCode =
@@ -1052,6 +1077,8 @@ export interface BillingTickResponse {
   tossDaily?: TossDailyReconcileResult | null;
   /** 선불 크레딧 C1: 기한이 지난 예약(hold)을 반환한 건수. 크레딧 단계가 없거나 범위가 아니면 생략·null. */
   creditHoldsReleased?: number | null;
+  /** 선불 크레딧 C2: 충전 주문 정리·환불 재전송·충전 일일 대조. 단계가 없으면 생략, 실패·범위 밖이면 null. */
+  creditOrders?: CreditOpsTickResult | null;
 }
 
 /** 갱신 미리보기 예상 결과(claim 조건과 같은 순서). */
@@ -1216,7 +1243,7 @@ export interface CreditPackSummary {
   amount: number;
   /** 유상 크레딧. */
   credits: number;
-  /** 보너스 크레딧(환불 대상 아님, 유상보다 나중에 차감). */
+  /** 보너스 크레딧(현금 환불 대상 아님). 차감은 충전 거래 오래된 순서, 한 거래 안에서 유상 → 그 거래 보너스(C2 FIFO). */
   bonusCredits: number;
   /** credits + bonusCredits. */
   totalCredits: number;
@@ -1233,4 +1260,201 @@ export interface BillingCreditsResponse {
   creditsPerProblem: number;
   wonPerCredit: number;
   packs: CreditPackSummary[];
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// 선불 크레딧 C2 — 토스 일반결제 충전(`/api/billing/credits/checkout/*`), 주문 조회, 관리자 조정·환불.
+// 계약 원문: docs/API_SPEC.md "선불 크레딧 C2". 금액·크레딧·문제 수는 모두 서버 값이다(화면이 계산하지 않는다).
+// ───────────────────────────────────────────────────────────────────────────
+
+/** 충전 결제 화면(12B)에서 결제를 막는 이유. null이면 충전할 수 있다. */
+export type CreditCheckoutBlocker =
+  | "age_declaration_required"
+  /** 만 19세 미만 — 보호자 본인확인 절차 전이라 충전할 수 없다(D-7). */
+  | "guardian_verification_unavailable"
+  | "guardian_consent_required"
+  | "guardian_pending"
+  /** 승인 중(confirming·unknown)인 충전 주문이 있다. */
+  | "credit_payment_in_progress";
+
+export interface CreditCheckoutPack extends CreditPackSummary {
+  /** floor(totalCredits / creditsPerProblem). */
+  problems: number;
+}
+
+export interface CreditBalanceSummary {
+  balance: number;
+  paidBalance: number;
+  bonusBalance: number;
+}
+
+export interface CreditCheckoutPreviewOpen {
+  available: true;
+  blocker: CreditCheckoutBlocker | null;
+  ageDeclaration: "adult_19_plus" | "minor_under_19" | null;
+  balance: CreditBalanceSummary;
+  creditsPerProblem: number;
+  wonPerCredit: number;
+  packs: CreditCheckoutPack[];
+  /** 결제 전 필수 고지 줄(서버 문구, 순서 그대로 표시). */
+  notices: string[];
+  /** billing_settings.credit_refund_notice. */
+  creditRefundNotice: string;
+  /** "환불정책 보기" 링크. */
+  refundPolicyUrl: string;
+  /** Basic·체험·무료 운영 중일 때만 문구, 아니면 null(D-C7). */
+  noChargeNotice: string | null;
+  termsVersion: string;
+  refundPolicyVersion: string;
+  /** 지금 차감 조건 버전. start에 shownPricingVersion으로 돌려보낸다. */
+  pricingVersion: string;
+}
+
+/** `GET /api/billing/credits/checkout-preview` — 닫혀 있으면 `{ available: false }`. */
+export type CreditCheckoutPreviewResponse = CreditCheckoutPreviewOpen | { available: false };
+
+/** `POST /api/billing/credits/checkout/start` 본문. shown* 값은 비교에만 쓴다(청구·지급은 credit_packs). */
+export interface CreditCheckoutStartRequest {
+  packId: string;
+  agreeConditions: true;
+  agreeTermsRefund: true;
+  shownAmount: number;
+  shownCredits: number;
+  shownCreditsPerProblem: number;
+  shownTermsVersion: string;
+  shownPricingVersion: string;
+}
+
+export interface CreditCheckoutStartResponse {
+  /** `cr_` + 32hex. */
+  orderId: string;
+  amount: number;
+  orderName: string;
+  customerKey: string;
+  /** TOSS_PAYMENT_CLIENT_KEY(공개 키). */
+  clientKey: string;
+  successUrl: string;
+  /** `…/billing/credits/fail?creditOrderId={orderId}`(서버가 붙인다). */
+  failUrl: string;
+}
+
+/** 409 `credit_conditions_changed`의 `details`(지금 값). */
+export interface CreditConditionsChangedDetails {
+  packId: string;
+  amount: number;
+  credits: number;
+  creditsPerProblem: number;
+  termsVersion: string;
+  pricingVersion: string;
+}
+
+export interface CreditCheckoutConfirmRequest {
+  orderId: string;
+  paymentKey: string;
+  amount: number;
+}
+
+export interface CreditOrderSummary {
+  orderId: string;
+  amount: number;
+  credits: number;
+  bonusCredits: number;
+}
+
+export type CreditCheckoutResult =
+  | { outcome: "succeeded"; order: CreditOrderSummary; balance: CreditBalanceSummary }
+  | { outcome: "processing" }
+  | { outcome: "payment_failed"; failure: { code: string; message: string } };
+
+export interface CreditCheckoutAbortRequest {
+  creditOrderId: string;
+  /** 토스 fail 쿼리(있으면). */
+  orderId?: string;
+  code?: string;
+  message?: string;
+}
+
+export type CreditOrderStatus = "pending" | "confirming" | "paid" | "failed" | "unknown" | "expired" | "canceled" | "partial_canceled";
+
+export interface CreditCheckoutAbortResponse {
+  orderId: string;
+  status: CreditOrderStatus;
+}
+
+/** `GET /api/billing/credits/orders/:orderId`. */
+export interface CreditOrderStatusResponse {
+  orderId: string;
+  status: CreditOrderStatus;
+  amount: number;
+  credits: number;
+  bonusCredits: number;
+  /**
+   * 결과가 나왔으면 confirm과 같은 결과(paid → succeeded, failed·expired → payment_failed). 진행 중이면 processing.
+   * 환불된 주문(canceled·partial_canceled)에는 없다 — status로 판단한다(succeeded로 보이지 않게, 2026-12-20).
+   */
+  outcome?: CreditCheckoutResult["outcome"];
+  balance?: CreditBalanceSummary;
+}
+
+export type CreditRefundKind = "withdrawal_7d" | "paid_balance" | "claim";
+
+export type CreditRefundNotAllowedReason =
+  | "withdrawal_period_over"
+  | "credits_used"
+  | "no_paid_balance"
+  | "hold_active"
+  | "refund_in_progress"
+  | "order_not_refundable";
+
+/** `POST /admin/billing/credits/refund-quote` 응답(읽기 전용, D-5). */
+export interface CreditRefundQuoteResponse {
+  orderId: string;
+  kind: CreditRefundKind;
+  allowed: boolean;
+  reason: CreditRefundNotAllowedReason | null;
+  /** 환불액(원). claim은 관리자가 정하므로 null. */
+  amount: number | null;
+  basis: {
+    orderAmount: number;
+    refundedAmount: number;
+    remainingPaidCredits: number;
+    remainingBonusCredits: number;
+    wonPerCredit: number;
+    /** 충전일(KST) 다음 날부터 7일째 23:59:59 KST(ISO, +09:00). */
+    withdrawalDeadline: string;
+    /** 판정 기준 시각(요청의 requestedAt, 없으면 지금). */
+    requestedAt: string;
+  };
+  /** 회수될 크레딧. claim은 관리자가 정할 수 있는 최대치(그 주문 lot 남은 양). */
+  reclaim: { paidCredits: number; bonusCredits: number };
+  fee: 0;
+}
+
+/** `POST /admin/billing/credits/refund` 응답. */
+export interface CreditRefundResponse {
+  refundId: string;
+  status: "done" | "unknown" | "failed";
+  refundedAmount: number;
+  reclaimed: { paidCredits: number; bonusCredits: number };
+  orderStatus: CreditOrderStatus;
+  /** 토스가 취소를 거절했을 때 그 오류 코드. */
+  details?: { code: string };
+}
+
+/** `POST /admin/billing/credits/adjust` 응답. */
+export interface CreditAdjustResponse {
+  result: "applied" | "duplicate";
+  balance: number;
+}
+
+/** tick의 크레딧 충전 정리 단계 결과. */
+export interface CreditOpsTickResult {
+  /** confirming·unknown 주문 조회로 정리(지급·실패 확정). */
+  resolved: number;
+  /** pending 30분 경과 → expired. */
+  expired: number;
+  /** 미확정 충전 환불 재전송·확정. */
+  refundsRetried: number;
+  /** 충전 일일 대조(실행 조건이 아니면 null). */
+  daily: { transactions: number; ordersCompared: number; mismatches: number; autoFixed: number; ledgerMismatches: number; partial: boolean } | null;
 }

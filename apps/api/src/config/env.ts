@@ -96,6 +96,15 @@ export const env = {
   tossClientKey: process.env["TOSS_CLIENT_KEY"] ?? "",
   /** live 키 허용. 정확히 "true"가 아니면 live 키가 설정돼 있어도 결제를 닫는다(서버는 정상 기동). */
   tossLiveKeysAllowed: process.env["TOSS_LIVE_KEYS_ALLOWED"] === "true",
+  /**
+   * 선불 크레딧 충전(C2) 토스 **일반결제** 시크릿 키(`test_sk_`/`live_sk_`). 빌링 키와 따로 둔다(MID가 같은지는 L1 Q39 — 같으면 같은 값을
+   * 넣는다). 비우면 충전 결제는 닫힘(preview `available:false`, 나머지 403 `credits_disabled`). **비밀** — 로그·응답에 남기지 않는다.
+   */
+  tossPaymentSecretKey: process.env["TOSS_PAYMENT_SECRET_KEY"] ?? "",
+  /** 충전(C2) 일반결제 클라이언트 키(`test_ck_`/`live_ck_`). 공개값 — `credits/checkout/start` 응답으로 웹에 준다. */
+  tossPaymentClientKey: process.env["TOSS_PAYMENT_CLIENT_KEY"] ?? "",
+  /** 충전(C2) 결제 웹훅 서명 키(이름 초안). 비우면 `POST /api/billing/credits/webhook`은 503. **비밀**. */
+  tossPaymentWebhookSecret: process.env["TOSS_PAYMENT_WEBHOOK_SECRET"] ?? "",
   /** 빌링키·보호자 연락처 암호화 키(base64, 32바이트). 틀리면 결제를 닫는다. */
   billingEncryptionKey: process.env["BILLING_ENCRYPTION_KEY"] ?? "",
   /** successUrl·failUrl·보호자 링크를 만들 웹 origin(예: https://pocketq.groundmoyo.com, 끝 슬래시 없음). */

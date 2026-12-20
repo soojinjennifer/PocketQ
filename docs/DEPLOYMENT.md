@@ -62,6 +62,8 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 | `BILLING_CHECKOUT_ENABLED` | **설정하지 않음(= 결제 닫힘)** | 결제 Phase 2 서버 스위치. 정확히 `true`일 때만 켠다. 켜도 아래 키·DB 설정이 모두 유효해야 열린다(아래 "결제·구독 Phase 2 적용") |
 | `TOSS_SECRET_KEY` / `TOSS_CLIENT_KEY` | 토스페이먼츠 **API 개별 연동 키**(`test_sk_`/`test_ck_`) | 결제위젯 키(`gsk`/`gck`)가 아니다. 시크릿 키는 이 대시보드에만 넣는다(저장소·채팅·로그 금지) |
 | `TOSS_LIVE_KEYS_ALLOWED` | **설정하지 않음** | `live_` 키를 넣어도 이 값이 정확히 `true`가 아니면 결제가 닫힌다(실수로 실결제 방지) |
+| `TOSS_PAYMENT_SECRET_KEY` / `TOSS_PAYMENT_CLIENT_KEY` | **설정하지 않음(= 크레딧 충전 닫힘)** | 선불 크레딧 충전(C2) 토스 **일반결제** API 개별 연동 키(`test_sk_`/`test_ck_`). 빌링 키와 따로 둔다(같은 MID면 같은 값 — L1 Q39). 아래 "선불 크레딧 C2 적용". 시크릿 키는 대시보드에만 |
+| `TOSS_PAYMENT_WEBHOOK_SECRET` | **설정하지 않음** | 충전 결제 웹훅(`POST /api/billing/credits/webhook`) 보안 키(이름 초안). 비우면 503. **비밀** |
 | `BILLING_ENCRYPTION_KEY` | base64 32바이트 무작위 값 | 빌링키·보호자 연락처 암호화. **한 번 정하면 바꾸지 않는다**(바꾸면 저장된 빌링키를 못 연다). 생성 명령은 아래 절 참고 |
 | `BILLING_WEB_ORIGIN` | `https://pocketq.groundmoyo.com` | successUrl·failUrl·보호자 링크의 origin(끝 슬래시 없음) |
 | `GUARDIAN_NOTIFIER` | **설정하지 않음**(개인정보처리방침 위탁 항목 시행 뒤 `ncp`) | 비우면 만 19세 미만 보호자 동의 요청은 503. `ncp` = NAVER Cloud SENS 메일 v2(옛 Cloud Outbound Mailer가 2026-09-17 SENS로 통합, 아래 `NCP_*` 필요, 설정이 틀리면 발송을 끄고 `[billing-alert] guardian_notifier_config_invalid`). **처리방침에 NAVER Cloud 위탁 항목이 시행되기 전에는 켜지 않는다**(아래 "보호자 동의 메일(NCP) 적용"). `dev-outbox`는 운영에서 무시된다 |
@@ -525,6 +527,14 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://pocketq-api.groundmoyo
 | critical | `guardian_mail_rejected` | NCP가 발송을 거부(`code` = `auth:Unauthorized` 인증·`auth:Forbidden` serviceId 권한·`rejected:NotFound` serviceId·경로·`rejected:InvalidParameter` 요청 오류·`rejected:ResourceQuotaExceeded` 월 한도 등). 다시 해도 같다 — 키·권한·발신 주소 확인. 사용자 id 없이 묶는다 |
 | critical | `guardian_receipt_failed` | **보호자 동의 완료 메일(철회 링크) 발송 실패** — 동의는 기록됐지만 보호자에게 철회 수단이 가지 않았다(`user` 앞 4자). "런북: 승인 메일 실패" |
 | critical | `credit_charge_failed` | 선불 크레딧(C1) 차감 RPC 실패로 **차감 없이 허용**했거나(DC-6, `step` = `credit_hold`·`credit_commit`·`credit_release`·`credit_chat_count`·`credit_precall`·`credit_charged_check`), 확정 전에 예약이 반환되고 잔액이 모자라 결과가 무료로 나갔다. 아래 "선불 크레딧 C1 적용" |
+| critical | `credit_external_cancel` | (C2) 토스에서 직접 취소된 충전 결제(우리 환불 요청 없음, `code` = 차액). 크레딧은 자동 회수하지 않는다 — 관리자가 `/admin/billing/credits/adjust`로 회수·기록. 아래 "선불 크레딧 C2 적용" |
+| critical | `credit_ledger_mismatch` | (C2) 충전 일일 대조의 원장 정합성 불일치(`code` = 계정/주문/차감 건수). `select credit_reconcile_report();`로 확인 |
+| critical | `credit_refund_failed` | (C2) 충전 환불을 토스가 거절(회수한 크레딧은 되돌림) 또는 미확정 14일 초과(`code: resend_deadline`) — 상점관리자에서 확인 후 수동 처리 |
+| critical | `credit_canceled_before_grant` | (C2) 지급 전 충전 주문이 토스에서 이미 `CANCELED`·`PARTIAL_CANCELED` — 지급 안 함, 주문 `failed`. 아래 "선불 크레딧 C2 적용" 7 |
+| critical | `credit_order_stuck` | (C2) 토스 상태가 24시간 넘게 미확정 — 주문 `failed`(`TOSS_NONTERMINAL_TIMEOUT`). 상점관리자에서 그 결제 확인 |
+| critical | `credit_refund_unclear` | (C2) 충전 환불을 토스가 4xx로 거절했는데 재조회로 결과를 확정할 수 없음 — 환불 `unknown` 유지(회수 예약 유지), 상점관리자에서 취소 내역 확인. 14일 넘으면 아래 "14일이 지난 미확정 충전 환불" |
+| warn | `credit_paid_recovered` | (C2) 실패·만료로 닫힌 충전 주문이 토스에서 승인돼 있어 크레딧을 지급함(돈을 받았으므로). 사용자 문의 대비 확인 |
+| warn | `credit_mode_mismatch` | (C2) 충전 주문의 키 모드(`code` = `주문->지금`)가 지금 일반결제 키와 달라 조회·취소를 건너뜀. 아래 "테스트 키 → 라이브 키 전환" |
 | warn | `renewal_no_card`·`renewal_guardian_missing` | 카드 없음·보호자 동의 없음으로 past_due(사용자 조치 대기) |
 | warn | `billing_key_deleted` | 사용 중 카드의 빌링키가 토스에서 삭제됨(구독 화면 `noticeCode: card_deleted`, 다음 갱신 no_card) |
 | warn | `external_cancel_detected`·`refund_landed_late` | 토스 쪽 취소를 주문에 반영(권한은 수동 판단) |
@@ -1034,6 +1044,37 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 4. **켜기**(12/29 오너 판단): `update billing_settings set credits_enabled = true;` 60초 안에 서버가 다시 읽는다. 끄면 즉시(60초 안) 기존 동작으로 돌아간다 — 남은 예약은 10분 tick이 반환한다.
 
 동작 요약: 구독·무료 운영·체험이 아니고 잔액 ≥ 문제당 차감액이면 `credit`. 원본 문제당 처음 결과를 받은 호출(진단·풀이·이어풀기·질문·추천 질문)에서 1회 예약 → 성공 시 확정, 오류·`done` 전 끊김 시 반환. 인식·줄 인식은 차감 없음. 잔액 부족은 402 `subscription_required` + `details.reason = "credits_exhausted"`. 잔액·충전권 조회는 `GET /api/billing/credits`.
+
+## 선불 크레딧 C2 적용 (토스 일반결제 충전·관리자 조정·충전 환불, 서버 구현 2026-12-20)
+
+계획: `.omc/plans/bill12b_credit_topup_plan.md` §2·§5·§7, 계약 `docs/API_SPEC.md` "선불 크레딧 C2". **오너만 적용한다. 12/30 Basic 출시 뒤, 크레딧 판매 개시 직전에 Basic 적용과 따로 한다.** 웹 충전 화면(C4)은 아직 없다.
+
+선행: `20270126000000_billing_credits.sql`(C1)·`20270202000000_consent_events.sql`·`20270204000000_consent_ip_ua_purge.sql` 적용 완료. **guardian scope 마이그레이션(`guardian_consents.scope` 등)은 아직 없다** — 그 전까지 만 19세 미만 충전은 서버가 항상 403으로 막는다. API 배포와 순서 무관(SQL 없이 새 API가 돌면 `credit_refund_notice` 컬럼이 없어 충전 결제가 닫힌다). **테스트 브랜치(Supabase branch)에 먼저 적용해 검증한 뒤 운영에 적용한다.**
+
+1. **SQL**: `supabase/migrations/20270206000000_billing_credits_c2.sql`(한 트랜잭션, 재실행 안전). 만드는 것: `billing_settings.credit_refund_notice`, `credit_orders`·`credit_refunds`(RLS 거부, service_role만), `credit_lots.credit_order_id`, 원장 유형 `refund_hold`·`refund`·`refund_release`, `consent_events` 유형 `credit_purchase`, `credit_hold` 재정의(**FIFO** — 충전 거래 오래된 순서, 거래 안에서 유상 → 그 거래 보너스), RPC `credit_order_*`·`credit_refund_request`·`credit_refund_apply`·`credit_reconcile_report`.
+2. **확인**: `supabase/checks/billing_credits_c2_verify.sql`을 블록별로 실행한다(V1 RLS, V2 함수 권한, V3 제약·컬럼, V4 FIFO, V5 지급 멱등, V6 환불 예약·복구·확정, V7 정합성 보고 — 쓰기 블록은 begin…rollback). **이 SQL은 로컬 DB로 실행해 본 적이 없다**(정적 검사 `creditC2Migration.sql.test.ts`만) — 테스트 브랜치에서 처음 돌릴 때 오류가 나면 운영에 적용하지 말고 개발에 넘긴다.
+3. **env**(`pocketq-api`, 판매 직전): `TOSS_PAYMENT_SECRET_KEY`/`TOSS_PAYMENT_CLIENT_KEY`(테스트 키 먼저, 빌링 키와 같은 모드), `TOSS_PAYMENT_WEBHOOK_SECRET` → 재배포. 키가 틀리면 로그 `[billing] 크레딧 충전 일반결제 설정이 올바르지 않아 충전 결제를 닫습니다(이유: …)`(키 값 없음). 토스 개발자센터에 웹훅 `https://pocketq-api.groundmoyo.com/api/billing/credits/webhook`(`PAYMENT_STATUS_CHANGED`·`CANCEL_STATUS_CHANGED`) 등록.
+4. **환불 요약 문구**(오너·법무 확정 뒤): `update billing_settings set credit_refund_notice = '<확정 문구>';` — 비어 있으면 충전 결제는 닫힌다.
+5. **켜기**: `update billing_settings set credits_enabled = true;`(C1과 같은 스위치 — 차감도 같이 켜진다). 약관 v1.2 시행(`checkout_opens_at`)이 지나 있어야 열린다.
+   - **주의: `credits_enabled = true`는 충전 결제만 여는 게 아니라 C1 크레딧 차감도 바로 시작한다**(Basic·체험·무료 운영이 아닌 사용자는 문제마다 10크레딧을 쓰고, 잔액이 없으면 `402 credits_exhausted`). 웹 충전 화면(C4)이 배포되기 전에 켜면 잔액이 없는 사용자는 충전할 방법 없이 막힌다. **C4 배포·확인 뒤에만 켠다.** 테스트는 Supabase 테스트 브랜치에서만 켠다.
+6. **운영**: 10분 tick에 `credit_orders` 단계가 붙는다(승인 미확정 주문 조회·pending 30분 만료·충전 환불 재전송, KST 05:00 이후 하루 1회 충전 일일 대조 `[credit-reconcile-daily]`). 관리자 API: `POST /admin/billing/credits/adjust`·`refund-quote`·`refund`(기존 관리자 환불과 같은 3중 인증·`[billing-admin]` 로그). 상점관리자에서 직접 취소하면 `credit_external_cancel` 알림만 나고 크레딧은 그대로다 — `adjust`로 회수한다.
+7. **지급 전 취소·미확정 주문**: 지급 전 주문이 토스에서 이미 `CANCELED`·`PARTIAL_CANCELED`면 서버는 지급하지 않고 주문을 `failed`(`TOSS_CANCELED_BEFORE_GRANT`)로 닫으며 critical `credit_canceled_before_grant`를 낸다. 부분 취소라 남은 금액이 있으면 상점관리자에서 결제를 확인하고 ① 남은 금액도 취소하거나 ② 그 금액만큼 `adjust`로 지급한다(사용자 안내 포함). 토스 상태가 24시간 넘게 `READY`·`IN_PROGRESS`로 남으면 `failed`(`TOSS_NONTERMINAL_TIMEOUT`) + `credit_order_stuck` — 상점관리자에서 그 결제를 확인한다(나중에 `DONE`이 되면 tick·대조가 지급하고 `credit_paid_recovered`).
+
+### 테스트 키 → 라이브 키 전환 (남은 테스트 주문)
+
+- 주문마다 만든 키 모드(`credit_orders.toss_mode`)가 남는다. 라이브 키로 바꾼 뒤 `toss_mode = 'test'` 주문은 **서버가 토스를 부르지 않는다**: tick 조회·일일 대조·환불 재전송은 건너뛰고 warn `credit_mode_mismatch`(`code` = `test->live`, `step`)만 남긴다. 관리자 환불은 `409 conflict`(`details.reason: "toss_mode_mismatch"`), 사용자가 남은 테스트 주문으로 confirm하면 `409 credit_order_not_payable`(`toss_mode_changed`, `pending`이면 `failed`로 닫음). 자동으로 정리하지 않는다.
+- 전환 전에 할 일: ① 테스트 주문 중 `confirming`·`unknown`·`requested`/`unknown` 환불이 없는지 확인(`select order_id, status from credit_orders where toss_mode = 'test' and status in ('pending','confirming','unknown');`, `select id, status from credit_refunds where status in ('requested','unknown');`). 있으면 테스트 키로 정리한 뒤 바꾼다. ② 테스트 주문으로 받은 크레딧은 실제 돈이 아니므로, 운영 DB에서 테스트를 했다면 `adjust`(음수)로 회수하고 사유를 남긴다.
+- 전환 뒤 남은 `pending` 테스트 주문은 위 confirm 경로나 tick이 건드리지 않으므로 그대로 남는다(지급 0, 영향 없음). 경고가 계속 나면 `update credit_orders set status = 'failed', failure_code = 'TOSS_MODE_CHANGED' where toss_mode = 'test' and status in ('pending','confirming','unknown');`로 닫는다(지급된 적 없는 주문만 — `paid` 계열은 건드리지 않는다).
+
+### 14일이 지난 미확정 충전 환불 (수동 정리)
+
+토스 멱등키는 15일 유효하므로 서버는 생성 뒤 14일까지만 같은 키(`crf_{refundId}`)로 다시 보내고, 그 뒤에는 `credit_refund_failed`(`code: resend_deadline`)만 낸다. 환불은 `unknown`으로 남고 회수 예약(`refund_hold`)이 그 크레딧을 계속 묶는다. 관리자가 상점관리자에서 그 결제의 취소 내역을 확인한 뒤 결과에 따라 **RPC로** 닫는다(테이블을 직접 고치지 않는다 — 원장·lot·주문을 한 트랜잭션에서 맞춰야 한다):
+
+1. 확인: `select r.id, r.status, r.refund_amount, o.order_id, o.payment_key, o.refunded_amount from credit_refunds r join credit_orders o on o.id = r.credit_order_id where r.status in ('requested','unknown') and r.created_at < now() - interval '14 days';`
+2. 토스에 이번 금액만큼 취소가 **있으면**(취소 확정): `select public.credit_refund_apply('<refund id>'::uuid, 'done', 'manual_confirmed');` → 원장 `refund`, 주문 `canceled`/`partial_canceled`, 환불 `done`.
+3. 토스에 취소가 **없으면**(취소 안 됨): `select public.credit_refund_apply('<refund id>'::uuid, 'failed', 'manual_not_canceled');` → 원장 `refund_release`로 같은 lot에 크레딧을 돌려주고 환불 `failed`. 필요하면 새 `idempotencyKey`로 관리자 환불을 다시 요청한다(새 `crf_` 키로 토스에 새로 보낸다).
+4. 금액이 다르게 취소됐으면(일부만) 2·3을 하지 말고 개발에 넘긴다(원장·주문 금액을 따로 맞춰야 한다).
+5. 끝나면 `select credit_reconcile_report();`가 빈 결과인지 확인한다.
 
 ## AI 키·모델 교체 (Runyour)
 

@@ -12,6 +12,8 @@ export const CONSENT_TYPES = [
   "guardian_payment",
   "guardian_signup",
   "price_increase",
+  /** 선불 크레딧 충전 결제 동의(C2 D-4). 충전 `checkout/start`마다 서버가 1건 남긴다. */
+  "credit_purchase",
 ] as const;
 export type ConsentType = (typeof CONSENT_TYPES)[number];
 
@@ -71,6 +73,7 @@ export const CONSENT_DOCUMENTS: readonly ConsentDocument[] = [
   { consentType: "guardian_payment", version: TERMS_V1_2_DOCUMENT_VERSION, ref: "/terms-v1.2.html", retentionClass: "transaction_5y", selfRecordable: false },
   { consentType: "guardian_signup", version: PRIVACY_V1_1_DOCUMENT_VERSION, ref: "/privacy-v1.1.html", retentionClass: "membership", selfRecordable: false },
   { consentType: "price_increase", version: TERMS_V1_2_DOCUMENT_VERSION, ref: "/terms-v1.2.html", retentionClass: "transaction_5y", selfRecordable: false },
+  { consentType: "credit_purchase", version: TERMS_V1_2_DOCUMENT_VERSION, ref: "/terms-v1.2.html", retentionClass: "transaction_5y", selfRecordable: false },
 ];
 
 export function findConsentDocument(consentType: string, version: string): ConsentDocument | null {

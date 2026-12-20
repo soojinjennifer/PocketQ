@@ -22,7 +22,8 @@ import { DEFAULT_CREDIT_SETTINGS, type CreditSettings } from "../modules/billing
  * - 사용자별 잠금(`credit_accounts ... for update`)을 비동기 큐로 흉내 낸다. 잠금 안에서도 읽기와 쓰기 사이에 일부러 양보(await)해서,
  *   잠금이 없으면 실제로 경합이 일어나게 한다(`lockless: true`로 잠금을 끄면 동시 예약 테스트가 잔액 음수를 잡아낸다).
  * - 잔액 음수 = check 제약 위반 → 예외(트랜잭션 롤백처럼 바뀐 값이 없다). 위반 시도는 `constraintViolations`에 센다.
- * - 차감 순서: 유상 → 보너스, 같은 종류는 만료 빠른 것(없음은 뒤) → 먼저 받은 것.
+ * - 차감 순서(C2 FIFO, 20270206000000_billing_credits_c2.sql의 credit_hold): 충전 거래(지급 1회 = txn) 오래된 순서,
+ *   한 거래 안에서는 유상 → 그 거래 보너스.
  * - 같은 사용자·같은 키의 held/committed는 하나(부분 고유 인덱스).
  * - commit은 차감 행만 본다(잔액 불변), release는 held만 되돌린다.
  */
@@ -35,6 +36,10 @@ export interface FakeLot {
   remaining: number;
   expiresAt: number | null;
   seq: number;
+  /** 지급 1회(같은 grant·같은 충전 주문)의 순번. 한 거래의 유상·보너스 lot은 같은 값이다. */
+  txn: number;
+  /** 충전 주문 lot이면 credit_orders.id(C2). */
+  creditOrderId: string | null;
 }
 
 export interface FakeCharge {
@@ -53,7 +58,7 @@ export interface FakeCharge {
 
 export interface FakeLedgerEntry {
   userId: string;
-  entryType: "grant" | "hold" | "commit" | "release" | "admin_grant" | "admin_revoke";
+  entryType: "grant" | "hold" | "commit" | "release" | "admin_grant" | "admin_revoke" | "refund_hold" | "refund" | "refund_release";
   delta: number;
   paidDelta: number;
   bonusDelta: number;
@@ -86,6 +91,7 @@ export class FakeCreditRepository implements CreditRepository {
   lockless = false;
   nowMs: () => number = () => Date.now();
   private seq = 0;
+  private txnSeq = 0;
   private readonly locks = new Map<string, Promise<void>>();
 
   reset(): void {
@@ -118,7 +124,7 @@ export class FakeCreditRepository implements CreditRepository {
     return this.accounts.get(userId)?.balance ?? 0;
   }
 
-  private enter(method: Method): void {
+  protected enter(method: Method): void {
     this.calls[method] = (this.calls[method] ?? 0) + 1;
     const failure = this.failures[method];
     if (failure) {
@@ -128,7 +134,7 @@ export class FakeCreditRepository implements CreditRepository {
   }
 
   /** `select ... for update` 흉내: 같은 사용자의 작업을 한 줄로 세운다. */
-  private async withUserLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  protected async withUserLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
     if (this.lockless) return fn();
     const previous = this.locks.get(userId) ?? Promise.resolve();
     let release: () => void = () => undefined;
@@ -147,12 +153,12 @@ export class FakeCreditRepository implements CreditRepository {
   }
 
   /** 읽기와 쓰기 사이의 양보(DB 왕복). 잠금이 없으면 여기서 다른 요청이 끼어든다. */
-  private yieldNow(): Promise<void> {
+  protected yieldNow(): Promise<void> {
     return new Promise((resolve) => setImmediate(resolve));
   }
 
   /** check (balance >= 0) 제약. 위반이면 예외 — 호출 측이 바꾼 값을 되돌린다. */
-  private setBalance(userId: string, balance: number): void {
+  protected setBalance(userId: string, balance: number): void {
     if (balance < 0) {
       this.constraintViolations += 1;
       throw Object.assign(new Error("new row violates check constraint credit_accounts_balance_nonnegative"), { code: "23514" });
@@ -161,15 +167,13 @@ export class FakeCreditRepository implements CreditRepository {
     this.minBalanceSeen = Math.min(this.minBalanceSeen, balance);
   }
 
-  private spendable(userId: string, kind?: "paid" | "bonus"): FakeLot[] {
+  protected spendable(userId: string, kind?: "paid" | "bonus"): FakeLot[] {
     const now = this.nowMs();
     return this.lots
       .filter((l) => l.userId === userId && l.remaining > 0 && (l.expiresAt === null || l.expiresAt > now) && (kind === undefined || l.kind === kind))
       .sort((a, b) => {
+        if (a.txn !== b.txn) return a.txn - b.txn;
         if (a.kind !== b.kind) return a.kind === "paid" ? -1 : 1;
-        const ea = a.expiresAt ?? Number.POSITIVE_INFINITY;
-        const eb = b.expiresAt ?? Number.POSITIVE_INFINITY;
-        if (ea !== eb) return ea - eb;
         return a.seq - b.seq;
       });
   }
@@ -366,22 +370,24 @@ export class FakeCreditRepository implements CreditRepository {
     return Promise.resolve(true);
   }
 
-  private grantLocked(
+  protected grantLocked(
     userId: string,
     paid: number,
     bonus: number,
     key: string,
     entryType: "grant" | "admin_grant",
     expiresAt: number | null,
+    creditOrderId: string | null = null,
   ): CreditGrantOutcome {
     if (this.ledger.some((e) => e.idempotencyKey === key)) return { outcome: "duplicate", balance: this.balanceOf(userId) };
+    this.txnSeq += 1;
     for (const [kind, amount] of [
       ["paid", paid],
       ["bonus", bonus],
     ] as const) {
       if (amount > 0) {
         this.seq += 1;
-        this.lots.push({ id: randomUUID(), userId, kind, original: amount, remaining: amount, expiresAt, seq: this.seq });
+        this.lots.push({ id: randomUUID(), userId, kind, original: amount, remaining: amount, expiresAt, seq: this.seq, txn: this.txnSeq, creditOrderId });
       }
     }
     const balance = this.balanceOf(userId) + paid + bonus;

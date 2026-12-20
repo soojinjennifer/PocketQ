@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AppleTickResult, BillingTickResponse, TossDailyReconcileResult } from "shared-types";
+import type { AppleTickResult, BillingTickResponse, CreditOpsTickResult, TossDailyReconcileResult } from "shared-types";
 import type { BillingOpsRepository } from "../../infrastructure/persistence/billingOpsRepository";
 import type { ExpiryService } from "./expiryService";
 import { billingAlert, flushBillingAlerts } from "./opsAlert";
@@ -47,12 +47,20 @@ export interface BillingJobsDeps {
   tossWebhook?: { maintain(): Promise<TossWebhookMaintenanceResult> };
   /** 선불 크레딧 C1: 기한 지난 예약(hold) 반환. 만료 단계 뒤(scope all). 없으면 응답에 키도 넣지 않는다. */
   creditSweep?: { sweep(): Promise<number> };
+  /**
+   * 선불 크레딧 C2: 충전 주문 정리(confirming·unknown 조회, pending 30분 만료)·충전 환불 재전송·충전 일일 대조. 토스 일일 대조 뒤·Apple 앞
+   * (scope all·reconcile). 일반결제 키가 없으면 넣지 않는다(응답에 키도 없음 — Basic tick 응답 불변).
+   */
+  creditOrders?: { tick(options?: { budgetMs?: number }): Promise<CreditOpsTickResult | null> };
   holder?: () => string;
   /** tick 시작 시각·예산 계산용 시계. */
   clock?: () => Date;
 }
 
-export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, tossDaily, tossWebhook, creditSweep, holder = () => randomUUID(), clock = () => new Date() }: BillingJobsDeps): BillingJobs {
+/** 충전 주문 단계 예산 상한. */
+export const CREDIT_ORDERS_STEP_BUDGET_MS = 60_000;
+
+export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, tossDaily, tossWebhook, creditSweep, creditOrders, holder = () => randomUUID(), clock = () => new Date() }: BillingJobsDeps): BillingJobs {
   async function step<T>(name: string, fn: () => Promise<T>): Promise<T | null> {
     try {
       return await fn();
@@ -84,6 +92,7 @@ export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, toss
       let appleResult: AppleTickResult | null = null;
       let dailyResult: TossDailyReconcileResult | null = null;
       let creditHoldsReleased: number | null = null;
+      let creditOrdersResult: CreditOpsTickResult | null = null;
       const remaining = () => TICK_HARD_LIMIT_MS - (clock().getTime() - startedAt.getTime());
       try {
         if (scope === "all" || scope === "reconcile") {
@@ -102,6 +111,11 @@ export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, toss
           const budgetMs = remaining();
           if (budgetMs > 0) dailyResult = await step("toss_daily", () => tossDaily.run({ budgetMs }));
           else console.warn(`[billing-tick] tick 상한(${TICK_HARD_LIMIT_MS / 1000}초) 도달 — 토스 일일 대조는 다음 tick으로 미룹니다`);
+        }
+        // 선불 크레딧 충전 주문(C2): 토스 일반결제 조회만 한다(청구 없음). 남은 시간이 없으면 다음 tick.
+        if (creditOrders && (scope === "all" || scope === "reconcile")) {
+          const budgetMs = Math.min(CREDIT_ORDERS_STEP_BUDGET_MS, remaining());
+          if (budgetMs > 0) creditOrdersResult = await step("credit_orders", () => creditOrders.tick({ budgetMs }));
         }
         // Apple 단계는 토스 단계 뒤에 격리해서 돈다 — Apple 예외가 토스 대사·만료·갱신에 영향을 주지 않는다.
         if (apple && (scope === "all" || scope === "reconcile" || scope === "apple")) {
@@ -137,6 +151,7 @@ export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, toss
         apple: appleResult,
         tossDaily: dailyResult,
         ...(creditSweep ? { creditHoldsReleased } : {}),
+        ...(creditOrders ? { creditOrders: creditOrdersResult } : {}),
       };
     },
   };

@@ -23,6 +23,7 @@ const BLOCKERS: readonly OverseasStorageWithdrawalBlocker[] = [
   "toss_paid_period",
   "apple_subscription",
   "payment_in_progress",
+  "credit_payment_in_progress",
 ];
 
 const NOTICE_CODES: readonly OverseasStorageWithdrawalNoticeCode[] = [

@@ -737,9 +737,33 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 
 `POST /internal/billing/tick`(scope `all`)은 만료 단계 뒤에 기한 지난 예약(`hold_ttl_seconds`, 기본 1800초)을 반환하고 응답에 `creditHoldsReleased`를 싣는다.
 
-## 선불 크레딧 C2 (초안, 미구현 — 계획 `.omc/plans/bill12b_credit_topup_plan.md` §2, L1 `docs/prd/L1_BILLING.md` §6B.4·§6B.6~§6B.8·§8 v1.8)
+## 선불 크레딧 C2 (서버 구현 2026-12-20, 운영 미적용 — 계획 `.omc/plans/bill12b_credit_topup_plan.md` §2, L1 `docs/prd/L1_BILLING.md` §6B.4·§6B.6~§6B.8·§8 v1.8)
 
-> **2026-12-20 초안.** 코드·SQL은 아직 없다. 웹 계약은 계획 §2 API 표가 기준이고, 필드 이름·오류 코드는 구현 때 `packages/shared-types`에 넣으면서 확정한다. "확인 필요"는 토스 동작 중 아직 확인하지 않은 것이다. 12/30에는 Basic만 판다 — `credits_enabled = false` 유지, 마이그레이션은 둘로 나눈다: guardian scope(`…_guardian_scope.sql`, `scope` 열·`(user_id, scope)` 인덱스·`billing_guardian_revoke` 분기)는 12/30 이후·1/15 전에, 크레딧 C2(`20270206000000_billing_credits_c2.sql`, 테이블·RPC)는 판매 개시 직전에 따로 적용(POLICY §9, 독립 검토 2026-12-20). 토스 사실 근거는 `.omc/plans/toss_billing_and_payment_plan.md` §1·§3.
+> **2026-12-20 서버 구현(테스트 키·메모리 저장소로만 검증).** 코드 `apps/api/src/modules/billing/credits/`(creditCheckoutService·creditAdminService·creditOpsService·creditWebhookService·creditSettlement·creditRefundRules·creditPaymentConfig·credits.router), 저장소 `infrastructure/persistence/creditOrderRepository.ts`, 토스 일반결제 `infrastructure/payments/toss/tossPaymentClient.ts`, SQL `supabase/migrations/20270206000000_billing_credits_c2.sql`(검증 `supabase/checks/billing_credits_c2_verify.sql`), 타입 `packages/shared-types`(`CreditCheckout*`·`CreditRefund*`·`CreditOpsTickResult`). 운영은 SQL 미적용·일반결제 키 없음·`credits_enabled = false`라 닫혀 있다. 웹(C4)은 아직 없다. **guardian scope 마이그레이션(`guardian_consents.scope`·`consumed_order_id`·`(user_id, scope)` 인덱스·revoke 분기)은 만들지 않았다** — 별도 파일로 나중에 하며, 그 전까지 미성년 충전은 항상 403이다(아래 "구현과 초안의 차이" 1).
+>
+> **구현과 초안의 차이(이 절 본문보다 우선):**
+> 1. 미성년: `MINOR_CREDIT_PURCHASE_ENABLED` env를 만들지 않았다. 충전권 보호자 동의(scope)가 아직 없으므로 `minor_under_19`는 **항상** `403 guardian_consent_required`(본인확인 절차 전이면 기존 `minorPaymentPolicy`와 같은 `details.reason: "guardian_verification_unavailable"`). preview `blocker`는 정책이 닫혀 있으면 `guardian_verification_unavailable`, 열려 있으면 `guardian_consent_required`(`guardian_pending`은 아직 내지 않는다). `apply_paid`는 동의를 소비하지 않는다(`consumed_order_id` 없음).
+> 2. 키 모드: 빌링 키(`TOSS_SECRET_KEY`)가 **설정돼 있을 때만** test/live를 비교한다. 두 키 값이 같아도 거부하지 않는다(MID가 같으면 같은 값을 넣는다 — Q39). `BILLING_WEB_ORIGIN`이 origin 형식이 아니면 닫힘. live는 `TOSS_LIVE_KEYS_ALLOWED`일 때만.
+> 3. `pricingVersion` = `cpp{creditsPerProblem}-wpc{wonPerCredit}`(설정에서 만든다 — 전용 열 없음). `shownCredits`는 **총 크레딧(유상 + 보너스)**이다.
+> 4. start: 승인 중(`confirming`·`unknown`) 주문이 있으면 `409 conflict` + `details.reason: "credit_payment_in_progress"`(새 코드 없음). 이전 `pending`은 `expired`(`failure_code = 'SUPERSEDED'`).
+> 5. confirm: 토스 키 오류(401·`UNAUTHORIZED_KEY` 등)는 `502 billing_provider_error` + 주문 `failed`. `NOT_FOUND_PAYMENT_SESSION`·그 밖의 확정 4xx는 `payment_failed`. 5xx·409·429·`ALREADY_PROCESSED_PAYMENT`·타임아웃은 `unknown` → 조회 1회. 다른 요청이 승인 중이면 최대 10초 기다리고, `confirming`이 2분 넘게 멈췄으면 조회로만 정리한다. 토스 승인 금액이 주문과 다르면 지급하지 않고 `amount_mismatch` 알림(`processing`).
+> 6. `GET /orders/:orderId`는 `requireCreditsOpen` 뒤다(닫혀 있으면 403). `unknown`·멈춘 `confirming`이면 조회로 정리한 뒤 답한다. `abort`는 닫혀 있어도 받는다(토스를 부르지 않음).
+> 7. 동의 이력 `credit_purchase`는 `CONSENT_CUTOVER_AT`(2026-12-30 00:00 KST) 이후에만 남긴다(Basic과 같은 기록기). 키 `credit:{orderId}`.
+> 8. `refund-quote` 본문에 선택 `requestedAt`(없으면 지금)을 받는다. 응답 `basis`에 `remainingBonusCredits`·`requestedAt`을 더했고, `reason`에 `order_not_refundable`(지급 안 됨·전액 환불됨)이 있다.
+> 9. `refund`: 종류별 필수·금지 필드(`claim`의 `amount`, 그 밖의 `expectedAmount`, `claim` 밖의 `amount`·`reclaim`) 오류는 판정보다 먼저 `400 validation_error`. `requestedAt`은 충전 시각 이후·지금 이전이 아니면 `400 validation_error`(`details.field`). 같은 `idempotencyKey`가 다른 주문·종류에 쓰였으면 `409 conflict`(`details.reason: "idempotency_key_reused"`), 같은 환불이 아직 미확정이면 같은 키로 다시 보낸다. 환불할 수 없는 주문 상태는 `409 conflict`(`details.reason: "order_not_refundable"`). 전액(미환불 0 + 주문 금액)이면 토스에 `cancelAmount`를 보내지 않는다. 거절 시 `200 status: "failed"` + `details.code`.
+> 10. 웹훅: 전용 경로 `POST /api/billing/credits/webhook` + `TOSS_PAYMENT_WEBHOOK_SECRET`만 만들었다(같은 MID 분기는 Q39 확인 뒤). 키 해석은 `TOSS_WEBHOOK_KEY_FORMAT`을 같이 쓴다. 저장은 기존 `toss_webhook_events`(~~dedupe `cr:{paymentKey}:{eventType}:{status}`~~ (코드 리뷰 반영) dedupe = `cr:` + sha256(`paymentKey:eventType:status:취소 건수:마지막 취소 transactionKey`) — 200자 제한 안, 두 번째 `PARTIAL_CANCELED`도 새 이벤트로 처리, 재처리 큐 없음 — 실패는 tick 주문 정리·일일 대조가 맞춘다). `pq_` 주문 이벤트는 무시.
+> 11. tick 단계 `credit_orders`(토스 일일 대조 뒤·Apple 앞, 최대 60초): 응답 `creditOrders`는 일반결제 키가 있을 때만 생긴다(Basic tick 응답 불변). 결제 없음(404)은 `pending`이면 생성 30분 뒤 `expired`, 승인 시작 뒤 30분이 지나면 `failed`. 환불 재전송은 생성 2분 뒤부터 14일까지, 그 뒤는 `credit_refund_failed` 알림.
+> 12. 충전 일일 대조: lease `billing_credit_daily`, KST 05:00 이후·20시간 간격, **전일 KST 하루만** 본다(밀린 창 이어 보기 없음). 한 번에 조회 최대 30건 — 대상(토스 거래 주문 + 창 안 지급 주문)을 orderId 순으로 정렬하고, 상한에 걸리면 `partial`로 끝내며 다음 위치를 lease 결과(`cursorWindowEnd`·`cursorIndex`)에 남겨 30분 뒤 같은 창의 그다음부터 본다(코드 리뷰 반영). 보고서는 `billing_reconcile_reports`에 저장하지 않고 `[credit-reconcile-daily]` 로그만. 원장 정합성은 RPC `credit_reconcile_report`(계정 `balance` = lot 남은 양 합 = 원장 delta 합 — 같은 트랜잭션 행의 시각 동률 때문에 "마지막 `balance_after`" 대신 합으로 본다).
+> 13. 새 알림 종류: `credit_paid_recovered`·`credit_mode_mismatch`(warn), `credit_external_cancel`·`credit_ledger_mismatch`·`credit_refund_failed`·`credit_canceled_before_grant`·`credit_order_stuck`·`credit_refund_unclear`(critical). 목록은 `docs/DEPLOYMENT.md`.
+> 14. (2026-12-20 코드 리뷰 반영) **지급은 토스 `DONE`일 때만.** 지급 전 주문(`pending`·`confirming`·`unknown`·`failed`·`expired`)이 토스에서 이미 `CANCELED`·`PARTIAL_CANCELED`면 지급하지 않고 주문 `failed`(`failure_code = 'TOSS_CANCELED_BEFORE_GRANT'`) + critical `credit_canceled_before_grant`(confirm·tick·웹훅·일일 대조 모두). 남은 금액을 지급할지는 관리자가 판단한다. 토스 상태가 `READY`·`IN_PROGRESS` 등 미확정으로 승인 시작(없으면 생성) 뒤 **24시간**(`CREDIT_NONTERMINAL_CUTOFF_MS`, 결정 필요) 넘게 남으면 `failed`(`TOSS_NONTERMINAL_TIMEOUT`) + `credit_order_stuck`. 나중에 토스가 `DONE`이 되면 tick·대조가 지급하고 `credit_paid_recovered`.
+> 15. (코드 리뷰 반영) 키 모드: 주문 `toss_mode`가 지금 일반결제 키 모드와 다르면 tick 조회·일일 대조·관리자 환불·환불 재전송이 토스를 부르지 않고 `credit_mode_mismatch` 알림만 낸다. 관리자 환불은 `409 conflict`(`details.reason: "toss_mode_mismatch"`), confirm은 `409 credit_order_not_payable`(`details.reason: "toss_mode_changed"`, `pending`이면 `failed`로 닫음).
+> 16. (코드 리뷰 반영) `begin_confirm`은 paymentKey를 저장하지 않는다. `payment_key`(부분 고유 인덱스)는 `apply_paid`가 **토스 응답의 paymentKey**로만 채운다 — 사용자가 보낸 값이 고유 열을 미리 차지해 다른 주문 지급이 500으로 깨지는 일을 막는다. RPC 시그니처 `credit_order_begin_confirm(p_order_id text)`.
+> 17. (코드 리뷰 반영) SQL `credit_order_create`도 보여 준 금액·총 크레딧이 지금 충전권과 다르면 `conditions_changed`(서비스 검사와 생성 사이 변경) → `409 credit_conditions_changed`. 판매 중지(`is_active = false`) 충전권은 `pack_not_found`.
+> 18. (코드 리뷰 반영) 관리자 환불의 토스 `Idempotency-Key`는 서버 값 `crf_{refundId}`다(관리자 `idempotencyKey`는 우리 쪽 멱등에만 쓴다, 재전송도 같은 키). 토스가 취소를 4xx로 거절하면 바로 되돌리지 않고 결제를 다시 조회한다: 토스 취소 합계에 이번 금액이 들어 있으면 `done`, 취소가 없고 "이미 취소" 계열(`ALREADY_CANCELED_PAYMENT`·`NOT_CANCELABLE_AMOUNT`·`ALREADY_REFUND_PAYMENT`)이 아니면 `failed`(`refund_release`), 그 밖(재조회 실패·합계가 애매함)은 `unknown` 유지 + critical `credit_refund_unclear`. SQL `credit_refund_request`는 같은 키가 다른 주문·종류에 쓰였으면 `key_conflict`(→ 9의 `409 idempotency_key_reused`).
+> 19. (코드 리뷰 반영) `GET /orders/:orderId`: 환불된 주문(`canceled`·`partial_canceled`)은 `outcome`을 싣지 않고 `status`(+`balance`)로만 알린다(`succeeded`로 보이지 않게). confirm은 그 주문에 `409 credit_order_not_payable`(`details.status`).
+> 20. (코드 리뷰 반영) C2 RPC는 모두 `security definer` + `set search_path = public, pg_temp`.
+>
+> (이하 2026-12-20 초안 원문) 웹 계약은 계획 §2 API 표가 기준이고, 필드 이름·오류 코드는 구현 때 `packages/shared-types`에 넣으면서 확정한다. "확인 필요"는 토스 동작 중 아직 확인하지 않은 것이다. 12/30에는 Basic만 판다 — `credits_enabled = false` 유지, 마이그레이션은 둘로 나눈다: guardian scope(`…_guardian_scope.sql`, `scope` 열·`(user_id, scope)` 인덱스·`billing_guardian_revoke` 분기)는 12/30 이후·1/15 전에, 크레딧 C2(`20270206000000_billing_credits_c2.sql`, 테이블·RPC)는 판매 개시 직전에 따로 적용(POLICY §9, 독립 검토 2026-12-20). 토스 사실 근거는 `.omc/plans/toss_billing_and_payment_plan.md` §1·§3.
 
 ### 열림(기본 닫힘)
 
@@ -756,7 +780,7 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 
 ### 차감 순서(C1 `credit_hold` 재정의)
 
-충전 거래(주문 1건과 그 lot) 오래된 순서 → 한 거래 안에서 유상 → 그 거래 보너스. 정렬 키: C2에서 추가하는 `credit_lots.credit_order_id uuid null FK credit_orders` 기준 (거래 지급 시각, 거래 id — 관리자 지급처럼 주문 없는 lot은 lot id, kind `paid`=0·`bonus`=1). 거래별 차감량은 `credit_charges.lot_allocations`와 원장 `hold` 행에 남고, 반환은 같은 lot으로 돌아간다. 응답 형식은 C1과 같다(`GET /api/billing/credits`의 `paidBalance`·`bonusBalance`는 그대로). C1 테스트의 "유상 먼저" 기대값은 바뀐다.
+충전 거래(주문 1건과 그 lot) 오래된 순서 → 한 거래 안에서 유상 → 그 거래 보너스. 정렬 키: C2에서 추가하는 `credit_lots.credit_order_id uuid null FK credit_orders` 기준 (거래 지급 시각, 거래 id — 관리자 지급처럼 주문 없는 lot은 ~~lot id~~ 지급 키 `grant_key`(구현: 같은 지급의 유상·보너스 lot을 한 거래로 묶으려고), kind `paid`=0·`bonus`=1, lot id). 거래별 차감량은 `credit_charges.lot_allocations`와 원장 `hold` 행에 남고, 반환은 같은 lot으로 돌아간다. 응답 형식은 C1과 같다(`GET /api/billing/credits`의 `paidBalance`·`bonusBalance`는 그대로). C1 테스트의 "유상 먼저" 기대값은 바뀐다.
 
 ### GET `/api/billing/credits/checkout-preview`
 
@@ -828,7 +852,7 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 - 주문이 없거나 남의 것 → `404 credit_order_not_found`.
 - `amount` ≠ 주문 금액 → `400 credit_amount_mismatch`, 토스를 호출하지 않는다.
 - 이미 `paid`(연타·새로고침·중복 복귀) → 토스를 다시 부르지 않고 저장 결과(`succeeded`)를 돌려준다. 지급은 1회.
-- 승인할 수 없는 주문(`failed`·`expired`·`canceled` 등) → `409 credit_order_not_payable`(초안).
+- 승인할 수 없는 주문(`failed`·`expired`·`canceled`·`partial_canceled`, 키 모드가 바뀐 주문) → `409 credit_order_not_payable`(`details.status`, 키 모드면 `details.reason: "toss_mode_changed"`).
 - 미성년 동의를 다시 검사(철회됐거나 **이미 다른 주문에 소비됐으면** `403 guardian_consent_required`, 토스 호출 없음).
 - successUrl 복귀 후 **10분 안**에 승인해야 한다. 넘기면 토스가 `NOT_FOUND_PAYMENT_SESSION` → `payment_failed`(만료가 10분인지 30분인지 **확인 필요**, L1 Q42).
 - 동시 요청: RPC `begin_confirm`(`pending → confirming`) 하나만 진행, 나머지는 잠시 기다렸다가 같은 결과(아니면 `processing`).
@@ -848,7 +872,7 @@ failUrl에서 부른다. 본문 `{ creditOrderId, code?, message? }` — `credit
 
 ### GET `/api/billing/credits/orders/:orderId`
 
-본인 주문만(아니면 404). `200 { orderId, status, amount, credits, bonusCredits, outcome?, balance? }` — `status`는 `pending` / `confirming` / `paid` / `failed` / `unknown` / `expired` / `canceled` / `partial_canceled`. `unknown`이면 조회 시 토스 주문 조회로 정리를 시도할 수 있다(초안).
+본인 주문만(아니면 404). `200 { orderId, status, amount, credits, bonusCredits, outcome?, balance? }` — `status`는 `pending` / `confirming` / `paid` / `failed` / `unknown` / `expired` / `canceled` / `partial_canceled`. `unknown`이면 조회 시 토스 주문 조회로 정리를 시도할 수 있다(초안). (2026-12-20 구현) `outcome`은 `succeeded`(`paid`, `balance` 포함) / `payment_failed`(`failed`·`expired`) / `processing`(그 밖 진행 중)이고, **`canceled`·`partial_canceled`에는 `outcome`이 없다**(`balance`만) — 웹은 `status`로 "환불된 주문"을 보여 준다.
 
 ### GET `/api/billing/credits/history`
 
@@ -894,7 +918,7 @@ L1 §8 그대로(원장 기준, `cursor`·`limit` 1~50, 기본 20). 행 종류: 
 - `reclaim: { paidCredits, bonusCredits }`(claim만): 각각 그 주문 lot 남은 양 이하, 기본 0. POLICY §4 유상 사용분 환급은 `amount` = 사용분 × 100원·`reclaim.paidCredits = 0`. 보호자 미동의 결제 취소는 전액 + 남은 크레딧 전부. `withdrawal_7d`(전부)·`paid_balance`(남은 유상 전부 + 그 거래 미사용 보너스)의 회수는 서버가 정하며 `reclaim`을 받지 않는다.
 
 - 판정 순서(초안): 같은 `idempotencyKey`의 기존 환불(이어 가기) → 주문 없음 `404 credit_order_not_found` → 환불할 수 없는 주문 상태 `409 conflict` → 같은 주문 환불 진행 중 `409 refund_in_progress` → 그 주문 lot에 진행 중 차감 예약 `409 credit_hold_active` → 조건 불충족 `409 credit_refund_not_allowed` → 서버 재계산 ≠ `expectedAmount` `409 credit_refund_quote_changed` → `claim` 금액 > 미환불 금액 또는 `reclaim` > lot 남은 양 `409 credit_refund_exceeds`.
-- 통과하면 RPC `refund_request`가 `credit_refunds`(`requested`, `fee_amount = 0`) + 원장 `refund_hold`(**회수할 수량만** 묶음 — 이 동안 그 수량은 차감에 쓰이지 않음) → 토스 `POST /v1/payments/{paymentKey}/cancel`(`Idempotency-Key` = `idempotencyKey`) → RPC `refund_apply`: 확정이면 원장 `refund`·주문 `canceled`/`partial_canceled`·`done`, 거절·실패 확정이면 원장 `refund_release`·`failed`.
+- 통과하면 RPC `refund_request`가 `credit_refunds`(`requested`, `fee_amount = 0`) + 원장 `refund_hold`(**회수할 수량만** 묶음 — 이 동안 그 수량은 차감에 쓰이지 않음) → 토스 `POST /v1/payments/{paymentKey}/cancel`(~~`Idempotency-Key` = `idempotencyKey`~~ (2026-12-20 구현) `Idempotency-Key` = `crf_{refundId}`, 머리말 18) → RPC `refund_apply`: 확정이면 원장 `refund`·주문 `canceled`/`partial_canceled`·`done`, 거절·실패 확정이면 원장 `refund_release`·`failed`.
 - `200 { refundId, status: "done" | "unknown" | "failed", refundedAmount, reclaimed: { paidCredits, bonusCredits }, orderStatus }`. `unknown`은 tick이 같은 키로 다시 보낸다(재전송·포기 규칙은 Basic 관리자 환불과 같게 — 토스 멱등키가 15일 유효하므로 재전송은 생성 뒤 14일 안까지). 토스가 취소를 거절하면 `200 status: "failed"`(`details.code`에 토스 오류 코드, `refund_release`로 복구). `502 billing_provider_error`는 키·설정 오류일 때만.
 
 ### 충전 결제 웹훅
@@ -902,7 +926,7 @@ L1 §8 그대로(원장 기준, `cursor`·`limit` 1~50, 기본 20). 행 종류: 
 - 토스 웹훅 설정은 MID별이다. 일반결제 MID가 빌링 MID와 다르면 전용 경로 `POST /api/billing/credits/webhook`(이름 초안)과 시크릿 `TOSS_PAYMENT_WEBHOOK_SECRET`(이름 초안)을 따로 둔다. 같으면(L1 Q39) 기존 `POST /api/billing/webhook`에서 `orderId`가 `cr_`이면 충전으로 분기한다.
 - 서명 검증·5분 규칙·원문 바이트 검증은 기존 웹훅과 같다(시크릿 없으면 503).
 - `PAYMENT_STATUS_CHANGED`·`CANCEL_STATUS_CHANGED`: 먼저 저장하고 **10초 안에 200**. 지급·회수는 조회 API(`GET /v1/payments/{paymentKey}`)로 다시 확인한 뒤 1회만(confirm·tick과 같은 RPC, 이미 반영됐으면 무시).
-- 본문에 `eventId`가 없으므로 중복은 (paymentKey, 상태)로 판단한다.
+- 본문에 `eventId`가 없으므로 중복은 (paymentKey, 상태)로 판단한다. (2026-12-20 구현) 취소 건수·마지막 취소 키까지 넣어 해시한다(머리말 10).
 
 ### 정기 작업·대조
 
@@ -913,7 +937,7 @@ L1 §8 그대로(원장 기준, `cursor`·`limit` 1~50, 기본 20). 행 종류: 
 
 `GET /api/account/overseas-storage-withdrawal/preview`의 `blocker`에 `credit_payment_in_progress`(이 회원의 `credit_orders`가 `confirming`·`unknown`)를 더한다 — 우선순위는 `payment_in_progress` 다음(초안). `POST …/overseas-storage-withdrawal`의 `409 withdrawal_blocked` `details.reason`에도 같은 값. 남은 유상 크레딧·진행 중 환불은 지금처럼 막지 않고 `notices`로만 안내한다.
 
-### 오류 코드(C2 추가, 초안)
+### 오류 코드(C2 추가 — 구현 2026-12-20, `packages/shared-types` ErrorCode에 추가)
 
 `credit_conditions_changed`(409), `credit_order_not_payable`(409), `credit_refund_quote_changed`(409). C1·L1에 이미 있는 것 재사용: `credits_disabled`(403), `credit_pack_not_found`(404), `credit_amount_mismatch`(400), `credit_order_not_found`(404), `credit_hold_active`(409), `credit_refund_exceeds`(409), `credit_refund_not_allowed`(409, `withdrawal_7d` 조건 불충족 또는 `paid_balance` 남은 유상 0), `credit_adjust_insufficient`(409), `guardian_consent_required`(403, 본인확인 전 미성년은 `details.reason: "guardian_verification_unavailable"`), `age_declaration_required`(409), `refund_in_progress`(409), `billing_provider_error`(502), `admin_unauthorized`(401/403), `validation_error`(400). 탈퇴 `withdrawal_blocked`의 새 `details.reason`: `credit_payment_in_progress`.
 

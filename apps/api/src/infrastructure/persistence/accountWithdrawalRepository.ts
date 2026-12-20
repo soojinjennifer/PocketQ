@@ -4,6 +4,7 @@ import { getSupabaseServerClient } from "../supabase/client";
 import { getDefaultBillingCheckoutRepository, isBillingCheckoutDatabaseActive, type BillingCheckoutRepository } from "./billingCheckoutRepository";
 import { getDefaultBillingOpsRepository, type BillingOpsRepository } from "./billingOpsRepository";
 import { isMissingSchemaError } from "./billingRepository";
+import { creditOrderRepository, isCreditOrderDatabaseActive, type CreditOrderRepository } from "./creditOrderRepository";
 import { creditRepository, type CreditRepository } from "./creditRepository";
 
 /**
@@ -28,6 +29,8 @@ export interface AccountWithdrawalReader {
   hasUnsettledRefund(userId: string): Promise<boolean>;
   /** 처리 중(pending·unknown) 주문이 걸린 구독 id. 없으면 null. */
   inflightOrderSubscriptionId(userId: string): Promise<string | null>;
+  /** 승인 중(confirming·unknown)인 크레딧 충전 주문이 있는지(C2 D-6). */
+  hasInflightCreditOrder(userId: string): Promise<boolean>;
   /** 지금 쓸 수 있는 유상(paid)·무상(bonus) 크레딧 잔액(만료분 제외). */
   creditBalances(userId: string): Promise<{ paid: number; bonus: number }>;
 }
@@ -43,8 +46,11 @@ export interface AccountWithdrawalReaderParts {
   ops?: Pick<BillingOpsRepository, "getLatestSubscription">;
   checkout?: Pick<BillingCheckoutRepository, "findInflightOrder">;
   credits?: Pick<CreditRepository, "getBalanceDetail">;
+  creditOrders?: Pick<CreditOrderRepository, "findInflightOrder">;
   /** 결제 DB가 활성화됐는지. 기본 `isBillingCheckoutDatabaseActive`. */
   databaseActive?: () => boolean;
+  /** 크레딧 충전 주문 DB가 활성화됐는지. 기본 `isCreditOrderDatabaseActive`. */
+  creditOrderDatabaseActive?: () => boolean;
 }
 
 export function createAccountWithdrawalReader(parts: AccountWithdrawalReaderParts = {}): AccountWithdrawalReader {
@@ -53,6 +59,8 @@ export function createAccountWithdrawalReader(parts: AccountWithdrawalReaderPart
   const credits = parts.credits ?? creditRepository;
   const checkout = parts.checkout ?? { findInflightOrder: (userId: string) => getDefaultBillingCheckoutRepository().findInflightOrder(userId) };
   const databaseActive = parts.databaseActive ?? isBillingCheckoutDatabaseActive;
+  const creditOrders = parts.creditOrders ?? creditOrderRepository;
+  const creditOrderDatabaseActive = parts.creditOrderDatabaseActive ?? isCreditOrderDatabaseActive;
 
   return {
     async latestSubscription(userId) {
@@ -91,6 +99,12 @@ export function createAccountWithdrawalReader(parts: AccountWithdrawalReaderPart
         if (isMissingSchemaError(error)) return null;
         throw error;
       }
+    },
+
+    async hasInflightCreditOrder(userId) {
+      // 테이블 없음(C2 SQL 적용 전)은 저장소가 빈 값으로 돌려준다. 그 밖의 오류는 던진다(fail-closed).
+      if (!creditOrderDatabaseActive()) return false;
+      return (await creditOrders.findInflightOrder(userId)) !== null;
     },
 
     async creditBalances(userId) {

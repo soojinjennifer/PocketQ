@@ -18,6 +18,7 @@ import { createAppleNotificationRouter, createAppleRouter } from "./modules/bill
 import { createInternalBillingRouter } from "./modules/billing/internalBilling.router";
 import { createSubscriptionRouter } from "./modules/billing/subscription.router";
 import { createTossWebhookRouter } from "./modules/billing/tossWebhook.router";
+import { createCreditCheckoutRouter, createCreditWebhookRouter } from "./modules/billing/credits/credits.router";
 import { createChatRouter } from "./modules/chat/chat.router";
 import { createConsentRouter, type ConsentDeps } from "./modules/consent/consent.router";
 import { createLegalNoticeRouter, type LegalNoticeRouterDeps } from "./modules/legalNotice/legalNotice.router";
@@ -69,6 +70,8 @@ export function createApp(
   app.use(createAppleNotificationRouter(billing));
   // 결제 3-2: 토스 웹훅도 전역 express.json보다 앞 — 서명을 원문 바이트로 검증한다(express.raw 64KB, 실패만 제한).
   app.use(createTossWebhookRouter(billing));
+  // 선불 크레딧 C2 충전 결제 웹훅(일반결제 MID 전용 시크릿)도 같은 이유로 express.json 앞.
+  app.use(createCreditWebhookRouter(billing.credits));
   app.use(express.json());
 
   app.use(healthRouter);
@@ -86,6 +89,7 @@ export function createApp(
   app.use("/api", createGuardianConsentRouter(billing));
   app.use("/api", createGuardianPublicRouter(billing));
   app.use("/api", createSubscriptionRouter(billing));
+  app.use("/api", createCreditCheckoutRouter(billing.credits));
   // 결제 Phase 3: 정기 작업(CRON_SECRET)·관리자 환불. /api 밖 경로(L1 §8).
   app.use(createInternalBillingRouter(billing));
   app.use(createAdminBillingRouter(billing));

@@ -455,6 +455,7 @@ describe("정책 2026-12 P1b — 환불 신청 뒤 탈퇴(약관 v1.2 제11조 3
           return s ? { id: s.id, provider: s.provider, status: s.status, currentPeriodEnd: s.currentPeriodEnd } : null;
         },
         inflightOrderSubscriptionId: async (userId) => (await h.store.repo.findInflightOrder(userId))?.subscriptionId ?? null,
+        hasInflightCreditOrder: () => Promise.resolve(false),
         creditBalances: () => Promise.resolve({ paid: 0, bonus: 0 }),
       },
       consent: new FakeConsentRepository(h.now),

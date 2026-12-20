@@ -39,24 +39,23 @@ function isAbortLike(error: unknown): boolean {
   return error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
 }
 
-export function createTossHttpClient({
-  secretKey,
-  baseUrl = TOSS_API_BASE_URL,
-  timeouts = {},
-  fetchImpl = fetch,
-}: TossHttpClientOptions): TossClient {
-  const authorization = `Basic ${Buffer.from(`${secretKey}:`, "utf8").toString("base64")}`;
-  const longTimeoutMs = timeouts.long ?? TOSS_LONG_TIMEOUT_MS;
-  const lookupTimeoutMs = timeouts.lookup ?? TOSS_LOOKUP_TIMEOUT_MS;
+export type TossRequest = (
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  timeoutMs: number,
+  body?: unknown,
+  idempotencyKey?: string,
+  allowEmpty?: boolean,
+) => Promise<unknown>;
 
-  async function request(
-    method: "GET" | "POST" | "DELETE",
-    path: string,
-    timeoutMs: number,
-    body?: unknown,
-    idempotencyKey?: string,
-    allowEmpty = false,
-  ): Promise<unknown> {
+/**
+ * 토스 HTTP 요청 하나(인증·타임아웃·오류 해석). 빌링 클라이언트(아래)와 일반결제 클라이언트(`tossPaymentClient.ts`, 선불 충전 C2)가 같이 쓴다.
+ * 시크릿 키는 이 함수 밖으로 나가지 않는다.
+ */
+export function createTossRequest({ secretKey, baseUrl = TOSS_API_BASE_URL, fetchImpl = fetch }: Pick<TossHttpClientOptions, "secretKey" | "baseUrl" | "fetchImpl">): TossRequest {
+  const authorization = `Basic ${Buffer.from(`${secretKey}:`, "utf8").toString("base64")}`;
+
+  return async function request(method, path, timeoutMs, body, idempotencyKey, allowEmpty = false) {
     const headers: Record<string, string> = { Authorization: authorization };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
@@ -90,7 +89,18 @@ export function createTossHttpClient({
       throw new TossApiError(response.status, code, message);
     }
     return parsed;
-  }
+  };
+}
+
+export function createTossHttpClient({
+  secretKey,
+  baseUrl = TOSS_API_BASE_URL,
+  timeouts = {},
+  fetchImpl = fetch,
+}: TossHttpClientOptions): TossClient {
+  const request = createTossRequest({ secretKey, baseUrl, fetchImpl });
+  const longTimeoutMs = timeouts.long ?? TOSS_LONG_TIMEOUT_MS;
+  const lookupTimeoutMs = timeouts.lookup ?? TOSS_LOOKUP_TIMEOUT_MS;
 
   return {
     async issueBillingKey({ authKey, customerKey }: IssueBillingKeyInput) {

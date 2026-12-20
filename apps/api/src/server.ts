@@ -6,6 +6,7 @@ import { createApp } from "./app";
 import { env } from "./config/env";
 import { activateBillingCheckoutDatabase } from "./infrastructure/persistence/billingCheckoutRepository";
 import { activateBillingDatabase } from "./infrastructure/persistence/billingRepository";
+import { activateCreditOrderDatabase } from "./infrastructure/persistence/creditOrderRepository";
 import { activateCreditDatabase } from "./infrastructure/persistence/creditRepository";
 
 // 결제 판정이 billing_settings·profiles·subscriptions를 실제로 읽게 한다. createApp()만 쓰는 테스트·스크립트는 코드 기본값
@@ -15,6 +16,7 @@ activateBillingDatabase();
 activateBillingCheckoutDatabase();
 // 선불 크레딧(C1) 설정·잔액도 기동 뒤에만 읽는다. 크레딧 스위치(billing_settings.credits_enabled)가 off면 판정·차감 경로는 잔액을 읽지 않는다.
 activateCreditDatabase();
+activateCreditOrderDatabase();
 
 const app = createApp();
 
