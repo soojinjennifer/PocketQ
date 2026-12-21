@@ -1406,6 +1406,7 @@ export type CreditRefundKind = "withdrawal_7d" | "paid_balance" | "claim";
 
 export type CreditRefundNotAllowedReason =
   | "withdrawal_period_over"
+  | "credits_expired"
   | "credits_used"
   | "no_paid_balance"
   | "hold_active"

@@ -77,7 +77,7 @@ export interface CreditGateService {
 
 /** 심사 모드에서 DB 값이 비어 있을 때 쓰는 기본값(약관 v1.2, L1 §7.3 D-C5 기본 문구). */
 export const REVIEW_TERMS_VERSION = "v1.2";
-export const DEFAULT_CREDIT_REFUND_NOTICE = "충전일부터 7일 안에 하나도 쓰지 않았다면 전액 환불돼요. 그 뒤에도 남은 유상 크레딧은 수수료 없이 환불돼요.";
+export const DEFAULT_CREDIT_REFUND_NOTICE = "충전일부터 7일 안에 하나도 쓰지 않았다면 전액 환불돼요. 그 뒤에도 충전일부터 1년 안에는 남은 유상 크레딧을 수수료 없이 환불받을 수 있어요.";
 
 /** 차감 조건 버전: 문제당 차감액·1크레딧 단가. 바뀌면 화면에 보여 준 값과 달라져 start가 409를 낸다(POLICY §3). */
 export function creditPricingVersion(settings: Pick<CreditSettings, "creditsPerProblem" | "wonPerCredit">): string {
@@ -173,7 +173,7 @@ export function creditsDisabledError(): AppError {
 /** 결제 전 필수 고지(초안 — 최종 문구는 오너·법무 확인, POLICY §2.2 차감 순서와 같은 뜻). 순서 그대로 표시한다. */
 export const CREDIT_CHECKOUT_NOTICES: readonly string[] = [
   "먼저 충전한 크레딧부터 써요. 한 번 충전한 크레딧 안에서는 유상 크레딧을 먼저, 그 충전의 보너스 크레딧을 다음에 써요.",
-  "크레딧은 유효기간이 없어요.",
+  "크레딧은 충전한 날부터 1년 동안 쓸 수 있어요. 1년이 지나면 그 충전에서 남은 크레딧은 사라지고 환불도 받을 수 없어요.",
   "보너스 크레딧은 현금으로 환불되지 않아요.",
   "만 19세 미만이면 보호자 동의가 있어야 충전할 수 있어요.",
 ];

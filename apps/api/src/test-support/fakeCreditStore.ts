@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { creditExpiryAt } from "../modules/billing/credits/creditRefundRules";
 import type { CreditOrderStatus } from "shared-types";
 import type {
   ApplyPaidInput,
@@ -194,7 +195,9 @@ export class FakeCreditStore extends FakeCreditRepository implements CreditOrder
       if (input.totalAmount !== order.amount) return { outcome: "amount_mismatch", order: { ...order } };
       if (!order.userId) return { outcome: "user_missing", order: { ...order } };
       const previousStatus = order.status;
-      const granted = this.grantLocked(order.userId, order.paidCredits, order.bonusCredits, `credit_order:${order.id}`, "grant", null, order.id);
+      // SQL과 같다: 충전 lot은 결제 승인 시각부터 1년 뒤 소멸(expires_at).
+      const expiresAt = creditExpiryAt(input.approvedAt ?? this.now()).getTime();
+      const granted = this.grantLocked(order.userId, order.paidCredits, order.bonusCredits, `credit_order:${order.id}`, "grant", expiresAt, order.id);
       const updated = this.touch(order, {
         status: "paid",
         paymentKey: input.paymentKey ?? order.paymentKey,

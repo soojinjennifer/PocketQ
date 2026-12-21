@@ -154,7 +154,7 @@ const CREDIT_PREVIEW: CreditCheckoutPreviewOpen = {
     { id: "credit_30000", name: "충전권 30,000원", amount: 30000, credits: 300, bonusCredits: 20, totalCredits: 320, problems: 32 },
     { id: "credit_50000", name: "충전권 50,000원", amount: 50000, credits: 500, bonusCredits: 50, totalCredits: 550, problems: 55 },
   ],
-  notices: ["먼저 충전한 크레딧부터 써요.", "크레딧은 유효기간이 없어요.", "보너스 크레딧은 현금으로 환불되지 않아요.", "만 19세 미만이면 보호자 동의가 있어야 충전할 수 있어요."],
+  notices: ["먼저 충전한 크레딧부터 써요.", "크레딧은 충전한 날부터 1년 동안 쓸 수 있어요. 1년이 지나면 그 충전에서 남은 크레딧은 사라지고 환불도 받을 수 없어요.", "보너스 크레딧은 현금으로 환불되지 않아요.", "만 19세 미만이면 보호자 동의가 있어야 충전할 수 있어요."],
   creditRefundNotice: "충전일부터 7일 안에 하나도 쓰지 않았다면 전액 환불돼요.",
   refundPolicyUrl: "/terms-v1.2.html#refund",
   noChargeNotice: null,
@@ -284,7 +284,7 @@ describe("크레딧 충전 C4 — 웹 통합", () => {
     expect(screen.getByText("300크레딧 + 보너스 20크레딧", { selector: "dd" })).toBeInTheDocument();
     expect(pay).toHaveAccessibleDescription("두 항목에 모두 동의하면 결제할 수 있어요");
     // 고지: 서버 줄 그대로 + 환불 줄(새 탭 링크). 미차감 안내는 null이라 없다.
-    expect(screen.getByText("크레딧은 유효기간이 없어요.")).toBeInTheDocument();
+    expect(screen.getByText("크레딧은 충전한 날부터 1년 동안 쓸 수 있어요. 1년이 지나면 그 충전에서 남은 크레딧은 사라지고 환불도 받을 수 없어요.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "환불정책 보기 (새 탭)" })).toHaveAttribute("href", "/terms-v1.2.html#refund");
     expect(screen.queryByText(/차감되지 않아요/)).not.toBeInTheDocument();
 

@@ -2,6 +2,7 @@
  * 선불 크레딧 C2 API 통합 테스트: createApp + 실제 라우터, 메모리 크레딧·주문 저장소(FakeCreditStore), 가짜 토스 일반결제, 고정 시계.
  * 실제 토스·Supabase 호출 없음.
  */
+import { createCreditSweep } from "./creditCharging";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TossApiError, TossNetworkError } from "../../../infrastructure/payments/toss/tossClient";
@@ -527,6 +528,38 @@ describe("차감 순서(FIFO, 충전 거래 단위)", () => {
     await take(20, "b");
     expect(lotsOf(first.id)).toEqual([["paid", 0], ["bonus", 0]]);
     expect(lotsOf(second.id)).toEqual([["paid", 295], ["bonus", 20]]);
+  });
+});
+
+describe("이용 기간 1년: 지급 lot 만료일·tick 소멸·차감 전 소멸", () => {
+  const YEAR_MS = 366 * 24 * 60 * 60_000;
+
+  it("충전 lot에 결제 승인 시각 + 1년이 들어가고, 1년 뒤 정리(10분 tick의 credit_sweep)가 남은 크레딧을 소멸시킨다(원장 expire, 잔액 0)", async () => {
+    await buy();
+    expect(h.credits.store.balanceOf(ADULT)).toBe(320);
+    const lots = h.credits.store.lots.filter((l) => l.userId === ADULT);
+    expect(lots).toHaveLength(2);
+    for (const lot of lots) expect(lot.expiresAt).not.toBeNull();
+
+    // 하네스는 운영 tick의 credit_sweep 단계를 연결하지 않는다 — 같은 함수(createCreditSweep)를 직접 부른다.
+    const sweep = () => createCreditSweep(h.credits.store).sweep();
+    h.setNow(new Date(h.now().getTime() + 364 * 24 * 60 * 60_000));
+    await sweep();
+    expect(h.credits.store.balanceOf(ADULT)).toBe(320);
+
+    h.setNow(new Date(h.now().getTime() + 2 * 24 * 60 * 60_000));
+    await sweep();
+    expect(h.credits.store.balanceOf(ADULT)).toBe(0);
+    const expired = h.credits.store.ledger.filter((e) => e.userId === ADULT && e.entryType === "expire");
+    expect(expired.map((e) => e.delta).sort()).toEqual([-20, -300]);
+  });
+
+  it("tick 전이라도 차감할 때 만료분을 먼저 빼서 잔액 부족으로 판정한다(lot 부족 예외 없음)", async () => {
+    await buy();
+    h.setNow(new Date(h.now().getTime() + YEAR_MS));
+    const held = await h.credits.store.hold({ userId: ADULT, chargeKey: "p-1", credits: 10, problemId: "p-1", route: "solve", ttlSeconds: 1800 });
+    expect(held).toEqual({ outcome: "insufficient", balance: 0 });
+    expect(h.credits.store.ledger.some((e) => e.entryType === "expire")).toBe(true);
   });
 });
 

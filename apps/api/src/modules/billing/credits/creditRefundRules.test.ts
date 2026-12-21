@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CreditOrderLots, CreditOrderRecord } from "../../../infrastructure/persistence/creditOrderRepository";
 import { kst } from "../../../test-support/billingFixtures";
-import { formatKstIso, quoteCreditRefund, withdrawalDeadline, wonPerPaidCredit } from "./creditRefundRules";
+import { creditExpiryAt, formatKstIso, quoteCreditRefund, withdrawalDeadline, wonPerPaidCredit } from "./creditRefundRules";
 
 const PAID_AT = kst("2027-01-10T23:30"); // KST 1월 10일 밤 결제
 
@@ -78,5 +78,20 @@ describe("quoteCreditRefund", () => {
     expect(quote(order({ status: "canceled", refundedAmount: 30000 }), FULL, "claim").reason).toBe("order_not_refundable");
     expect(quote(order(), FULL, "paid_balance", true).reason).toBe("refund_in_progress");
     expect(quote(order(), { ...FULL, holdActive: true }, "withdrawal_7d").reason).toBe("hold_active");
+  });
+});
+
+describe("이용·환불 기간 1년(2026-12-21 오너 결정, 토스 포인트 충전 업종 조건)", () => {
+  it("creditExpiryAt = 결제 승인 시각 + 1년(UTC 달력)", () => {
+    expect(creditExpiryAt(PAID_AT).toISOString()).toBe("2028-01-10T14:30:00.000Z");
+  });
+
+  it("paid_balance: 1년 직전까지 허용, 1년이 되는 시각부터 credits_expired. claim은 기간 제한 없음", () => {
+    const at = (requestedAt: Date, kind: "paid_balance" | "claim") =>
+      quoteCreditRefund({ order: order(), lots: { ...FULL, paidRemaining: 100 }, kind, requestedAt, refundInProgress: false });
+    const end = creditExpiryAt(PAID_AT);
+    expect(at(new Date(end.getTime() - 1), "paid_balance")).toMatchObject({ allowed: true, amount: 10000 });
+    expect(at(end, "paid_balance")).toMatchObject({ allowed: false, reason: "credits_expired", amount: 0 });
+    expect(at(new Date(end.getTime() + 86_400_000), "claim").allowed).toBe(true);
   });
 });

@@ -22,12 +22,12 @@ describe("creditCheckoutRows", () => {
     expect(creditCheckoutRows(null)).toEqual([
       { label: "오늘 결제금액", value: "-" },
       { label: "지급 크레딧", value: "-" },
-      { label: "유효기간", value: "없음" },
+      { label: "유효기간", value: "충전일부터 1년" },
     ]);
     expect(creditCheckoutRows(PACK)).toEqual([
       { label: "오늘 결제금액", value: "30,000원" },
       { label: "지급 크레딧", value: "300크레딧 + 보너스 20크레딧" },
-      { label: "유효기간", value: "없음" },
+      { label: "유효기간", value: "충전일부터 1년" },
     ]);
     expect(grantedCreditsLabel(100, 0)).toBe("100크레딧");
   });

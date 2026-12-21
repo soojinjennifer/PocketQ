@@ -327,8 +327,15 @@ export function createStreamCharge(res: Response, ticket: ChargeTicket): StreamC
 /** 10분 tick의 기한 지난 예약 반환 단계. */
 export const CREDIT_SWEEP_LIMIT = 200;
 
-export function createCreditSweep(repo: Pick<CreditRepository, "sweepHolds">): { sweep(): Promise<number> } {
-  return { sweep: () => repo.sweepHolds(CREDIT_SWEEP_LIMIT) };
+/** 기한 지난 예약을 반환한 뒤, 이용 기간(1년)이 지난 크레딧을 소멸시킨다. 반환값은 지금처럼 반환한 예약 수다. */
+export function createCreditSweep(repo: Pick<CreditRepository, "sweepHolds" | "expireLots">): { sweep(): Promise<number> } {
+  return {
+    async sweep() {
+      const released = await repo.sweepHolds(CREDIT_SWEEP_LIMIT);
+      await repo.expireLots(CREDIT_SWEEP_LIMIT);
+      return released;
+    },
+  };
 }
 
 /** `GET /api/billing/credits` 응답 조립. */

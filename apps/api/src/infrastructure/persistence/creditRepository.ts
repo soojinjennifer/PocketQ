@@ -89,6 +89,8 @@ export interface CreditRepository {
   release(chargeId: string, reason: string): Promise<CreditReleaseOutcome>;
   /** 기한 지난 예약 반환. 반환한 건수. */
   sweepHolds(limit: number): Promise<number>;
+  /** 이용 기간(결제일부터 1년)이 지난 lot의 남은 크레딧을 소멸시킨다(원장 `expire`). 정리한 lot 수. */
+  expireLots(limit: number): Promise<number>;
   /** 같은 원본 문제에 예약·확정된 차감이 있는지. */
   hasActiveCharge(userId: string, chargeKey: string): Promise<boolean>;
   /** 후속 질문 수 +1(상한 안이면 true) / −1(실패한 질문 되돌림, 항상 true). */
@@ -189,6 +191,7 @@ export function createCreditRepository(
   let inFlight: Promise<CreditSettings> | null = null;
   let warnedMissing = false;
   let warnedMissingSweep = false;
+  let warnedMissingExpire = false;
 
   async function loadSettings(): Promise<CreditSettings> {
     const previous = cached?.settings ?? DEFAULT_CREDIT_SETTINGS;
@@ -356,6 +359,22 @@ export function createCreditRepository(
       }
     },
 
+    async expireLots(limit) {
+      try {
+        return int(asRow(await rpc("credit_expire_lots", { p_limit: limit }))["expired_lots"]) ?? 0;
+      } catch (error) {
+        // API가 만료 SQL보다 먼저 배포됐다: 만료일이 있는 lot도 없으므로 0건.
+        if (isMissingFunctionError(error) || isMissingSchemaError(error)) {
+          if (!warnedMissingExpire) {
+            warnedMissingExpire = true;
+            console.warn("[creditRepository] credit_expire_lots가 없어 크레딧 만료 정리를 건너뜁니다(만료 SQL 적용 전).");
+          }
+          return 0;
+        }
+        throw error;
+      }
+    },
+
     async hasActiveCharge(userId, chargeKey) {
       const { data, error } = await getClient()
         .from("credit_charges")
@@ -462,6 +481,7 @@ export const creditRepository: CreditRepository = {
   commit: (chargeId) => (databaseActive ? getDefault().commit(chargeId) : Promise.reject(inactiveError("commit"))),
   release: (chargeId, reason) => (databaseActive ? getDefault().release(chargeId, reason) : Promise.reject(inactiveError("release"))),
   sweepHolds: (limit) => (databaseActive ? getDefault().sweepHolds(limit) : Promise.resolve(0)),
+  expireLots: (limit) => (databaseActive ? getDefault().expireLots(limit) : Promise.resolve(0)),
   hasActiveCharge: (userId, chargeKey) => (databaseActive ? getDefault().hasActiveCharge(userId, chargeKey) : Promise.resolve(false)),
   countChat: (chargeId, delta, limit) => (databaseActive ? getDefault().countChat(chargeId, delta, limit) : Promise.resolve(true)),
   takePrecall: (userId, kstDay, limit) => (databaseActive ? getDefault().takePrecall(userId, kstDay, limit) : Promise.resolve(true)),

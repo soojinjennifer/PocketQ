@@ -89,7 +89,7 @@
 | 결제사(provider) | 구독을 결제한 곳. `toss`(웹) 또는 `apple`(iOS 앱) |
 | originalTransactionId | Apple이 자동 갱신 구독 1건에 붙이는 고정 식별자. 갱신해도 바뀌지 않는다. |
 | 무료 이용 종료일 | `max(체험 종료 시각, 오픈 무료 운영 종료 시각)` |
-| 크레딧 | 선불 충전 단위. 1크레딧 = 100원(2026-12-16, DC-0). 유효기간 없음 |
+| 크레딧 | 선불 충전 단위. 1크레딧 = 100원(2026-12-16, DC-0). ~~유효기간 없음~~ **(2026-12-21 오너 결정) 이용·환불 기간은 충전 거래마다 결제 승인 시각부터 1년, 지나면 남은 크레딧 소멸**(토스 '포인트 충전' 업종 조건. lot `expires_at`, 원장 `expire`, 환불 견적 `credits_expired` — `20270208000000_credit_expiry_1y.sql`). 이 문서의 다른 '유효기간 없음' 표기는 이 결정으로 대체된다 |
 | 유상 크레딧 / 보너스 크레딧 | 결제 금액만큼 지급한 크레딧 / 큰 충전권에 덤으로 준 크레딧. ~~차감은 유상 먼저~~ 차감은 충전 거래 오래된 순서, 한 거래 안에서 유상 → 그 거래 보너스(2026-12-20 대체, POLICY §2.2). 현금 환불은 유상만, 보너스는 환불하는 거래의 미사용분만 회수(DC-10) |
 | 충전 거래 | 충전 주문 1건(`credit_orders` 1행)과 그 주문으로 지급한 유상·보너스 lot 묶음. 차감·환불·보너스 회수의 단위(2026-12-20) |
 | 문제당 차감액 | 원본 문제 하나에 차감하는 크레딧. 10크레딧(1,000원), `billing_settings.credits_per_problem` |
@@ -1027,7 +1027,7 @@ iOS 앱                        수풀잉 서버                            Apple
 | kind | text | `paid` / `bonus` |
 | source | text | `toss` / `apple` / `admin` |
 | original_credits / remaining_credits | int | 지급량 / 남은 양. `0 <= remaining <= original` |
-| expires_at | timestamptz null | 항상 null(유효기간 없음, DC-8) |
+| expires_at | timestamptz null | ~~항상 null(유효기간 없음, DC-8)~~ (2026-12-21) 충전 주문 lot = 결제 승인 시각 + 1년, 관리자 지급 lot은 null |
 | grant_key | text | 지급 RPC 멱등 키(원장 `idempotency_key`와 같은 값) |
 | ref | text null | 주문 id 등 외부 참조 |
 | created_at | timestamptz | 차감 순서에 쓴다 |

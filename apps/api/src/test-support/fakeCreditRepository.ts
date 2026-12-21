@@ -58,7 +58,7 @@ export interface FakeCharge {
 
 export interface FakeLedgerEntry {
   userId: string;
-  entryType: "grant" | "hold" | "commit" | "release" | "admin_grant" | "admin_revoke" | "refund_hold" | "refund" | "refund_release";
+  entryType: "grant" | "hold" | "commit" | "release" | "admin_grant" | "admin_revoke" | "refund_hold" | "refund" | "refund_release" | "expire";
   delta: number;
   paidDelta: number;
   bonusDelta: number;
@@ -220,7 +220,9 @@ export class FakeCreditRepository implements CreditRepository {
           ? { outcome: "already_charged", chargeId: existing.id }
           : { outcome: "joined", chargeId: existing.id };
       }
-      const balance = account?.balance ?? 0;
+      // SQL과 같다: 잔액 판정 전에 이 회원의 기간 지난 lot을 먼저 소멸시킨다(잔액에 만료분이 남아 lot이 모자라지 않게).
+      if (account) this.expireUserLocked(input.userId);
+      const balance = this.accounts.get(input.userId)?.balance ?? 0;
       if (!account || balance < input.credits) return { outcome: "insufficient", balance };
       // 읽기(배분 계산) — 쓰기는 양보 뒤에 한다. 잠금이 없으면 그사이 다른 요청이 같은 lot·잔액을 읽는다.
       const allocations: FakeCharge["allocations"] = [];
@@ -342,6 +344,42 @@ export class FakeCreditRepository implements CreditRepository {
       if (outcome === "released") released += 1;
     }
     return released;
+  }
+
+  /** 한 회원의 기간 지난 lot 소멸(잠금 안에서 부른다). lot마다 원장 `expire` 1건, 멱등 키 `expire:<lot id>`. 정리한 lot 수. */
+  protected expireUserLocked(userId: string): number {
+    const now = this.nowMs();
+    let count = 0;
+    for (const lot of this.lots) {
+      if (lot.userId !== userId || lot.remaining <= 0 || lot.expiresAt === null || lot.expiresAt > now) continue;
+      const amount = lot.remaining;
+      lot.remaining = 0;
+      const balance = this.balanceOf(userId) - amount;
+      this.setBalance(userId, balance);
+      this.ledger.push({
+        userId,
+        entryType: "expire",
+        delta: -amount,
+        paidDelta: lot.kind === "paid" ? -amount : 0,
+        bonusDelta: lot.kind === "bonus" ? -amount : 0,
+        balanceAfter: balance,
+        chargeId: null,
+        idempotencyKey: `expire:${lot.id}`,
+      });
+      count += 1;
+    }
+    return count;
+  }
+
+  async expireLots(limit: number): Promise<number> {
+    this.enter("expireLots");
+    const now = this.nowMs();
+    const users = [...new Set(this.lots.filter((l) => l.remaining > 0 && l.expiresAt !== null && l.expiresAt <= now).map((l) => l.userId))].slice(0, limit);
+    let total = 0;
+    for (const userId of users) {
+      total += await this.withUserLock(userId, () => Promise.resolve(this.expireUserLocked(userId)));
+    }
+    return total;
   }
 
   hasActiveCharge(userId: string, chargeKey: string): Promise<boolean> {

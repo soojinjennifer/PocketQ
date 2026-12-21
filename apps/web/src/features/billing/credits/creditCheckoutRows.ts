@@ -27,7 +27,7 @@ export function creditCheckoutRows(pack: CreditCheckoutPack | null): InfoRowItem
   return [
     { label: "오늘 결제금액", value: pack ? `${formatWon(pack.amount)}원` : CREDIT_VALUE_PLACEHOLDER },
     { label: "지급 크레딧", value: pack ? grantedCreditsLabel(pack.credits, pack.bonusCredits) : CREDIT_VALUE_PLACEHOLDER },
-    { label: "유효기간", value: "없음" },
+    { label: "유효기간", value: "충전일부터 1년" },
   ];
 }
 

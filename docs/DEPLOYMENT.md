@@ -1086,6 +1086,17 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 4. 금액이 다르게 취소됐으면(일부만) 2·3을 하지 말고 개발에 넘긴다(원장·주문 금액을 따로 맞춰야 한다).
 5. 끝나면 `select credit_reconcile_report();`가 빈 결과인지 확인한다.
 
+## 선불 크레딧 이용 기간 1년 적용 (2026-12-21)
+
+2026-12-21 오너 결정: 충전 크레딧 이용·환불 기간은 충전 거래마다 결제 승인 시각부터 1년(토스 '포인트 충전' 업종 조건). 약관 v1.2 제6조의6 제7항·제6조의7 제4항, 충전 화면 문구는 같은 커밋에서 바뀌었다. **오너만 적용한다.**
+
+선행: C1·C2 적용 완료(운영 2026-12-21). API 배포와 순서 무관 — SQL 없이 새 API가 돌면 tick의 만료 단계는 함수가 없어 0건으로 넘어가고(경고 로그 1회), 새 충전분에 만료일이 들어가지 않는다. 그러니 **크레딧 판매를 열기 전에** 적용한다.
+
+1. **SQL**: `supabase/migrations/20270208000000_credit_expiry_1y.sql`(한 트랜잭션, 재실행 안전). 만드는 것: 원장 유형 `expire`, `credit_expire_account`·`credit_expire_lots`(service_role만), `credit_hold`(차감 전 그 계정 만료 정리)·`credit_order_apply_paid`(lot `expires_at` = 승인 시각 + 1년) 재정의, 이미 지급된 충전 lot 만료일 채우기.
+2. **확인**: `select pg_get_constraintdef(oid) from pg_constraint where conname = 'credit_ledger_entry_type_check';` → `expire` 포함. `select public.credit_expire_lots(10);` → `{"accounts": 0, "expired_lots": 0}`(아직 만료 없음). `select public.credit_reconcile_report();` → 빈 결과.
+3. 동작: 10분 tick의 `credit_sweep` 단계가 예약 반환 뒤 만료 정리를 한다. 만료는 lot `remaining`을 0으로, 잔액에서 빼고 원장 `expire`(사유 "이용 기간(결제일부터 1년) 만료")를 남긴다. 남은 유상 잔액 환불(`paid_balance`) 견적은 결제일부터 1년이 되는 시각부터 `credits_expired`로 막힌다. `claim`(관리자 판단 환불)은 기간 제한이 없다.
+4. 관리자 지급(`credit_admin_adjust` 양수)·C1 `credit_grant` lot은 결제가 없어 만료일이 없다(지금처럼 null).
+
 ## AI 키·모델 교체 (Runyour)
 
 키를 다시 발급받았거나 모델을 바꿀 때 순서입니다. 키 값은 코드·문서·채팅에 쓰지 않고 환경변수로만 넣습니다.
