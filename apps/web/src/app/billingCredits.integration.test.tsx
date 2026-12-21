@@ -91,6 +91,7 @@ vi.mock("../shared/api/billingCredits", () => ({
   abortCreditCheckout: vi.fn(),
   fetchCreditOrder: vi.fn(),
   changedCreditConditions: vi.fn(),
+  postCreditAgeDeclaration: vi.fn(),
 }));
 
 const requestBillingAuth = vi.fn<() => Promise<void>>();
@@ -478,13 +479,13 @@ describe("크레딧 충전 C4 — 웹 통합", () => {
     expect(screen.getByRole("button", { name: "설정으로" })).toBeInTheDocument();
   });
 
-  it("⑥-2 연령 미신고: 충전용 연령 단계 → 신고 뒤 미리보기 재조회로 충전 화면", async () => {
+  it("⑥-2 연령 미신고: 충전용 연령 단계 → 충전용 신고 API(구독 판매가 닫혀 있어도 됨) → 미리보기 재조회로 충전 화면", async () => {
     startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
     let declared = false;
     vi.mocked(credits.fetchCreditCheckoutPreview).mockImplementation(() =>
       Promise.resolve(declared ? CREDIT_PREVIEW : { ...CREDIT_PREVIEW, ageDeclaration: null, blocker: "age_declaration_required" }),
     );
-    vi.mocked(billing.postAgeDeclaration).mockImplementation(() => {
+    vi.mocked(credits.postCreditAgeDeclaration).mockImplementation(() => {
       declared = true;
       return Promise.resolve({ declaration: "adult_19_plus", declaredAt: "2026-12-30T03:00:00.000Z" });
     });
@@ -493,7 +494,8 @@ describe("크레딧 충전 C4 — 웹 통합", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^만 19세 이상이에요 바로 충전으로 이동해요/ }));
     fireEvent.click(screen.getByRole("button", { name: "다음" }));
     expect(await screen.findByRole("heading", { level: 1, name: "크레딧 충전" })).toBeInTheDocument();
-    expect(billing.postAgeDeclaration).toHaveBeenCalledWith("adult_19_plus");
+    expect(credits.postCreditAgeDeclaration).toHaveBeenCalledWith("adult_19_plus");
+    expect(billing.postAgeDeclaration).not.toHaveBeenCalled();
   });
 
   it("⑦ 409 credit_conditions_changed: 미리보기 재조회, 충전권 유지, 동의 해제, 서버 문구 + 해제 안내(초점 이동 없음)", async () => {

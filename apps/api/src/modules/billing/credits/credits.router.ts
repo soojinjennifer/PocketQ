@@ -7,6 +7,7 @@ import { rateLimiter } from "../../../middleware/rate-limiter";
 import { createFailureLimiter, type FailureLimitOptions } from "../../../middleware/require-ops-access";
 import { validateRequest } from "../../../middleware/validate-request";
 import { AppError } from "../../../shared/errors/AppError";
+import { ageDeclarationSchema } from "../billing.schemas";
 import type { BillingCreditDeps } from "../billingDeps";
 import { asyncHandler, requireUser, routeParam } from "../routeHelpers";
 import { creditsDisabledError, requireCreditGate, setRequestCreditGate, type CreditGateService } from "./creditCheckoutService";
@@ -43,6 +44,20 @@ export function createCreditCheckoutRouter(credits: BillingCreditDeps): Router {
       const gate = await credits.gate.check(user.id);
       const body: CreditCheckoutPreviewResponse = gate.open ? await credits.checkout.preview(user, gate) : { available: false };
       res.status(200).json(body);
+    }),
+  );
+
+  // 충전 화면의 나이 신고. 구독용 `/billing/age-declaration`은 구독 판매 게이트로 닫혀 있어 크레딧만 먼저 열 때 쓸 수 없다.
+  // 저장 규칙(미성년 → 성인 재신고 409)은 구독과 같은 서비스가 지킨다.
+  router.post(
+    "/billing/credits/age-declaration",
+    authenticate,
+    rateLimiter,
+    requireCreditsOpen,
+    validateRequest(ageDeclarationSchema),
+    asyncHandler(async (req, res) => {
+      const body = req.body as z.infer<typeof ageDeclarationSchema>;
+      res.status(200).json(await credits.ageDeclaration.declare(requireUser(req), body.declaration));
     }),
   );
 

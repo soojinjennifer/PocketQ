@@ -119,6 +119,8 @@ export interface BillingPhase2Deps {
 
 export interface BillingCreditDeps {
   gate: CreditGateService;
+  /** 충전 화면의 나이 신고(구독 판매가 닫혀 있어도 충전이 열려 있으면 받는다). 구독과 같은 서비스를 쓴다. */
+  ageDeclaration: AgeDeclarationService;
   checkout: CreditCheckoutService;
   admin: CreditAdminService;
   webhook: CreditWebhookService;
@@ -272,7 +274,9 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   const creditAutoRemainder = createCreditAutoRemainder({ orders: creditOrders, mode: creditMode });
   const creditSettlement = createCreditSettlement({ orders: creditOrders, clock, mode: creditMode, autoRemainder: creditAutoRemainder });
   const creditAdmin = createCreditAdminService({ credits: creditRepo, orders: creditOrders, paymentConfig: creditParts.paymentConfig, paymentFactory, clock, autoRemainder: creditAutoRemainder });
+  const ageDeclaration = createAgeDeclarationService({ repo, clock });
   const credits: BillingCreditDeps = {
+    ageDeclaration,
     gate: createCreditGate({ paymentConfig: creditParts.paymentConfig, credits: creditRepo, orders: creditOrders, loadCheckoutSettings: loadSettings, clock, reviewUserIds: creditParts.reviewUserIds ?? [] }),
     checkout: createCreditCheckoutService({
       credits: creditRepo,
@@ -373,7 +377,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
       ...(parts.confirmWaitMs !== undefined ? { confirmWaitMs: parts.confirmWaitMs } : {}),
       ...(parts.confirmPollMs !== undefined ? { confirmPollMs: parts.confirmPollMs } : {}),
     }),
-    ageDeclaration: createAgeDeclarationService({ repo, clock }),
+    ageDeclaration,
     guardian: createGuardianConsentService({ repo, guardianRepo, notifier, clock, consentEvents, minorPayment }),
   };
 }

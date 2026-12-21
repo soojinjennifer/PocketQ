@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useSearchParams } from "react-router";
 import type { AgeDeclaration, CreditCheckoutPreviewOpen } from "shared-types";
-import { postAgeDeclaration } from "../../../shared/api/billingCheckout";
+import { postCreditAgeDeclaration } from "../../../shared/api/billingCredits";
 import { creditReturnBack, resolveCreditReturnTo } from "./creditChargeReturn";
 import { useCreditPreviewContext } from "./creditPreviewContext";
 import { deriveCreditChargeView, type CreditChargeView } from "./deriveCreditChargeView";
@@ -34,7 +34,7 @@ export function useCreditChargeFlow(): {
 
   const declareAge = useCallback(
     async (declaration: AgeDeclaration) => {
-      await postAgeDeclaration(declaration);
+      await postCreditAgeDeclaration(declaration);
       await reload();
     },
     [reload],

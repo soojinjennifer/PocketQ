@@ -198,6 +198,34 @@ describe("토스 심사 계정(CREDITS_REVIEW_USER_IDS, 테스트 키일 때만)
     expect(h.credits.factoryCalls()).toBe(0);
   });
 
+  it("구독 판매가 닫혀 있어도 심사 계정은 충전용 나이 신고(POST /billing/credits/age-declaration)를 할 수 있다. 구독용은 403", async () => {
+    setup({ credits: { reviewUserIds: [USERS["tok-new"] ?? ""] }, checkoutSettings: null });
+    closeEverything(h);
+    const declare = (token: string, declaration: string) =>
+      request(h.app).post("/api/billing/credits/age-declaration").set(auth(token)).send({ declaration });
+
+    const subscriptionRoute = await request(h.app).post("/api/billing/age-declaration").set(auth("tok-new")).send({ declaration: "adult_19_plus" });
+    expect(subscriptionRoute.status).toBe(403);
+
+    expect((await preview("tok-new")).body.blocker).toBe("age_declaration_required");
+    const res = await declare("tok-new", "adult_19_plus");
+    expect(res.status).toBe(200);
+    expect(res.body.declaration).toBe("adult_19_plus");
+    expect((await preview("tok-new")).body.blocker).toBeNull();
+
+    // 충전이 닫힌 회원은 신고도 403 credits_disabled, 잘못된 값은 400.
+    const closed = await declare("tok-other", "adult_19_plus");
+    expect(closed.status).toBe(403);
+    expect(closed.body.error.code).toBe("credits_disabled");
+    expect((await declare("tok-new", "child")).status).toBe(400);
+  });
+
+  it("충전용 나이 신고도 미성년 → 성인 재신고는 409", async () => {
+    setup({ credits: { reviewUserIds: [MINOR] } });
+    const res = await request(h.app).post("/api/billing/credits/age-declaration").set(auth("tok-minor")).send({ declaration: "adult_19_plus" });
+    expect(res.status).toBe(409);
+  });
+
   it("정상으로 열려 있으면 심사 계정도 DB 값(약관 버전) 그대로 쓴다", async () => {
     setup({ credits: { reviewUserIds: [ADULT] } });
     expect((await preview("tok-adult")).body.termsVersion).toBe("terms-v1.2");

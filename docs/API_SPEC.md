@@ -836,6 +836,13 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 
 - 충전권은 미리 선택하지 않는다(D-C2) — 응답에 기본 선택 값이 없다.
 
+### POST `/api/billing/credits/age-declaration` (2026-12-21 추가)
+
+충전 화면의 나이 신고(`blocker = "age_declaration_required"`일 때). 요청·응답·저장 규칙은 구독용 `POST /api/billing/age-declaration`과 같다(`{ declaration: "adult_19_plus" | "minor_under_19" }` → `{ declaration, declaredAt }`, 미성년 → 성인 재신고 409 `conflict`, 잘못된 값 400). 다른 점은 게이트뿐이다: 구독 판매 게이트가 아니라 **충전 게이트**(`requireCreditsOpen`, 심사 계정 예외 포함)로 열리고, 닫혀 있으면 403 `credits_disabled`.
+
+- 만든 이유: 구독용 경로는 구독 판매가 열려 있어야 해서, 크레딧만 먼저 열면(토스 단건결제 심사 등) 충전 화면에서 나이를 신고할 수 없었다(403 `billing_unavailable` "지금은 구독을 신청할 수 없어요").
+- 신고 값은 구독과 같은 `profiles` 칸에 저장된다 — 한 번 신고하면 구독·충전 모두에 쓰인다.
+
 ### POST `/api/billing/credits/checkout/start`
 
 본문:

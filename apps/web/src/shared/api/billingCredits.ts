@@ -1,4 +1,6 @@
 import type {
+  AgeDeclaration,
+  AgeDeclarationResponse,
   CreditCheckoutAbortRequest,
   CreditCheckoutAbortResponse,
   CreditCheckoutConfirmRequest,
@@ -129,6 +131,29 @@ function isOrderStatus(value: unknown): value is CreditOrderStatusResponse {
     (value["outcome"] === undefined || includes(OUTCOMES, value["outcome"])) &&
     (value["balance"] === undefined || isBalance(value["balance"]))
   );
+}
+
+function isAgeDeclarationResponse(value: unknown): value is AgeDeclarationResponse {
+  return (
+    isRecord(value) &&
+    (value["declaration"] === "adult_19_plus" || value["declaration"] === "minor_under_19")
+  );
+}
+
+/**
+ * `POST /api/billing/credits/age-declaration` — 충전 화면의 나이 신고. 충전이 닫혀 있으면 403 `credits_disabled`,
+ * 미성년 → 성인 재신고는 409 conflict. 구독용 `/api/billing/age-declaration`은 구독 판매가 열려 있어야 해서 쓰지 않는다.
+ */
+export async function postCreditAgeDeclaration(declaration: AgeDeclaration): Promise<AgeDeclarationResponse> {
+  const { data } = await requestBillingJson({
+    path: "/api/billing/credits/age-declaration",
+    method: "POST",
+    body: { declaration },
+    auth: true,
+    fallbackMessage: "연령 정보를 저장하지 못했어요.",
+    isValid: isAgeDeclarationResponse,
+  });
+  return data;
 }
 
 /** `GET /api/billing/credits/checkout-preview` — 충전이 닫혀 있으면 `{ available: false }`. */
