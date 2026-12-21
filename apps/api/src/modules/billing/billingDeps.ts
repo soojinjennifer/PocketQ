@@ -131,6 +131,8 @@ export interface BillingCreditParts {
   orders?: CreditOrderRepository;
   paymentFactory?: TossPaymentClientFactory;
   webhook?: CreditWebhookSettings;
+  /** 토스 가맹 심사 계정(테스트 키일 때만 충전을 연다). */
+  reviewUserIds?: readonly string[];
 }
 
 export interface BillingPhase2Parts {
@@ -271,7 +273,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   const creditSettlement = createCreditSettlement({ orders: creditOrders, clock, mode: creditMode, autoRemainder: creditAutoRemainder });
   const creditAdmin = createCreditAdminService({ credits: creditRepo, orders: creditOrders, paymentConfig: creditParts.paymentConfig, paymentFactory, clock, autoRemainder: creditAutoRemainder });
   const credits: BillingCreditDeps = {
-    gate: createCreditGate({ paymentConfig: creditParts.paymentConfig, credits: creditRepo, orders: creditOrders, loadCheckoutSettings: loadSettings, clock }),
+    gate: createCreditGate({ paymentConfig: creditParts.paymentConfig, credits: creditRepo, orders: creditOrders, loadCheckoutSettings: loadSettings, clock, reviewUserIds: creditParts.reviewUserIds ?? [] }),
     checkout: createCreditCheckoutService({
       credits: creditRepo,
       orders: creditOrders,
@@ -442,7 +444,7 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
     console.warn(`[billing] 크레딧 충전 일반결제 설정이 올바르지 않아 충전 결제를 닫습니다(이유: ${creditPaymentConfig.reason}).`);
   }
   return createBillingPhase2Deps({
-    credits: { paymentConfig: creditPaymentConfig, webhook: { secret: env.tossPaymentWebhookSecret, keyFormat: env.tossWebhookKeyFormat } },
+    credits: { paymentConfig: creditPaymentConfig, reviewUserIds: env.creditsReviewUserIds, webhook: { secret: env.tossPaymentWebhookSecret, keyFormat: env.tossWebhookKeyFormat } },
     config,
     repo,
     ops: getDefaultBillingOpsRepository(),

@@ -154,6 +154,57 @@ describe("열림 조건(기본 닫힘)", () => {
   });
 });
 
+describe("토스 심사 계정(CREDITS_REVIEW_USER_IDS, 테스트 키일 때만)", () => {
+  function closeEverything(x: Harness): void {
+    x.credits.store.settings = { ...x.credits.store.settings, enabled: false };
+    x.credits.store.refundNotice = null;
+  }
+  const preview = (token: string) => request(h.app).get("/api/billing/credits/checkout-preview").set(auth(token));
+
+  it("스위치·약관 시행 시각·환불 요약이 모두 없어도 심사 계정만 열리고 테스트 결제·지급까지 된다. 다른 회원은 닫힘", async () => {
+    setup({ credits: { reviewUserIds: [ADULT] }, checkoutSettings: null });
+    closeEverything(h);
+
+    const opened = await preview("tok-adult");
+    expect(opened.body.available).toBe(true);
+    expect(opened.body.termsVersion).toBe("v1.2");
+    expect(opened.body.creditRefundNotice).toContain("7일 안에");
+
+    expect((await preview("tok-other")).body).toEqual({ available: false });
+    expect((await start("tok-other")).body.error.code).toBe("credits_disabled");
+
+    const res = await start("tok-adult", { ...START, shownTermsVersion: "v1.2" });
+    expect(res.status).toBe(200);
+    expect(res.body.clientKey).toBe(TEST_PAYMENT_CLIENT_KEY);
+    const done = await confirm(res.body.orderId as string);
+    expect(done.body.outcome).toBe("succeeded");
+    expect(logs.some((l) => l.includes("심사 계정에 테스트 모드로 충전을 엽니다"))).toBe(true);
+  });
+
+  it("라이브 키면 심사 목록을 무시하고 닫힌다", async () => {
+    const live = evaluateCreditPaymentConfig({
+      secretKey: "live_sk_FAKElive0000000001",
+      clientKey: "live_ck_FAKElive0000000001",
+      billingSecretKey: "",
+      liveKeysAllowed: true,
+      webOrigin: TEST_WEB_ORIGIN,
+      nodeEnv: "test",
+    });
+    expect(live.ok).toBe(true);
+    setup({ credits: { paymentConfig: live, reviewUserIds: [ADULT] }, checkoutSettings: null });
+    closeEverything(h);
+    expect((await preview("tok-adult")).body).toEqual({ available: false });
+    expect((await start("tok-adult")).body.error.code).toBe("credits_disabled");
+    expect(h.credits.factoryCalls()).toBe(0);
+  });
+
+  it("정상으로 열려 있으면 심사 계정도 DB 값(약관 버전) 그대로 쓴다", async () => {
+    setup({ credits: { reviewUserIds: [ADULT] } });
+    expect((await preview("tok-adult")).body.termsVersion).toBe("terms-v1.2");
+    expect(logs.some((l) => l.includes("심사 계정에 테스트 모드로"))).toBe(false);
+  });
+});
+
 describe("일반결제 키 판정", () => {
   const base = { billingSecretKey: "", liveKeysAllowed: false, webOrigin: TEST_WEB_ORIGIN, nodeEnv: "test" };
   it.each([

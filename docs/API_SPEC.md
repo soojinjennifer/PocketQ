@@ -786,6 +786,8 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 3. `billing_settings.credit_refund_notice`가 비어 있지 않음
 4. env `TOSS_PAYMENT_SECRET_KEY`·`TOSS_PAYMENT_CLIENT_KEY`가 같은 MID·같은 모드의 한 쌍. `_sk_`/`_ck_` 형식만 받는다(결제위젯 `gsk` 거부). 빌링 키 쌍과 test/live 모드가 같아야 한다. 주문에 키 모드(`credit_orders.toss_mode`)를 기록한다. 빌링 키와 계약·MID가 따로인지는 **확인 필요**(L1 Q39)
 
+**심사 계정 예외(2026-12-21):** env `CREDITS_REVIEW_USER_IDS`(Supabase user id, 쉼표 구분)에 있는 계정은 4번 키가 **테스트 키(`test_`)일 때만** 1~3번 없이도 열린다. 약관·환불 버전이 비어 있으면 `v1.2`, 환불 요약이 비어 있으면 기본 문구("충전일부터 7일 안에 하나도 쓰지 않았다면 전액 환불돼요. 그 뒤에도 남은 유상 크레딧은 수수료 없이 환불돼요.")를 쓴다. 라이브 키면 목록을 무시한다. 열릴 때 로그 `[creditCheckout] 심사 계정에 테스트 모드로 충전을 엽니다`. 토스 가맹 심사 담당자가 운영 사이트에서 테스트 결제창을 열어 볼 수 있게 하려는 것이다. 테스트 키는 실제로 청구하지 않으므로 다른 회원에게는 열지 않는다. 심사가 끝나면 `docs/DEPLOYMENT.md`의 `CREDITS_REVIEW_USER_IDS` 행대로 테스트 주문·크레딧을 정리한다.
+
 - 사용자 API 체인: `authenticate → rateLimiter → requireCreditsOpen → validate → handler`. `requireEntitlement`는 붙이지 않는다(잔액이 없는 사용자가 충전해야 하므로).
 - 요청 본문의 금액·크레딧 값은 청구·지급에 쓰지 않고, 화면에 보여 준 값 비교(`shown*`)에만 쓴다. 금액·지급 크레딧은 항상 `credit_packs`.
 - 만 19세 미만(`minor_under_19`): env `IDENTITY_VERIFICATION_ENABLED`와 `MINOR_CREDIT_PURCHASE_ENABLED`(기본 off)가 **둘 다 true일 때만** 열린다. 하나라도 꺼져 있으면 동의 여부와 상관없이 `403 guardian_consent_required` + `details.reason: "guardian_verification_unavailable"`(D-7, 코드 초안). 켜져 있으면 그 충전권의 **쓰지 않은** `scope = 'credit_packs'` 승인 동의가 있어야 한다(주문별 동의, 동의 1건 = 주문 1건).

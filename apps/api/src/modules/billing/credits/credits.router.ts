@@ -20,7 +20,7 @@ import { creditCheckoutAbortSchema, creditCheckoutConfirmSchema, creditCheckoutS
 
 export function createRequireCreditsOpen(gate: CreditGateService): RequestHandler {
   return async function requireCreditsOpen(req: Request, _res: Response, next: NextFunction): Promise<void> {
-    const result = await gate.check();
+    const result = await gate.check(requireUser(req).id);
     if (!result.open) {
       next(creditsDisabledError());
       return;
@@ -40,7 +40,7 @@ export function createCreditCheckoutRouter(credits: BillingCreditDeps): Router {
     rateLimiter,
     asyncHandler(async (req, res) => {
       const user = requireUser(req);
-      const gate = await credits.gate.check();
+      const gate = await credits.gate.check(user.id);
       const body: CreditCheckoutPreviewResponse = gate.open ? await credits.checkout.preview(user, gate) : { available: false };
       res.status(200).json(body);
     }),

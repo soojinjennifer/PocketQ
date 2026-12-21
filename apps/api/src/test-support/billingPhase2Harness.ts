@@ -146,7 +146,7 @@ export interface HarnessOptions {
   /** 만 19세 미만 Basic 결제 정책 초기값(기본 true — 열림). */
   minorPaymentOpen?: boolean;
   /** 선불 크레딧 C2를 연결한다. paymentConfig 기본 = 테스트 일반결제 키(열림). 생략하면 C2는 기본(닫힘) 구성. */
-  credits?: { paymentConfig?: CreditPaymentConfigResult; webhookSecret?: string };
+  credits?: { paymentConfig?: CreditPaymentConfigResult; webhookSecret?: string; reviewUserIds?: readonly string[] };
   /** 3A Apple을 연다(테스트 루트·가짜 App Store·온라인 검사 끔). 기본 닫힘. */
   apple?: {
     acceptedEnvironments?: string;
@@ -259,6 +259,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
               return tossPayment;
             },
             webhook: { secret: options.credits.webhookSecret ?? TEST_PAYMENT_WEBHOOK_SECRET },
+            ...(options.credits.reviewUserIds ? { reviewUserIds: options.credits.reviewUserIds } : {}),
           },
         }
       : {}),

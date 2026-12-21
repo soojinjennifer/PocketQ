@@ -59,6 +59,8 @@ export type CreditClosedReason = "credits_disabled" | "terms_not_open" | "refund
 
 export interface OpenCreditGate {
   open: true;
+  /** 토스 심사 계정용 테스트 모드로 열렸다(`CREDITS_REVIEW_USER_IDS`). 일반 회원에게는 항상 false. */
+  review: boolean;
   config: CreditPaymentConfig;
   settings: CreditSettings;
   checkout: OpenCheckoutSettings;
@@ -69,8 +71,13 @@ export interface OpenCreditGate {
 export type CreditGate = OpenCreditGate | { open: false; reason: CreditClosedReason };
 
 export interface CreditGateService {
-  check(): Promise<CreditGate>;
+  /** userId: 요청한 사용자. 심사 계정 판정에만 쓴다. */
+  check(userId: string): Promise<CreditGate>;
 }
+
+/** 심사 모드에서 DB 값이 비어 있을 때 쓰는 기본값(약관 v1.2, L1 §7.3 D-C5 기본 문구). */
+export const REVIEW_TERMS_VERSION = "v1.2";
+export const DEFAULT_CREDIT_REFUND_NOTICE = "충전일부터 7일 안에 하나도 쓰지 않았다면 전액 환불돼요. 그 뒤에도 남은 유상 크레딧은 수수료 없이 환불돼요.";
 
 /** 차감 조건 버전: 문제당 차감액·1크레딧 단가. 바뀌면 화면에 보여 준 값과 달라져 start가 409를 낸다(POLICY §3). */
 export function creditPricingVersion(settings: Pick<CreditSettings, "creditsPerProblem" | "wonPerCredit">): string {
@@ -83,21 +90,62 @@ export interface CreditGateDeps {
   orders: Pick<CreditOrderRepository, "getRefundNotice">;
   loadCheckoutSettings: () => Promise<CheckoutSettings | null>;
   clock: () => Date;
+  /** 토스 가맹 심사 계정(`CREDITS_REVIEW_USER_IDS`). 테스트 키일 때만 이 계정들에게 연다. */
+  reviewUserIds?: readonly string[];
 }
 
-export function createCreditGate({ paymentConfig, credits, orders, loadCheckoutSettings, clock }: CreditGateDeps): CreditGateService {
+function nonEmpty(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? "";
+  return trimmed === "" ? null : trimmed;
+}
+
+/**
+ * 충전 열림 판정. 일반 회원: `credits_enabled` + 약관 시행 + 환불 요약 + 일반결제 키가 모두 있어야 열린다.
+ * 심사 계정(테스트 키일 때만): 위 조건 중 DB 쪽(`credits_enabled`·약관 시행 시각·환불 요약)이 없어도 연다. 빈 값은 약관 v1.2 기본값으로 채운다.
+ * 테스트 키는 실제로 청구하지 않으므로, 이 예외는 목록에 있는 계정에만 적용되고 라이브 키에서는 꺼진다.
+ */
+export function createCreditGate({ paymentConfig, credits, orders, loadCheckoutSettings, clock, reviewUserIds = [] }: CreditGateDeps): CreditGateService {
+  const reviewers = new Set(reviewUserIds);
   return {
-    async check() {
+    async check(userId) {
       // env(키) 쪽이 닫혀 있으면 DB를 읽지 않는다.
       if (!paymentConfig.ok) return { open: false, reason: paymentConfig.reason };
+      const isReviewer = paymentConfig.config.mode === "test" && reviewers.has(userId);
       try {
         const settings = await credits.getCreditSettings();
-        if (!settings.enabled) return { open: false, reason: "credits_disabled" };
-        const checkout = evaluateCheckoutSettings(clock(), await loadCheckoutSettings());
-        if (!checkout.ok) return { open: false, reason: "terms_not_open" };
+        const now = clock();
+        const rawCheckout = await loadCheckoutSettings();
+        const checkout = evaluateCheckoutSettings(now, rawCheckout);
         const refundNotice = await orders.getRefundNotice();
-        if (!refundNotice) return { open: false, reason: "refund_notice_missing" };
-        return { open: true, config: paymentConfig.config, settings, checkout: checkout.settings, refundNotice, pricingVersion: creditPricingVersion(settings) };
+        const pricingVersion = creditPricingVersion(settings);
+        if (settings.enabled && checkout.ok && refundNotice) {
+          return { open: true, review: false, config: paymentConfig.config, settings, checkout: checkout.settings, refundNotice, pricingVersion };
+        }
+        if (isReviewer) {
+          const paidTermsVersion = nonEmpty(rawCheckout?.paidTermsVersion) ?? REVIEW_TERMS_VERSION;
+          const reviewCheckout = checkout.ok
+            ? checkout.settings
+            : {
+                checkoutOpensAt: now,
+                paidTermsVersion,
+                refundPolicyVersion: nonEmpty(rawCheckout?.refundPolicyVersion) ?? paidTermsVersion,
+                refundNotice: nonEmpty(rawCheckout?.refundNotice) ?? DEFAULT_CREDIT_REFUND_NOTICE,
+                refundPolicyUrl: nonEmpty(rawCheckout?.refundPolicyUrl),
+              };
+          console.info(`[creditCheckout] 심사 계정에 테스트 모드로 충전을 엽니다(user ${maskForLog(userId)})`);
+          return {
+            open: true,
+            review: true,
+            config: paymentConfig.config,
+            settings,
+            checkout: reviewCheckout,
+            refundNotice: refundNotice ?? DEFAULT_CREDIT_REFUND_NOTICE,
+            pricingVersion,
+          };
+        }
+        if (!settings.enabled) return { open: false, reason: "credits_disabled" };
+        if (!checkout.ok) return { open: false, reason: "terms_not_open" };
+        return { open: false, reason: "refund_notice_missing" };
       } catch (error) {
         console.error("[creditCheckout] 충전 열림 판정 실패 — 닫힘으로 봅니다", error instanceof Error ? error.message : "unknown");
         return { open: false, reason: "settings_unavailable" };

@@ -103,6 +103,11 @@ export const env = {
   tossPaymentSecretKey: process.env["TOSS_PAYMENT_SECRET_KEY"] ?? "",
   /** 충전(C2) 일반결제 클라이언트 키(`test_ck_`/`live_ck_`). 공개값 — `credits/checkout/start` 응답으로 웹에 준다. */
   tossPaymentClientKey: process.env["TOSS_PAYMENT_CLIENT_KEY"] ?? "",
+  /**
+   * 토스 가맹 심사용 계정(Supabase user id, 쉼표 구분). 일반결제 키가 **테스트 키(`test_`)일 때만** 이 계정들에게 충전 결제를 연다 —
+   * `credits_enabled`·약관 시행 시각과 상관없이. 다른 회원은 그대로 닫혀 있다. 라이브 키면 무시한다. 비밀 값은 아니지만 저장소에 쓰지 않는다.
+   */
+  creditsReviewUserIds: readIdList(process.env["CREDITS_REVIEW_USER_IDS"]),
   /** 충전(C2) 결제 웹훅 서명 키(이름 초안). 비우면 `POST /api/billing/credits/webhook`은 503. **비밀**. */
   tossPaymentWebhookSecret: process.env["TOSS_PAYMENT_WEBHOOK_SECRET"] ?? "",
   /** 빌링키·보호자 연락처 암호화 키(base64, 32바이트). 틀리면 결제를 닫는다. */
