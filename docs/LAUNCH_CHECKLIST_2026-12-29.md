@@ -201,6 +201,8 @@
 
 ### 3.3 이번 배포 후 적용: `20270204000000_consent_ip_ua_purge.sql`
 
+> **상태(2026-12-21)**: 운영 DB에 이미 적용했다(`pocketq-api` 수동 배포 뒤). 남은 IP·UA 행 `subscription_consents` 0·`guardian_consents` 0(적용 전 2·1). 12/29에는 아래 확인 쿼리만 다시 돌려 0인지 본다. 그 사이 이전 코드로 되돌린 배포가 있었다면 한 번 더 실행한다.
+
 **순서 고정: 3.2 API 배포가 끝난 뒤에 적용한다.** 순서가 바뀌면 그 사이 새 기록에 IP·UA가 다시 남는다. 그때는 이 파일을 한 번 더 실행한다.
 
 - [ ] 적용 전 확인(결과가 비어 있어야 한다. 비어 있지 않으면 적용하지 말고 개발자와 확인):
@@ -218,13 +220,16 @@
   ```
 - 되돌리기: 없다(지운 값은 복구할 수 없다). 다시 실행해도 안전하다(두 번째 실행은 0행).
 
-### 3.3-1 12/29에 적용하지 않는 것: `20270206000000_billing_credits_c2.sql` (선불 크레딧 C2)
+### 3.3-1 선불 크레딧 C1·C2 SQL: 이미 적용됨 (2026-12-21)
 
-**운영 DB에 적용하지 않는다.** 이 SQL은 실제 DB에서 한 번도 돌려 보지 않았다. 12/30 Basic 판매와 섞지 않고, 12/30 이후에 따로 적용한다.
+**상태(2026-12-21)**: 토스 단건결제 심사(테스트 키 결제창 확인)를 위해 오너 요청으로 운영 DB에 순서대로 적용했다. `credits_enabled = false`(일반 회원에게는 닫힘)는 그대로다.
 
-- [ ] 12/29에는 확인만 한다: 운영 DB에 C2를 적용하지 않았고, `credits_enabled = false`다(3.1).
-- [ ] (12/30 이후) Supabase 테스트 브랜치에 먼저 적용하고, 검증 SQL `supabase/checks/billing_credits_c2_verify.sql`을 돌린다. 모두 통과해야 다음으로 간다.
-- [ ] (그 다음) 운영 DB에 적용한다. 날짜는 Basic이 안정된 뒤 따로 정한다. `credits_enabled`는 그 뒤에도 따로 켠다.
+- 적용 순서: `20270126000000_billing_credits.sql`(C1) → `20270204000000_consent_ip_ua_purge.sql`(3.3) → `20270206000000_billing_credits_c2.sql`(C2).
+- **테스트 브랜치에 먼저 적용하지 않고 운영에 바로 적용했다**(원래 계획과 다름). 대신 적용 직후 운영에서 다음을 확인했다:
+  - C1·C2 함수 본문 md5가 파일과 일치(C1 10개, C2 12개. `credit_hold`는 C2의 FIFO 본문). 옛 `credit_order_begin_confirm(text, text)`는 없음.
+  - `supabase/checks/billing_credits_c2_verify.sql` V1~V7 모두 기대값과 같음. V4~V6b는 끝에서 일부러 오류를 내 롤백되게 돌렸고, 돌린 뒤 `credit_orders`·`credit_refunds`·`credit_lots`·`credit_ledger`·`credit_charges`·`credit_accounts`가 모두 0행인 것을 확인했다.
+- [ ] 12/29에는 확인만 한다: `credits_enabled = false`(3.1), `select public.credit_reconcile_report();` → `{"accounts": [], "orders": [], "charges": []}`.
+- [ ] 심사 계정(`CREDITS_REVIEW_USER_IDS`)으로 테스트 충전을 했다면 라이브 키로 바꾸기 전에 정리한다(`docs/DEPLOYMENT.md` C2 "전환 전에 할 일").
 
 ### 3.4 결제 tick Cron Job 만들기 (`pocketq-billing-tick`)
 
@@ -414,7 +419,7 @@ FACT_CHECKS F-02(토스 빌링 계약, 과세)는 아직 확인 전이다(보안
 | **A. 무료 기간 연장(종료일을 정해서)** | `update billing_settings set open_promo_end_at = '<새 종료 시각>+09';` + `paid_mode_enabled = true`(4.2). `checkout_opens_at`도 같은 시각으로 | 배너 "오픈 기념 무료 이용 중 · <새 날짜 하루 전>까지" | 화면 공지·개별 메일: "판매 시작이 <날짜>로 바뀌고 그때까지 무료" | 그 날짜에 자동으로 유료로 넘어간다. 그때도 키가 없으면 같은 결정을 다시 해야 한다. 첫 갱신 날짜(4.3)도 함께 밀린다 |
 | **B. 무료 기간 연장(종료일 미정)** | `paid_mode_enabled = false` 유지(4.2를 하지 않음). `checkout_opens_at`은 null | 결제 안내 배너가 사라진다(무료 프로모션 종료 시각이 지났고 유료 전환이 꺼져 있으면 배너 없음). 모두 계속 무료 | "판매 시작 연기, 정해지면 다시 안내" | 날짜를 정하면 A로 바꾼다. 무료 기간이 길어질수록 AI 비용이 계속 나간다 |
 | **C. 판매 시작일만 연기, 무료도 종료** | `paid_mode_enabled = true` + 판매 닫힘 | 체험이 끝난 회원은 만료되고 결제 수단이 없다 | — | **사용자가 쓸 수 있는 경로가 없다.** 이 문서는 권하지 않는다. 고르면 영향을 따로 검토해야 한다 |
-| **D. 그 밖(예: 크레딧만 판매, 다른 결제사)** | ~~크레딧 충전 결제(C2)와 화면(C4)이 아직 개발 전이라 12/30에는 불가(POLICY §9)~~ (2026-12-21) C2·C4 코드는 main에 있다(스위치 꺼짐). 크레딧만 팔려면 단건결제 심사 통과·라이브 키, 12A/12D, C2 SQL 운영 적용, 별도 고지가 남아 있다 | — | — | 개발 일정이 필요하다 |
+| **D. 그 밖(예: 크레딧만 판매, 다른 결제사)** | ~~크레딧 충전 결제(C2)와 화면(C4)이 아직 개발 전이라 12/30에는 불가(POLICY §9)~~ (2026-12-21) C2·C4 코드는 main에 있다(스위치 꺼짐). 크레딧만 팔려면 단건결제 심사 통과·라이브 키, 12A/12D, 별도 고지가 남아 있다(C1·C2 SQL은 2026-12-21 운영 적용 — 3.3-1) | — | — | 개발 일정이 필요하다 |
 
 - 어느 쪽이든 `TOSS_*`·`TOSS_LIVE_KEYS_ALLOWED`는 넣지 않는다. `BILLING_CHECKOUT_ENABLED`는 넣어도 키가 없으면 닫혀 있다(`toss_keys_missing`). 3.3(IP·UA 비우기), 3.4(tick Cron), 2.x(CRON_SECRET 회전, 법정 고지 메일)는 계약과 상관없이 진행한다.
 - 토스 심사 계정(`CREDITS_REVIEW_USER_IDS`)을 썼다면, 라이브 키를 넣기 **전에** 그 계정의 테스트 크레딧을 관리자 조정으로 0으로 회수하고 계정을 탈퇴시킨 뒤 env를 지운다(DEPLOYMENT `CREDITS_REVIEW_USER_IDS` 행).

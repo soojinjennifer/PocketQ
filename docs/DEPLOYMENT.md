@@ -1033,6 +1033,8 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 
 ## 선불 크레딧 C1 적용 (서버 원장·판정·차감, 2026-12-16)
 
+> **상태(2026-12-21)**: 운영 DB에 적용했다(테스트 브랜치를 거치지 않음 — 적용 뒤 함수 본문 md5·충전권 3종·기본값·RLS 확인). `credits_enabled = false` 그대로.
+
 계획: `.omc/plans/billing_credits_plan.md` §3·§4·§6 C1. **오너만 적용한다.** 스위치(`billing_settings.credits_enabled`)는 기본 off — off면 판정·차감·응답이 기존과 같다.
 
 선행: 결제 1단계 ~ `20270119000000_billing_card_company_backfill.sql` 적용 완료. API 배포와 순서 무관 — SQL 없이 새 API가 돌면 크레딧 컬럼이 없어 스위치 off로 보고, 10분 tick의 예약 반환 단계는 함수가 없으면(PGRST202·42883) 0건으로 넘어간다(`job_failed` 없음). **테스트 브랜치(Supabase branch)에 먼저 적용해 아래 검증을 돌린 뒤 운영에 적용한다.**
@@ -1050,6 +1052,8 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 동작 요약: 구독·무료 운영·체험이 아니고 잔액 ≥ 문제당 차감액이면 `credit`. 원본 문제당 처음 결과를 받은 호출(진단·풀이·이어풀기·질문·추천 질문)에서 1회 예약 → 성공 시 확정, 오류·`done` 전 끊김 시 반환. 인식·줄 인식은 차감 없음. 잔액 부족은 402 `subscription_required` + `details.reason = "credits_exhausted"`. 잔액·충전권 조회는 `GET /api/billing/credits`.
 
 ## 선불 크레딧 C2 적용 (토스 일반결제 충전·관리자 조정·충전 환불, 서버 구현 2026-12-20)
+
+> **상태(2026-12-21)**: 토스 단건결제 심사를 위해 오너 요청으로 운영 DB에 적용했다(C1 → `20270204` → C2 순서, 테스트 브랜치를 거치지 않음). 적용 뒤 함수 본문 md5 12개 일치, `billing_credits_c2_verify.sql` V1~V7 통과(쓰기 블록은 롤백, 남은 행 0). 아래 "12/30 Basic 출시 뒤" 순서 안내는 이 적용으로 대체됐다. 남은 것은 3번 env·웹훅 등록과 라이브 전환 절차다.
 
 계획: `.omc/plans/bill12b_credit_topup_plan.md` §2·§5·§7, 계약 `docs/API_SPEC.md` "선불 크레딧 C2". **오너만 적용한다. 12/30 Basic 출시 뒤, 크레딧 판매 개시 직전에 Basic 적용과 따로 한다.** 웹 충전 화면(C4)은 아직 없다.
 
