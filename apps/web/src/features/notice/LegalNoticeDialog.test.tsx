@@ -14,8 +14,8 @@ const EFFECTIVE = { notice: TERMS_V1_2_NOTICE, phase: "effective" as const };
 const TITLE = "유료 서비스 출시와 약관 개정 안내";
 const MEMBER_LINE =
   "기존 회원에게 자동으로 요금이 청구되지는 않아요. 기존 회원에게는 이용약관의 중요한 변경 사항이 2027년 1월 22일부터 적용돼요.";
-const SUBTITLE_UPCOMING = `2026년 12월 30일부터 Basic 월정액을 제공해요. 크레딧 충전은 준비되면 따로 알려 드려요. ${MEMBER_LINE}`;
-const SUBTITLE_EFFECTIVE = `2026년 12월 30일부터 Basic 월정액을 제공하고 있어요. 크레딧 충전은 준비되면 따로 알려 드려요. ${MEMBER_LINE}`;
+const SUBTITLE_UPCOMING = `Basic 월정액과 크레딧 충전을 준비하고 있어요. 판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있어요. ${MEMBER_LINE}`;
+const SUBTITLE_EFFECTIVE = `Basic 월정액과 크레딧 충전을 준비하고 있어요. 판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있어요. ${MEMBER_LINE}`;
 /** 공지문 `docs/legal/NOTICE_2026-12-22.md` §1 주요 내용 1~5의 요약. */
 const LINES = [
   "· Basic 월 27,000원과 앞으로 제공할 크레딧 충전 상품의 이용·결제 조건을 안내해요.",
@@ -24,8 +24,8 @@ const LINES = [
   "· 개인정보 처리 목적·보유 기간·위탁·국외 이전 내용을 구체적으로 안내해요.",
   "· 만 14세 미만 가입은 2027년 1월 15일부터 법정대리인 동의·확인 절차를 거쳐 제공할 예정이에요.",
 ];
-const BANNER_UPCOMING = "유료 서비스 출시·약관 개정 안내 · 12월 30일 Basic 판매 시작, 기존 회원 1월 22일 적용";
-const BANNER_EFFECTIVE = "유료 서비스 출시·약관 개정 안내 · 12월 30일부터 Basic 판매 중, 기존 회원 1월 22일 적용";
+const BANNER_UPCOMING = "유료 서비스 출시·약관 개정 안내 · 판매 시작일은 따로 안내, 기존 회원 1월 22일 적용";
+const BANNER_EFFECTIVE = "유료 서비스 출시·약관 개정 안내 · 판매 시작일은 따로 안내, 기존 회원 1월 22일 적용";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -53,11 +53,12 @@ describe("LegalNoticeDialog (Figma 595:1268)", () => {
     expect(screen.getByRole("dialog")).toHaveAccessibleDescription(`${SUBTITLE_UPCOMING} ${LINES.join(" ")}`);
   });
 
-  it("두 적용일(12/30 유료 상품·1/22 기존 회원)과 자동 청구 없음을 밝히고, 고지 확인을 '동의'로 부르지 않는다", () => {
+  it("판매 시작일 미정(따로 안내)·1/22 기존 회원 적용일과 자동 청구 없음을 밝히고, 고지 확인을 '동의'로 부르지 않는다", () => {
     for (const active of [UPCOMING, EFFECTIVE]) {
       const { unmount } = render(<LegalNoticeDialog active={active} onAcknowledge={vi.fn()} />);
       const dialog = screen.getByRole("dialog", { name: TITLE });
-      expect(dialog).toHaveTextContent("2026년 12월 30일");
+      expect(dialog).toHaveTextContent("판매 시작일은 따로 알려 드리고");
+      expect(dialog).not.toHaveTextContent("12월 30일부터 Basic");
       expect(dialog).toHaveTextContent("2027년 1월 22일");
       expect(dialog).toHaveTextContent("자동으로 요금이 청구되지는 않아요");
       // 동의라는 말은 법정대리인 동의 절차 안내에만 나온다(제목·부제·버튼·링크에는 없음).
@@ -111,7 +112,7 @@ describe("LegalNoticeBanner (Figma 595:1500)", () => {
     expect(open).toHaveBeenCalledWith("/terms-v1.2-changes.html", "_blank", "noopener,noreferrer");
   });
 
-  it("12/30 뒤에는 '12월 30일부터 Basic 판매 중'", () => {
+  it("12/30 뒤에도 판매 시작일은 따로 안내(2026-12-21 오너 결정 B)", () => {
     render(<LegalNoticeBanner active={EFFECTIVE} />);
     expect(screen.getByRole("status")).toHaveTextContent(BANNER_EFFECTIVE);
   });

@@ -5,8 +5,8 @@
  * 서버 공지(NOTICE-2)가 생기기 전까지 고지 내용·기간은 이 상수가 유일한 기준이다. 고지 기록(BILL-12)은
  * `noticeStartsAt`·`effectiveAt`과 배포 커밋·시각을 `docs/DEPLOYMENT.md`·L1 결제 PRD §9에 남긴다.
  *
- * 일정: 12/22 18:00 게시 → 12/30 신규 유료 상품 판매(구매 계약에 새 유료조건 적용, 기존 회원 자동 청구 없음) → 2027-01-22 00:00
- * 기존 회원의 중요한 일반 약관 변경 적용. `effectiveAt`(시행 전/후 문구 전환)은 판매 시작 12/30이다. 고지를 읽는 것은 동의가 아니다 —
+ * 일정: 12/22 18:00 게시 → 12/30 개정 약관 시행(판매 시작일은 미정 — 2026-12-21 오너 결정 B, 기존 회원 자동 청구 없음) → 2027-01-22 00:00
+ * 기존 회원의 중요한 일반 약관 변경 적용. `effectiveAt`(시행 전/후 문구 전환)은 개정 약관 시행 12/30이다. 고지를 읽는 것은 동의가 아니다 —
  * 읽음 처리를 "동의"로 부르지 않고, 확인 버튼은 "확인했어요"다. 일괄 재동의 게이트는 두지 않는다.
  *
  * 문구 출처: Figma NOTICE-1A 팝업 카드 `595:1268`(Solve `595:1253`·마이페이지 `595:1310`), NOTICE-1B 배너 `595:1500`,
@@ -59,6 +59,12 @@ export interface LegalNotice {
   detailsHref: string;
 }
 
+/**
+ * 판매 안내 문장 — 2026-12-21 오너 결정(B): 무료 운영을 종료일 없이 이어 가므로 판매 시작일을 적지 않는다(토스 빌링 미신청,
+ * 크레딧은 '포인트 충전' 업종 재심사). 시행 전후 같은 문장. 판매일이 정해지면 `version`을 올리고 날짜를 넣는다.
+ */
+const SALE_LINE = "Basic 월정액과 크레딧 충전을 준비하고 있어요. 판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있어요.";
+
 /** 기존 회원 안내 문장 — 12/30 전후 모두 같은 문장(날짜로 두 적용일을 밝힌다). */
 const EXISTING_MEMBER_LINE =
   "기존 회원에게 자동으로 요금이 청구되지는 않아요. 기존 회원에게는 이용약관의 중요한 변경 사항이 2027년 1월 22일부터 적용돼요.";
@@ -71,8 +77,8 @@ export const TERMS_V1_2_NOTICE: LegalNotice = {
   endsAt: "2027-01-29T23:59:59+09:00",
   title: "유료 서비스 출시와 약관 개정 안내",
   subtitle: {
-    upcoming: `2026년 12월 30일부터 Basic 월정액을 제공해요. 크레딧 충전은 준비되면 따로 알려 드려요. ${EXISTING_MEMBER_LINE}`,
-    effective: `2026년 12월 30일부터 Basic 월정액을 제공하고 있어요. 크레딧 충전은 준비되면 따로 알려 드려요. ${EXISTING_MEMBER_LINE}`,
+    upcoming: `${SALE_LINE} ${EXISTING_MEMBER_LINE}`,
+    effective: `${SALE_LINE} ${EXISTING_MEMBER_LINE}`,
   },
   boxLines: LEGAL_REVISION_SUMMARY_LINES,
   links: [
@@ -82,8 +88,8 @@ export const TERMS_V1_2_NOTICE: LegalNotice = {
     { label: "개정 개인정보처리방침 전문", href: PRIVACY_REVISED_HREF },
   ],
   banner: {
-    upcoming: "유료 서비스 출시·약관 개정 안내 · 12월 30일 Basic 판매 시작, 기존 회원 1월 22일 적용",
-    effective: "유료 서비스 출시·약관 개정 안내 · 12월 30일부터 Basic 판매 중, 기존 회원 1월 22일 적용",
+    upcoming: "유료 서비스 출시·약관 개정 안내 · 판매 시작일은 따로 안내, 기존 회원 1월 22일 적용",
+    effective: "유료 서비스 출시·약관 개정 안내 · 판매 시작일은 따로 안내, 기존 회원 1월 22일 적용",
   },
   settingsLabel: "약관·개인정보처리방침 개정 안내",
   settingsValue: "1월 22일 적용",

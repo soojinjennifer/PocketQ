@@ -59,8 +59,8 @@ describe("TERMS_V1_2_NOTICE 상수", () => {
       settingsValue: "1월 22일 적용",
     });
     expect(TERMS_V1_2_NOTICE.banner).toEqual({
-      upcoming: "유료 서비스 출시·약관 개정 안내 · 12월 30일 Basic 판매 시작, 기존 회원 1월 22일 적용",
-      effective: "유료 서비스 출시·약관 개정 안내 · 12월 30일부터 Basic 판매 중, 기존 회원 1월 22일 적용",
+      upcoming: "유료 서비스 출시·약관 개정 안내 · 판매 시작일은 따로 안내, 기존 회원 1월 22일 적용",
+      effective: "유료 서비스 출시·약관 개정 안내 · 판매 시작일은 따로 안내, 기존 회원 1월 22일 적용",
     });
     expect(TERMS_V1_2_NOTICE.links.map((link) => link.href)).toEqual([
       "/terms-v1.2-changes.html",
