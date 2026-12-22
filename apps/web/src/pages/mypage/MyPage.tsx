@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
+import { DiagnosisCard } from "../../features/ai-solution/DiagnosisCard";
 import { ResultPanel } from "../../features/ai-solution/ResultPanel";
 import { ResumeResultCard } from "../../features/ai-solution/ResumeResultCard";
 import { WorkLineList } from "../../features/ai-solution/WorkLineList";
@@ -17,6 +18,7 @@ import { HistoryDetailPanel } from "../../features/learning-history/HistoryDetai
 import { HistoryEmptyState } from "../../features/learning-history/HistoryEmptyState";
 import { HistoryRow } from "../../features/learning-history/HistoryRow";
 import { ProfileHeaderCard } from "../../features/learning-history/ProfileHeaderCard";
+import { useHistoryFilter } from "../../features/learning-history/useHistoryFilter";
 import { useProblemHistoryDetail } from "../../features/learning-history/useProblemHistoryDetail";
 import { useProblemHistoryList } from "../../features/learning-history/useProblemHistoryList";
 import { LegalNoticeBanner } from "../../features/notice/LegalNoticeBanner";
@@ -24,15 +26,14 @@ import { LegalNoticeDialog } from "../../features/notice/LegalNoticeDialog";
 import { useLegalNotice } from "../../features/notice/useLegalNotice";
 import { bulkDeleteProblemHistory } from "../../shared/api/problemHistory";
 import { deriveWorkLineJudgments } from "../../shared/lib/solve/deriveWorkLineJudgments";
+import { isSameWorkContext } from "../../shared/lib/solve/isSameWorkContext";
 import { AppHeader } from "../../shared/ui/app-header/AppHeader";
 import { Button } from "../../shared/ui/button/Button";
+import { ElevatedCard } from "../../shared/ui/card/ElevatedCard";
 import { FilterPill } from "../../shared/ui/filter-pill/FilterPill";
 import { LoadingMark } from "../../shared/ui/loading-mark/LoadingMark";
 import { Modal } from "../../shared/ui/modal/Modal";
 import { SettingsButton } from "../../shared/ui/settings-button/SettingsButton";
-
-/** 필터 Pill의 "전체"(필터 해제) 항목. 실제 태그 이름과 겹치지 않도록 별도 sentinel 값을 쓴다. */
-const ALL_TAGS = "__all__";
 
 /**
  * `/mypage` — 프로필 헤더 + 개념 태그 필터 + 풀이 이력 목록(MYPAGE-1) + 과거 풀이 다시 보기
@@ -61,24 +62,31 @@ export function MyPage() {
   // D16: 개정 약관·방침에 이미 동의한 사용자는 고지 팝업 없이 배너만 본다.
   const legalNotice = useLegalNotice(user?.id, { hasCurrentConsent: hasAgreedToLatestConsent(user) });
 
-  const { status: listStatus, items, errorMessage: listError, reload } = useProblemHistoryList();
+  const {
+    status: listStatus,
+    items,
+    wrongNoteAvailable,
+    errorMessage: listError,
+    reload,
+  } = useProblemHistoryList();
+  // 개념 필터·오답노트 토글·삭제 선택(숨은 항목 삭제 방지 포함)은 이 훅이 소유한다.
+  const {
+    tagOptions,
+    selectedTag,
+    selectTag,
+    canUseWrongNote,
+    isWrongNoteOn,
+    isWrongNoteEmpty,
+    toggleWrongNote,
+    visibleItems,
+    checkedIds,
+    selectedVisibleIds,
+    toggleChecked,
+    clearChecked,
+  } = useHistoryFilter(items, wrongNoteAvailable);
 
-  const [selectedTag, setSelectedTag] = useState<string>(ALL_TAGS);
   const [selectedProblemId, setSelectedProblemId] = useState<string | null>(null);
 
-  // 마이페이지 개선 3번: 체크박스 일괄 삭제. 편집모드 진입 없이 체크박스가 항상 노출되므로
-  // 선택 상태도 별도 모드 없이 이 페이지가 곧바로 소유한다.
-  const [checkedProblemIds, setCheckedProblemIds] = useState<Set<string>>(new Set());
-  // 필터(`selectedTag`)를 바꾸면 화면에 보이던 체크 항목이 사라져 선택 상태가 사용자에게 보이지
-  // 않게 된다 — 그 상태로 "풀이 내역 지우기"를 누르면 안 보이는 항목까지 삭제 요청에 포함되는
-  // 데이터 안전 결함(stage-qa 발견)으로 이어진다. `SolvePencilcanvasPage`의 `prevIsWorkStage`와
-  // 동일한 "렌더링 중 이전 값과 비교해 조정" 패턴(React 공식 "Adjusting state when a prop
-  // changes")으로 필터 전환 시점에 선택 상태를 즉시 초기화한다.
-  const [prevSelectedTag, setPrevSelectedTag] = useState(selectedTag);
-  if (selectedTag !== prevSelectedTag) {
-    setPrevSelectedTag(selectedTag);
-    setCheckedProblemIds(new Set());
-  }
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteErrorMessage, setDeleteErrorMessage] = useState<string | null>(null);
@@ -91,7 +99,7 @@ export function MyPage() {
   } = useProblemHistoryDetail(selectedProblemId);
 
   // Stage 5(§18.4, S5-V5): 그림·단계 블록의 현재 단계는 결과별로 따로 둔다(1~N, null = 최종, 기본). 다른 문제를 열거나 닫으면
-  // 최종으로 돌린다(렌더 중 이전 값 비교 패턴 — 아래 prevSelectedTag와 같은 방식).
+  // 최종으로 돌린다(렌더 중 이전 값 비교 패턴).
   const [solveStep, setSolveStep] = useState<number | null>(null);
   const [resumeStep, setResumeStep] = useState<number | null>(null);
   const [prevSelectedProblemId, setPrevSelectedProblemId] = useState(selectedProblemId);
@@ -135,39 +143,9 @@ export function MyPage() {
     setSelectedProblemId(problemId);
   };
 
-  // 필터 Pill 라벨은 Figma의 정적 예시가 아니라 실제 목록에 등장한 개념 태그에서 뽑는다.
-  const tagOptions = useMemo(() => {
-    const seen = new Set<string>();
-    for (const item of items) {
-      for (const tag of item.conceptTags) {
-        seen.add(tag);
-      }
-    }
-    return [...seen];
-  }, [items]);
-
-  const visibleItems = useMemo(
-    () =>
-      selectedTag === ALL_TAGS
-        ? items
-        : items.filter((item) => item.conceptTags.includes(selectedTag)),
-    [items, selectedTag],
-  );
   useEffect(() => {
     visibleIdsRef.current = visibleItems.map((item) => item.problemId);
   }, [visibleItems]);
-
-  const toggleChecked = (problemId: string) => {
-    setCheckedProblemIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(problemId)) {
-        next.delete(problemId);
-      } else {
-        next.add(problemId);
-      }
-      return next;
-    });
-  };
 
   /**
    * 마이페이지 개선 4번: History Row의 "다시풀기" 버튼. 이 페이지는 `ProblemInputProvider` 트리
@@ -189,14 +167,10 @@ export function MyPage() {
     if (isDeleting) return;
     setIsDeleting(true);
     try {
-      // 이중 방어: 필터 전환 시 선택 상태를 초기화하는 로직(위 `prevSelectedTag`)이 있어도,
-      // 실제 삭제 요청 직전에 한 번 더 `visibleItems`(현재 필터로 화면에 보이는 항목)와
-      // 교집합해 화면에 없는 항목이 삭제 대상에 섞여 들어가지 않도록 한다.
-      const visibleProblemIds = new Set(visibleItems.map((item) => item.problemId));
-      const idsToDelete = [...checkedProblemIds].filter((id) => visibleProblemIds.has(id));
-      await bulkDeleteProblemHistory(idsToDelete);
+      // 화면에 보이는 항목과의 교집합만 삭제한다(`useHistoryFilter`).
+      await bulkDeleteProblemHistory(selectedVisibleIds);
       setIsDeleteConfirmOpen(false);
-      setCheckedProblemIds(new Set());
+      clearChecked();
       reload();
     } catch {
       setIsDeleteConfirmOpen(false);
@@ -210,8 +184,28 @@ export function MyPage() {
   const grade = getUserGrade(user);
   const gradeLabel = GRADE_OPTIONS.find((option) => option.value === grade)?.label ?? null;
   const profileSubtitle = [gradeLabel, user?.email].filter(Boolean).join(" · ");
-  // 다시 보기 오버레이·고지 팝업이 열린 동안 배경(header·main)은 inert.
-  const isBackgroundInert = selectedProblemId !== null || legalNotice.dialog !== null;
+  // 목록에는 진단이 있는데 상세에서만 못 읽은 경우(조회 실패·손상)도 진단이 있는 문제로 다룬다 — "다시 풀기"가 AI 풀이로 새지 않게 한다(MYPAGE-9).
+  const hasDiagnosis =
+    detail?.diagnosis !== undefined ||
+    items.some((item) => item.problemId === selectedProblemId && item.diagnosis !== undefined);
+
+  // 삭제 확인·오류 창을 모두 닫으면 배경 inert가 풀린 뒤 포커스를 돌려준다: 삭제 버튼(활성일 때), 삭제에 성공해 목록을 다시 불러오는 중이면 현재 탭.
+  const isDeleteDialogOpen = isDeleteConfirmOpen || deleteErrorMessage !== null;
+  const deleteActionsRef = useRef<HTMLDivElement>(null);
+  const wasDeleteDialogOpenRef = useRef(false);
+  useEffect(() => {
+    if (isDeleteDialogOpen) {
+      wasDeleteDialogOpenRef.current = true;
+      return;
+    }
+    if (!wasDeleteDialogOpenRef.current) return;
+    wasDeleteDialogOpenRef.current = false;
+    const deleteButton = deleteActionsRef.current?.querySelector<HTMLElement>("button:not([aria-pressed]):enabled");
+    (deleteButton ?? getFallbackFocus())?.focus();
+  }, [isDeleteDialogOpen, getFallbackFocus]);
+
+  // 다시 보기 오버레이·고지 팝업·삭제 창이 열린 동안 배경(header·main)은 inert.
+  const isBackgroundInert = selectedProblemId !== null || legalNotice.dialog !== null || isDeleteDialogOpen;
 
   return (
     <div className="bg-bg-canvas min-h-dvh">
@@ -239,15 +233,15 @@ export function MyPage() {
           <div className="flex flex-nowrap gap-2 overflow-x-auto">
             <FilterPill
               label="전체"
-              selected={selectedTag === ALL_TAGS}
-              onClick={() => setSelectedTag(ALL_TAGS)}
+              selected={selectedTag === null}
+              onClick={() => selectTag(null)}
             />
             {tagOptions.map((tag) => (
               <FilterPill
                 key={tag}
                 label={tag}
                 selected={selectedTag === tag}
-                onClick={() => setSelectedTag(tag)}
+                onClick={() => selectTag(tag)}
               />
             ))}
           </div>
@@ -276,18 +270,38 @@ export function MyPage() {
           <HistoryEmptyState onStartSolve={() => void navigate("/solve/pencilcanvas")} />
         ) : null}
 
+        {canUseWrongNote ? (
+          // 다시 불러오는 동안에도 남겨 둬야 삭제 뒤 바뀐 개수가 스크린리더에 읽힌다.
+          <p role="status" className="sr-only">
+            {isWrongNoteOn && listStatus === "success" ? `오답노트 ${visibleItems.length}문제` : ""}
+          </p>
+        ) : null}
+
         {listStatus === "success" && items.length > 0 ? (
           // Figma(40:34/279:1176) 실측: 필터 Pill 바로 아래·리스트 바로 위, 우측 정렬로 항상
           // 렌더링된다(선택 항목이 없으면 비활성 스타일로만 바뀌고 언마운트되지 않는다).
-          <div className="flex justify-end">
+          // 좁아서 줄이 바뀌면 28px 버튼의 투명 터치 영역(위아래 8px)이 겹치지 않게 세로 16px을 둔다.
+          <div ref={deleteActionsRef} className="flex flex-wrap justify-end gap-x-2 gap-y-4">
+            {canUseWrongNote ? (
+              <FilterPill size="compact" label="오답노트" selected={isWrongNoteOn} onClick={toggleWrongNote} />
+            ) : null}
             <DeleteHistoryButton
-              disabled={checkedProblemIds.size === 0}
+              disabled={selectedVisibleIds.length === 0}
               onClick={() => setIsDeleteConfirmOpen(true)}
             />
           </div>
         ) : null}
 
-        {listStatus === "success" && items.length > 0 ? (
+        {listStatus === "success" && isWrongNoteEmpty ? (
+          <HistoryEmptyState
+            title="아직 오답노트에 모인 문제가 없어요"
+            description="이 기능이 열린 뒤 '봐 주세요'로 진단받은 문제부터 여기에 모여요"
+            descriptionTone="primary"
+            onStartSolve={() => void navigate("/solve/pencilcanvas")}
+          />
+        ) : null}
+
+        {listStatus === "success" && items.length > 0 && !isWrongNoteEmpty ? (
           <section ref={listRef} className="overflow-hidden rounded-[16px]">
             {visibleItems.map((item) => (
               <HistoryRow
@@ -297,14 +311,19 @@ export function MyPage() {
                 conceptTags={item.conceptTags}
                 createdAt={item.createdAt}
                 onClick={() => openDetail(item.problemId)}
-                isSelected={checkedProblemIds.has(item.problemId)}
+                isSelected={checkedIds.has(item.problemId)}
                 onToggleSelect={toggleChecked}
                 onRetry={handleRetry}
+                diagnosis={isWrongNoteOn ? item.diagnosis : undefined}
               />
             ))}
             {visibleItems.length === 0 ? (
-              <p className="bg-bg-elevated text-label-secondary px-[18px] py-[48px] text-center text-[15px]">
-                이 개념의 풀이 기록이 없어요
+              <p
+                className={`bg-bg-elevated px-[18px] py-[48px] text-center text-[15px] ${
+                  isWrongNoteOn ? "text-label-primary" : "text-label-secondary"
+                }`}
+              >
+                {isWrongNoteOn ? "이 개념으로 진단받은 문제가 없어요" : "이 개념의 풀이 기록이 없어요"}
               </p>
             ) : null}
           </section>
@@ -329,7 +348,7 @@ export function MyPage() {
           ) : null}
 
           {detailStatus === "success" && detail ? (
-            detail.solution || detail.resumeSolution ? (
+            detail.solution || detail.resumeSolution || hasDiagnosis ? (
               // Stage 5(§18.1): 탭 없이 풀이(solve) → 이어풀기(resume) → 대화 기록 순서로 한 스크롤에 쌓는다. solve만 있으면
               // 기존과 같은 DOM이고(저장 도형이 있고 웹 플래그 on이면 답 앞에 그림 슬롯만 더해진다), resume만 있으면 머리 "풀이 결과"
               // 아래 바로 이어풀기 섹션이 온다("저장된 풀이가 없는 문제예요"를 띄우지 않는다).
@@ -345,14 +364,32 @@ export function MyPage() {
                     ? savedFigureSlot(detail.solution.figures, detail.solution.solutionMd, solveStep, setSolveStep)
                     : undefined
                 }
+                diagnosisContent={
+                  detail.diagnosis ? (
+                    // MYPAGE-8: 진단 당시 풀이 줄(읽기 전용)과 진단 카드. 어느 목록에서 열든 저장된 진단이 있으면 보인다.
+                    <>
+                      <WorkLineList lines={deriveWorkLineJudgments(detail.diagnosis.lines, detail.diagnosis)} />
+                      <DiagnosisCard diagnosis={detail.diagnosis} />
+                    </>
+                  ) : hasDiagnosis ? (
+                    <ElevatedCard className="flex flex-wrap items-center justify-between gap-2">
+                      <p role="alert" className="text-label-primary text-[13px] leading-[18px] font-normal">
+                        진단 기록을 불러오지 못했어요
+                      </p>
+                      <Button variant="pill-glass" onClick={reloadDetail}>
+                        다시 시도
+                      </Button>
+                    </ElevatedCard>
+                  ) : undefined
+                }
                 resumeContent={
                   detail.resumeSolution ? (
                     <section aria-labelledby={resumeHeadingId} className="flex flex-col gap-3">
-                      {/* S5-V1·V2: solve도 있을 때만 보이는 머리말(답 배너 두 개를 색이 아니라 텍스트로 구분), resume만이면 sr-only. */}
+                      {/* S5-V1·V2: 위에 solve나 진단이 있을 때만 보이는 머리말(답 배너 두 개를 색이 아니라 텍스트로 구분), resume만이면 sr-only. */}
                       <h3
                         id={resumeHeadingId}
                         className={
-                          detail.solution
+                          detail.solution || hasDiagnosis
                             ? "text-label-primary pt-3 text-[15px] leading-[20px] font-[590]"
                             : "sr-only"
                         }
@@ -361,14 +398,19 @@ export function MyPage() {
                       </h3>
                       {detail.resumeSolution.workContext ? (
                         // §18.3: 실시간 진단 화면의 그 컴포넌트를 읽기 전용(onEdit 없음)으로. 판정은 저장된 진단 근거로 같은 함수가 계산한다.
-                        <WorkLineList
-                          lines={deriveWorkLineJudgments(
-                            detail.resumeSolution.workContext.lines,
-                            detail.resumeSolution.workContext,
-                          )}
-                        />
-                      ) : detail.resumeSolution.mode === "own" ? (
-                        // S5-V3: own 모드인데 저장된 줄이 없는 행(Stage 5 이전 저장·저장 실패)만 대체 안내.
+                        // 위 진단 섹션과 줄·판정이 같으면 반복하지 않고, 다르면 머리말로 구분한다.
+                        detail.diagnosis &&
+                        isSameWorkContext(detail.diagnosis, detail.resumeSolution.workContext) ? null : (
+                          <WorkLineList
+                            title={detail.diagnosis ? "이어풀기 당시 풀이" : undefined}
+                            lines={deriveWorkLineJudgments(
+                              detail.resumeSolution.workContext.lines,
+                              detail.resumeSolution.workContext,
+                            )}
+                          />
+                        )
+                      ) : detail.resumeSolution.mode === "own" && !detail.diagnosis ? (
+                        // S5-V3: own 모드인데 저장된 줄이 없는 행(Stage 5 이전 저장·저장 실패)만 대체 안내. 위에 진단의 풀이 줄이 보이면 뺀다.
                         <p className="text-label-primary text-[13px] leading-[18px] font-normal">
                           내가 쓴 풀이 줄은 저장되지 않아 여기에는 보이지 않아요.
                         </p>
@@ -398,11 +440,14 @@ export function MyPage() {
                 // (마이페이지는 `ProblemInputProvider` 트리 밖이라 상태를 직접 넘길 수 없다 —
                 // 재수화는 `SolveLandscapePage`가 트리거한다). 이동과 동시에 오버레이가 있는
                 // `/mypage`를 완전히 벗어나므로 별도의 닫기 처리는 필요 없다.
+                // 진단이 있는 문제는 목록 행과 같이 AI 풀이 없이 내 풀이 입력 단계로 간다(MYPAGE-9).
                 editLabel="다시 풀기"
                 onEdit={() =>
-                  void navigate("/solve/landscape", {
-                    state: { resumeProblemId: detail.problemId },
-                  })
+                  hasDiagnosis
+                    ? handleRetry(detail.problemId)
+                    : void navigate("/solve/landscape", {
+                        state: { resumeProblemId: detail.problemId },
+                      })
                 }
                 chatContent={
                   detail.chatMessages.length > 0 ? (
@@ -433,12 +478,20 @@ export function MyPage() {
           (`cancelLabel`/`onCancel`)을 재사용한다(로그인 화면의 "로그인 이력 없음" 팝업과 동일 패턴). */}
       {isDeleteConfirmOpen ? (
         <Modal
+          icon="warning"
+          // Figma(622:822) 순서는 취소(왼쪽)·삭제(오른쪽). Modal은 action이 왼쪽이라 역할을 바꿔 넘기고, 첫 포커스는 취소에 둔다.
+          initialFocus="action"
+          cancelTone="action"
           title="풀이 기록을 삭제할까요?"
-          description="선택한 풀이 기록을 삭제하면 되돌릴 수 없어요."
-          actionLabel="삭제"
-          onAction={() => void handleConfirmDelete()}
-          cancelLabel="취소"
-          onCancel={() => setIsDeleteConfirmOpen(false)}
+          description={
+            isWrongNoteOn
+              ? "오답노트에서 삭제하면\n풀이 내역에서도 함께 삭제돼요.\n삭제한 기록은 되돌릴 수 없어요."
+              : "선택한 풀이 기록을 삭제하면 되돌릴 수 없어요."
+          }
+          actionLabel="취소"
+          onAction={() => setIsDeleteConfirmOpen(false)}
+          cancelLabel="삭제"
+          onCancel={() => void handleConfirmDelete()}
         />
       ) : null}
 

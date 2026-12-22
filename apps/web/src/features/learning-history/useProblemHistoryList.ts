@@ -11,6 +11,8 @@ const LIST_ERROR_MESSAGE = "풀이 기록을 불러오지 못했습니다.";
 interface UseProblemHistoryListResult {
   status: ProblemHistoryListStatus;
   items: ProblemHistoryListItemDto[];
+  /** 오답노트를 쓸 수 있는지(마지막 성공 응답의 `wrongNoteAvailable`). 다시 불러오는 동안에는 이전 값을 유지한다. */
+  wrongNoteAvailable: boolean;
   errorMessage: string | null;
   /** 인라인 에러 문구의 "다시 시도" 버튼용 재조회. */
   reload: () => void;
@@ -30,6 +32,7 @@ interface UseProblemHistoryListResult {
 export function useProblemHistoryList(): UseProblemHistoryListResult {
   const [status, setStatus] = useState<ProblemHistoryListStatus>("loading");
   const [items, setItems] = useState<ProblemHistoryListItemDto[]>([]);
+  const [wrongNoteAvailable, setWrongNoteAvailable] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // 언마운트 후 setState 방지 + 재조회가 겹칠 때 늦게 도착한 응답이 최신 결과를 덮어쓰지 않게 한다.
@@ -50,6 +53,7 @@ export function useProblemHistoryList(): UseProblemHistoryListResult {
       }
       // 최신순 정렬은 서버가 처리하므로 그대로 사용한다(재정렬하지 않는다).
       setItems(response.items);
+      setWrongNoteAvailable(response.wrongNoteAvailable === true);
       setStatus("success");
     } catch {
       if (!isMountedRef.current || requestIdRef.current !== requestId) {
@@ -75,5 +79,5 @@ export function useProblemHistoryList(): UseProblemHistoryListResult {
     void load(requestId);
   }, [load]);
 
-  return { status, items, errorMessage, reload };
+  return { status, items, wrongNoteAvailable, errorMessage, reload };
 }

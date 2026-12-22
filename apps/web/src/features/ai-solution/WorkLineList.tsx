@@ -18,6 +18,8 @@ interface WorkLineListProps {
   /** "수정" 링크 클릭 시 호출한다(오너 확정, 2026-09: WORK 캔버스로 돌아가 인식 결과를 고쳐 다시
    *  인식할 수 있게 하는 흐름). 전달하지 않으면 링크 자체를 렌더링하지 않는다. */
   onEdit?: () => void;
+  /** 카드 머리말. 한 화면에 풀이 줄 목록이 둘일 때 구분하려고 바꾼다. @default "내가 쓴 풀이" */
+  title?: string;
 }
 
 /**
@@ -34,7 +36,7 @@ interface WorkLineListProps {
  * 수 있는 유일한 진입점이다. 스타일은 `shared/ui/text-link`의 `TEXT_LINK_STYLE`(로그인/비밀번호
  * 재설정 팝업이 쓰는 것과 동일한 공용 텍스트 링크)을 재사용한다.
  */
-export function WorkLineList({ lines, onEdit }: WorkLineListProps) {
+export function WorkLineList({ lines, onEdit, title = "내가 쓴 풀이" }: WorkLineListProps) {
   if (lines.length === 0) {
     return null;
   }
@@ -42,7 +44,7 @@ export function WorkLineList({ lines, onEdit }: WorkLineListProps) {
   return (
     <ElevatedCard className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
-        <p className="text-label-primary text-[12px] leading-[16px] font-[590]">내가 쓴 풀이</p>
+        <p className="text-label-primary text-[12px] leading-[16px] font-[590]">{title}</p>
         {onEdit ? (
           <button type="button" onClick={onEdit} className={TEXT_LINK_STYLE}>
             수정

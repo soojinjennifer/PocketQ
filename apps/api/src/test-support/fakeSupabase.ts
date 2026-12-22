@@ -135,11 +135,34 @@ export const RESUME_SOLUTIONS_TABLE: FakeTableDef = {
   arrayJsonColumns: ["figures", "step_figure_refs"],
 };
 
-export function tablesFor(options: { figureColumns: boolean; resumeTable: boolean }): Record<string, FakeTableDef> {
+/** `20270210000000_diagnoses.sql`. */
+export const DIAGNOSES_TABLE: FakeTableDef = {
+  columns: [
+    "id",
+    "problem_id",
+    "work_lines",
+    "last_valid_line",
+    "stall_line",
+    "error_type_label",
+    "error_detail",
+    "related_concepts",
+    "reached_answer_with_notes",
+    "is_low_confidence",
+    "ai_provider",
+    "ai_model",
+    "created_at",
+    "updated_at",
+  ],
+  unique: ["problem_id"],
+  arrayJsonColumns: ["work_lines", "related_concepts"],
+};
+
+export function tablesFor(options: { figureColumns: boolean; resumeTable: boolean; diagnosesTable?: boolean }): Record<string, FakeTableDef> {
   return {
     ...BASE_TABLES,
     ...(options.figureColumns ? { solutions: SOLUTIONS_WITH_FIGURES } : {}),
     ...(options.resumeTable ? { resume_solutions: RESUME_SOLUTIONS_TABLE } : {}),
+    ...(options.diagnosesTable ? { diagnoses: DIAGNOSES_TABLE } : {}),
   };
 }
 

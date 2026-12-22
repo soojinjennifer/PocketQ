@@ -6,7 +6,16 @@ import type { ReactNode } from "react";
  *  화면이 이미 그 모습을 쓰고 있어 수정하지 않고, 보더 없는 MyPage 실측값을 별도 variant로 추가했다.
  *  `"tint-red"`(신규, `Solve/Work Line` `248:53` 실측) — "막힌 지점" 판정 배지. `--color-accent-red`/
  *  `--color-fill-tint-red`(2026-09-05 추가 토큰) 사용. */
-type BadgeVariant = "tint-blue" | "tint-blue-flat" | "tint-green" | "tint-red" | "outline";
+type BadgeVariant =
+  | "tint-blue"
+  | "tint-blue-flat"
+  | "tint-green"
+  | "tint-red"
+  | "outline"
+  // 오답노트 진단 상태 배지(Figma `622:22`) — 배경 톤만 다르고 글자는 모두 `label-primary`(작은 글자 대비 확보).
+  | "status-neutral"
+  | "status-green"
+  | "status-red";
 /** `"pill"`(기본): 카테고리/"새 문제"(Figma `253:67`) — 완전 라운드, 13px/590.
  *  `"chip"`: "인식됨"(Figma `39:39` (확인 필요: `254:61` 또는 `310:1498`, 2026-11-29)) — 사각 chip(`rounded-[6px]`), 11px/Regular.
  *  `"tag"`(신규, Figma `174:618~625` 해시태그 pill): 완전 라운드, `px-[11px] py-[5px]`,
@@ -42,6 +51,9 @@ const VARIANT_STYLES: Record<BadgeVariant, string> = {
   "tint-green": "bg-fill-tint-green text-accent-green",
   "tint-red": "bg-fill-tint-red text-accent-red",
   outline: "border border-brand text-brand",
+  "status-neutral": "bg-fill-quaternary text-label-primary",
+  "status-green": "bg-fill-tint-green text-label-primary",
+  "status-red": "bg-fill-tint-red text-label-primary",
 };
 
 const SIZE_STYLES: Record<BadgeSize, string> = {

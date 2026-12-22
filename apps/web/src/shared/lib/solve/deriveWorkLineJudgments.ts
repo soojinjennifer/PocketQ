@@ -18,18 +18,24 @@ interface WorkLineJudgment {
  *
  * - `lineNo <= diagnosis.lastValidLine`이면 `true`("확인").
  * - `lineNo === diagnosis.stallLine`이면 `false`("막힌 지점").
+ * - 신뢰도가 낮은 진단(`isLowConfidence`)이면 모든 줄이 `null` — 줄 단위로 단정하지 않고 진단 카드의 완화 문구만 보인다(DIAG-5).
  * - 그 외에는 `null`(배지 없음 — 아직 검증 대상이 아닌 줄, 예: 막힌 지점 이후의 줄).
  *
  * Stage 5(§12.4): 매개변수 타입만 넓혔다 — 마이페이지 재조회는 저장된 `{lineNo, latex}`와 진단 근거 2값만 있다. 계산은 그대로다.
  */
 export function deriveWorkLineJudgments(
   workLines: readonly Pick<WorkLine, "lineNo" | "latex">[],
-  diagnosis: Pick<Diagnosis, "lastValidLine" | "stallLine">,
+  diagnosis: Pick<Diagnosis, "lastValidLine" | "stallLine"> & Partial<Pick<Diagnosis, "isLowConfidence">>,
 ): WorkLineJudgment[] {
   return workLines.map((line) => ({
     lineNo: line.lineNo,
     latex: line.latex,
-    isValid:
-      line.lineNo <= diagnosis.lastValidLine ? true : line.lineNo === diagnosis.stallLine ? false : null,
+    isValid: diagnosis.isLowConfidence
+      ? null
+      : line.lineNo <= diagnosis.lastValidLine
+        ? true
+        : line.lineNo === diagnosis.stallLine
+          ? false
+          : null,
   }));
 }

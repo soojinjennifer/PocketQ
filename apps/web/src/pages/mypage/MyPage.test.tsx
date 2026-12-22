@@ -268,7 +268,7 @@ describe("MyPage — 마이페이지 개선 3번(체크박스 일괄 삭제)", (
     expect(deleteButton).not.toBeDisabled();
 
     fireEvent.click(deleteButton);
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     expect(screen.getByText("풀이 기록을 삭제할까요?")).toBeInTheDocument();
   });
 
@@ -292,7 +292,7 @@ describe("MyPage — 마이페이지 개선 3번(체크박스 일괄 삭제)", (
     fireEvent.click(screen.getByRole("button", { name: "풀이 내역 지우기" }));
     fireEvent.click(screen.getByRole("button", { name: "취소" }));
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(bulkDeleteProblemHistory).not.toHaveBeenCalled();
     // 선택 상태가 유지돼 버튼이 여전히 활성이다.
     expect(screen.getByRole("button", { name: "풀이 내역 지우기" })).not.toBeDisabled();
@@ -309,7 +309,7 @@ describe("MyPage — 마이페이지 개선 3번(체크박스 일괄 삭제)", (
     fireEvent.click(screen.getByRole("button", { name: "삭제" }));
 
     await waitFor(() => expect(bulkDeleteProblemHistory).toHaveBeenCalledWith(["problem-1"]));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     // 삭제 성공 후 목록을 다시 조회한다(최초 1회 + 삭제 후 1회).
     await waitFor(() => expect(listProblemHistory).toHaveBeenCalledTimes(2));
     // 선택 상태가 초기화돼 버튼이 다시 비활성이다.

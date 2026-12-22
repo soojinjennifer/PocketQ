@@ -51,4 +51,29 @@ describe("DiagnosisCard", () => {
 
     expect(screen.getByText(/정답입니다/)).toBeInTheDocument();
   });
+
+  it.each<[string, Partial<Diagnosis>, string]>([
+    ["첫 줄에서 막힘", { lastValidLine: 0, stallLine: 1 }, "첫 번째 줄에서 막혔어요."],
+    ["확인된 줄 없이 2번째 줄에서 막힘", { lastValidLine: 0, stallLine: 2 }, "2번째 줄에서 막혔어요."],
+    ["확인된 줄 없는 중단형", { lastValidLine: 0, stallLine: null, errorTypeLabel: null }, "다음 단계를 함께 볼까요?"],
+    ["막힌 줄 없이 오류 유형만", { stallLine: null }, "2번째 줄까지 정확합니다. 풀이 과정에서 다시 볼 부분이 있어요."],
+    ["확인된 줄도 막힌 줄도 없이 오류 유형만", { lastValidLine: 0, stallLine: null }, "풀이 과정에서 다시 볼 부분이 있어요."],
+  ])("문구 경계: %s", (_name, overrides, expected) => {
+    const { container } = render(<DiagnosisCard diagnosis={{ ...BASE_DIAGNOSIS, ...overrides }} />);
+
+    expect(screen.getByText(expected)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/0번째|null/);
+  });
+
+  it.each<[string, Partial<Diagnosis>]>([
+    ["막힌 줄 있음", {}],
+    ["확인된 줄 없음", { lastValidLine: 0, stallLine: 1 }],
+    ["막힌 줄 없음", { stallLine: null }],
+    ["정답 도달", { reachedAnswerWithNotes: true }],
+  ])("DIAG-5: 신뢰도가 낮으면 단정하지 않는다 — %s", (_name, overrides) => {
+    const { container } = render(<DiagnosisCard diagnosis={{ ...BASE_DIAGNOSIS, ...overrides, isLowConfidence: true }} />);
+
+    expect(container.textContent).toContain("이 부분을 다시 확인해 볼까요");
+    expect(container.textContent).not.toMatch(/막혔어요|정확합니다|정확해요|정답입니다|0번째|null/);
+  });
 });

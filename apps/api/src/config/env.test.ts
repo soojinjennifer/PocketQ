@@ -81,7 +81,8 @@ describe("env.figuresEnabled (도형 시각화 기능 플래그, 기본 off)", (
 describe.each([
   ["FIGURES_PERSIST_ENABLED", "figuresPersistEnabled"],
   ["RESUME_PERSIST_ENABLED", "resumePersistEnabled"],
-] as const)("env.%s (Stage 5 영속 플래그, 기본 off)", (name, key) => {
+  ["DIAGNOSIS_PERSIST_ENABLED", "diagnosisPersistEnabled"],
+] as const)("env.%s (영속 플래그, 기본 off)", (name, key) => {
   const original = process.env[name];
 
   beforeEach(() => {
