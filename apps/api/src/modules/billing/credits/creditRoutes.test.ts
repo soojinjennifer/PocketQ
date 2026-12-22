@@ -46,7 +46,7 @@ const problemRepoMock = vi.hoisted(() => ({
   figureColumnsAvailable: vi.fn(() => Promise.resolve(false)),
   resumeTableAvailable: vi.fn(() => Promise.resolve(false)),
   saveChatTurn: vi.fn(() => Promise.resolve()),
-  listProblems: vi.fn(() => Promise.resolve([])),
+  listProblems: vi.fn(() => Promise.resolve({ items: [] })),
   getProblemDetail: vi.fn(),
   deleteProblems: vi.fn(() => Promise.resolve([])),
 }));

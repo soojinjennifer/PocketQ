@@ -10,7 +10,7 @@
  * - `GET /api/problems` → 호출 목록과 응답 본문
  * - `createProblemRepository(client).saveSolution` 단독 payload
  *
- * 플래그(`FIGURES_ENABLED`·`FIGURES_PERSIST_ENABLED`·`RESUME_PERSIST_ENABLED`)가 모두 off인 기본 상태에서 실행한다.
+ * 플래그(`FIGURES_ENABLED`·`FIGURES_PERSIST_ENABLED`·`RESUME_PERSIST_ENABLED`·`DIAGNOSIS_PERSIST_ENABLED`)가 모두 off인 기본 상태에서 실행한다.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

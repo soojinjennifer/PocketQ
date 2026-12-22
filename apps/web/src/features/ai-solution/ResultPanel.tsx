@@ -18,6 +18,8 @@ interface ResultPanelProps {
   solutionMd: string | null;
   /** 최종 답. `null`이면 `AnswerBox`를 렌더하지 않는다(Stage 5 — 마이페이지에서 이어풀기 결과만 있는 문제). 기존 호출부는 문자열이라 DOM이 같다. */
   answerMd: string | null;
+  /** 인식된 문제 바로 아래에 둘 저장된 진단(MYPAGE-8: 풀이 줄 + 진단 카드). 페이지가 조립해 넘긴다. 없으면 아무것도 렌더하지 않는다. */
+  diagnosisContent?: ReactNode;
   /**
    * 최종 답 다음·`chatContent` 앞에 둘 이어풀기 결과 섹션(Stage 5, `docs/FIGURE_DESIGN.md` §18.1). 페이지가 조립해 넘긴다.
    * 없으면 아무것도 렌더하지 않는다(기존 DOM 동일).
@@ -68,6 +70,7 @@ export function ResultPanel({
   figureContent,
   currentStep = null,
   resumeContent,
+  diagnosisContent,
 }: ResultPanelProps) {
   return (
     <>
@@ -80,6 +83,7 @@ export function ResultPanel({
 
       <ResultPanelBody>
         <RecognizedProblemBar recognizedText={recognizedText} onEdit={onEdit} editLabel={editLabel} />
+        {diagnosisContent}
         {conceptMd ? <ResultCard kind="concept" body={conceptMd} /> : null}
         {solutionMd ? <ResultCard kind="steps" body={solutionMd} currentStep={currentStep} /> : null}
         {figureContent !== undefined ? <FigureSlot>{figureContent}</FigureSlot> : null}

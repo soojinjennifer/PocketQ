@@ -581,6 +581,21 @@ export interface ResumeWorkContext {
 }
 
 /**
+ * 저장된 진단 1건(오답노트, PRD MYPAGE-8). 진단에 실제로 쓴 풀이 줄과 화면 표시에 필요한 진단 값만 담는다.
+ * 줄별 판정은 `ResumeWorkContext`와 같이 저장하지 않고 `deriveWorkLineJudgments`로 계산한다.
+ */
+export interface SavedDiagnosis extends ResumeWorkContext {
+  errorTypeLabel: string | null;
+  errorDetail: string | null;
+  relatedConcepts: string[];
+  reachedAnswerWithNotes: boolean;
+  isLowConfidence: boolean;
+}
+
+/** 이력 목록 항목의 진단 요약(MYPAGE-7 상태 배지 계산용). */
+export type DiagnosisSummary = Pick<SavedDiagnosis, "stallLine" | "reachedAnswerWithNotes" | "isLowConfidence">;
+
+/**
  * 결제·구독 이용 권한 상태(L1_BILLING §3.4). 우선순위 basic_active → open_promo → trial → credit → expired.
  * 결제사(toss/apple)와 무관하게 같은 규칙으로 판정한다.
  * credit(선불 크레딧 C1): 크레딧 스위치(`billing_settings.credits_enabled`)가 켜져 있고 잔액이 문제당 차감액 이상이다.

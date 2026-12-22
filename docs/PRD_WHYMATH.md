@@ -264,7 +264,7 @@ MVP는 3개 화면 + 온보딩으로 구성된다(문제 풀기 화면 내 카�
 | MYPAGE-4 | 개념 분류별 필터/그룹 보기 제공. | P1 | 태그 탭 → 해당 개념 문제만 표시 |
 | MYPAGE-5 | 프로필(닉네임, 학년) 확인·수정, 로그아웃. | P0 | — |
 | MYPAGE-6 | 개념별·오류 유형별 취약 통계 뷰를 제공한다. | P1 | 마이페이지에 개념/오류유형별 집계(빈도) 섹션이 존재하고, 탭하면 해당 항목으로 필터링된다. |
-| MYPAGE-7 | **오답노트 모아보기**(2026-12-22 신설). 풀이 이력 목록의 "풀이 내역 지우기" 버튼 왼쪽에 "오답노트" 버튼을 둔다. 켜면 "봐 주세요" 진단이 성공해 저장된 문제만 보이고, 다시 누르면 전체 이력으로 돌아간다. 각 항목에 진단 상태(막힌 지점 있음 / 막힌 줄 없음 / 정답, 다듬을 곳 있음)를 표시한다. | P1 | ① 저장된 진단이 있는 문제만 최신순으로 표시된다. ② 개념 필터(MYPAGE-4)와 함께 적용되고, 오답노트를 켜거나 끄면 개념 필터는 "전체"로, 삭제 선택은 빈 상태로 초기화된다. ③ 화면에 보이지 않는 항목은 삭제되지 않는다. ④ 오답노트에서 삭제하면 풀이 이력에서도 삭제된다는 안내가 확인 창에 나온다. ⑤ 오답노트가 비었을 때와 선택한 개념에 해당하는 문제가 없을 때 서로 다른 안내가 나온다. ⑥ 버튼의 켜짐·꺼짐 상태가 보조기기에 전달된다. |
+| MYPAGE-7 | **오답노트 모아보기**(2026-12-22 신설). 풀이 이력 목록의 "풀이 내역 지우기" 버튼 왼쪽에 "오답노트" 버튼을 둔다. 켜면 "봐 주세요" 진단이 성공해 저장된 문제만 보이고, 다시 누르면 전체 이력으로 돌아간다. 각 항목에 진단 상태(막힌 지점 있음 / 막힌 줄 없음 / 정답, 다듬을 곳 있음 / 다시 확인해 볼 곳 있음)를 표시한다. | P1 | ① 저장된 진단이 있는 문제만 최신순으로 표시된다. ② 개념 필터(MYPAGE-4)와 함께 적용되고, 오답노트를 켜거나 끄면 개념 필터는 "전체"로, 삭제 선택은 빈 상태로 초기화된다. ③ 화면에 보이지 않는 항목은 삭제되지 않는다. ④ 오답노트에서 삭제하면 풀이 이력에서도 삭제된다는 안내가 확인 창에 나온다. ⑤ 오답노트가 비었을 때와 선택한 개념에 해당하는 문제가 없을 때 서로 다른 안내가 나온다. ⑥ 버튼의 켜짐·꺼짐 상태가 보조기기에 전달된다. |
 | MYPAGE-8 | **진단 저장과 막힌 지점 다시 보기**(2026-12-22 신설, MYPAGE-3의 진단 결과 재현을 구체화). 진단이 성공하면 진단에 쓴 풀이 줄과 진단 결과를 저장한다. 상세에서 학생이 쓴 풀이를 줄별로 보여주고, 막힌 줄과 이유를 표시한다. | P1 | ① 이어풀기를 하지 않은 문제도 상세에서 풀이 줄, 막힌 지점, 오류 유형과 설명이 진단 당시와 같게 표시된다. ② 서버를 재시작해도 유지된다. ③ 같은 문제를 다시 진단하면 최신 결과 1건만 남는다. ④ 저장에 실패해도 진단 응답과 크레딧 처리는 달라지지 않고, 실패가 풀이 내용 없이 서버 로그에 남는다. ⑤ 본인의 진단만 조회되고, 문제를 삭제하면 진단도 삭제된다. ⑥ 신뢰도가 낮은 진단은 DIAG-5의 완화 표현을 유지한다. |
 | MYPAGE-9 | **오답 다시 풀기**(2026-12-22 신설). 오답노트의 목록과 상세에서 문제를 하나씩 골라 다시 푼다. "다시 풀기"를 누르면 AI 풀이를 먼저 보여주지 않고 내 풀이 입력(WORK) 단계로 들어간다. | P1 | ① 문제를 다시 촬영하거나 쓰지 않고 풀이 입력을 시작한다. ② "다시 풀기"를 누르는 것만으로는 AI 호출과 크레딧 차감이 없다. ③ 이후 크레딧 차감은 원본 문제 기준(BILL-16)을 따른다. ④ 원본 기록은 그대로 남고, 새 시도는 별도 이력이 된다. |
 
@@ -275,7 +275,7 @@ MVP는 3개 화면 + 온보딩으로 구성된다(문제 풀기 화면 내 카�
 - **막힌 지점 표시 방식:** 필기 원본은 저장하지 않으므로 인식된 풀이 줄에 표시한다.
 - **이전 기록:** 진단 저장을 켜기 전의 진단은 복구할 수 없다. 빈 화면에서 기능이 열린 뒤 진단받은 문제부터 모인다고 안내한다.
 - **개념 태그가 없는 문제:** 진단만 받고 풀이를 만들지 않은 문제는 개념 태그가 없을 수 있다. 이번 범위에서는 "전체"에서만 표시한다.
-- **구현 전 조건:** 버튼, 상태 표시, 빈 화면, 상세 진단 영역의 디자인을 Figma 기준으로 확정한다.
+- **디자인:** 2026-12-22 오너 확정. Figma 페이지 "4. 오답노트 (시안)"(`622:2`)이 기준이다. 신뢰도가 낮은 진단은 목록에서 "다시 확인해 볼 곳 있음"으로 표시한다. 진단 저장이 꺼져 있으면 오답노트 버튼을 숨긴다.
 - **공개 조건:** 12/30 유료 전환이 안정된 뒤 배포한다. 진단 저장은 서버 설정으로 끌 수 있게 하고 기본값은 꺼짐이다. 켜기 전에 개인정보 처리방침이 오류 유형·설명 저장까지 포함하는지 확인한다(미확인).
 - **이번 범위에서 제외:** "이해했어요" 직접 체크(후속 1순위), "아직 못 풀겠어요"를 누른 문제 포함, 최종 답 자동 채점과 자동 제외, 여러 문제 연속 풀기, 오답노트에서만 빼기, 필기 원본 저장.
 
@@ -434,7 +434,7 @@ MVP는 3개 화면 + 온보딩으로 구성된다(문제 풀기 화면 내 카�
 | curriculum_prerequisites | node_id, prerequisite_node_id, strength(required\|recommended\|optional), notes | 개념 간 선수관계 엣지(Stage 1에서 이미 구현). 막힌 지점의 선수 개념 역추적(DIAG-2 관련 개념, RESUME-4)에 사용 |
 | student_works | id, problem_id, input_type(photo\|handwriting), image_url, line_count, created_at | 학생이 입력한 풀이 원본 (WORK) |
 | work_lines | id, work_id, line_no, raw_latex, corrected_latex, ocr_confidence, is_valid, validation_note | 줄 단위로 분해된 학생 풀이. 진단의 최소 단위 (WORK-2) |
-| diagnoses | id, problem_id(UNIQUE, 문제 삭제 시 함께 삭제), work_lines(jsonb), last_valid_line, stall_line, error_type_label, error_detail, related_concepts, reached_answer_with_notes, is_low_confidence, ai_provider, ai_model, created_at, updated_at | 진단 결과와 진단에 쓴 풀이 줄(MYPAGE-8). 문제당 최신 1건. 본인만 조회하고 쓰기는 서버만 한다. **2026-12-22 축소, 미구현:** 이전 초안의 work_id·error_code·identified_method_id·concept_node_ids[]·confidence는 `student_works`/`work_lines` 테이블과 DIAG-3·DIAG-7의 코드 체계를 도입할 때 확장한다 |
+| diagnoses | id, problem_id(UNIQUE, 문제 삭제 시 함께 삭제), work_lines(jsonb), last_valid_line, stall_line, error_type_label, error_detail, related_concepts, reached_answer_with_notes, is_low_confidence, ai_provider, ai_model, created_at, updated_at | 진단 결과와 진단에 쓴 풀이 줄(MYPAGE-8). 문제당 최신 1건. 본인만 조회하고 쓰기는 서버만 한다. **2026-12-22 축소, 서버 구현(플래그 `DIAGNOSIS_PERSIST_ENABLED` 기본 off, DB 미적용):** 이전 초안의 work_id·error_code·identified_method_id·concept_node_ids[]·confidence는 `student_works`/`work_lines` 테이블과 DIAG-3·DIAG-7의 코드 체계를 도입할 때 확장한다 |
 | method_catalog | id, curriculum_node_id, method_name, description, applicable_conditions, grade_min, pros, cons, signature_patterns[] | 해법 카탈로그. 서비스의 핵심 지식 자산이며 METHOD/DIAG-7/RESUME-1의 데이터 소스. curriculum_node_id는 curriculum_nodes 참조 |
 | error_taxonomy | code, category, name, description, typical_cause, feedback_template, related_concept_ids[] | 오류 유형 분류표(Error Taxonomy). DIAG-3이 참조하는 코드 마스터. related_concept_ids는 curriculum_nodes 참조 |
 | resume_solutions | id, diagnosis_id, mode(own\|alternative\|concept), method_id, solution_md, verified, created_at | 생성된 이어풀기·대안 해법(RESUME-5 CAS 자동 검증 결과 포함) |
@@ -487,7 +487,7 @@ v1.1까지의 단일 시스템 프롬프트(개념설명+풀이+후속질문 공
 6. **Step F — 오류 유형 분류**: 이탈 지점의 변형 내용을 `error_taxonomy`와 매칭한다(`P-DIAGNOSE`, DIAG-3).
 7. **Step G — 생성 + 자기검증**: `P-RESUME` 또는 `P-ALTERNATIVE`로 이어풀기/대안 해법을 생성한 뒤, 생성된 풀이를 다시 CAS 서비스로 검사하여 최종 답을 대조한다. 검증을 통과한 결과만 학생에게 표시한다(RESUME-5).
 
-Step E~G에서 산출된 concept_tags·오류 유형·해법 식별 결과는 `diagnoses`/`resume_solutions`(§7)에 저장되고, `ai_provider`/`ai_model`과 함께 마이페이지에 반영된다. **구현 상태(2026-12-22):** 진단 결과는 아직 서버 메모리에만 있다. MYPAGE-8에서 진단이 성공한 시점에 `diagnoses`로 저장한다.
+Step E~G에서 산출된 concept_tags·오류 유형·해법 식별 결과는 `diagnoses`/`resume_solutions`(§7)에 저장되고, `ai_provider`/`ai_model`과 함께 마이페이지에 반영된다. **구현 상태(2026-12-22):** MYPAGE-8에 따라 진단이 성공하면 `diagnoses`에 저장한다. 운영에서는 DB 적용과 플래그 켜기 전까지 진단 결과가 서버 메모리에만 있다.
 
 **MVP 적용 범위**: CAS 검증은 대수·방정식·부등식·함수·수열·미적분 계산 영역으로 한정한다. 기하 증명·논증형 서술은 검증이 어려워 이번 범위에서 제외한다(§10 참고).
 

@@ -85,6 +85,11 @@ export const env = {
    */
   resumePersistEnabled: process.env["RESUME_PERSIST_ENABLED"] === "true",
   /**
+   * 성공한 진단을 `diagnoses`에 저장하고 이력 목록·상세에 돌려주는 플래그(오답노트, PRD MYPAGE-7·8). 정확히 "true"일 때만 on.
+   * on이어도 `20270210000000_diagnoses.sql`의 테이블을 탐지하지 못하면 저장·조회하지 않는다. off면 추가 쿼리·응답 키 0.
+   */
+  diagnosisPersistEnabled: process.env["DIAGNOSIS_PERSIST_ENABLED"] === "true",
+  /**
    * 결제·구독 Phase 2(구독 신청·첫 결제) 서버 스위치. 정확히 "true"일 때만 켠다(기본 닫힘, Q-O1).
    * 켜도 토스 키·암호화 키·웹 origin이 유효하고 DB `billing_settings.checkout_opens_at` 등이 채워져야 열린다
    * (`modules/billing/checkoutAvailability.ts`). 닫혀 있으면 토스 클라이언트를 만들지도 부르지도 않는다.
