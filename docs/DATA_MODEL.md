@@ -4,7 +4,7 @@
 
 ## `diagnoses` — 진단 결과 (PRD MYPAGE-7·8)
 
-SQL: `supabase/migrations/20270210000000_diagnoses.sql`. **2026-12-22 현재 어느 DB에도 적용되지 않았다.**
+SQL: `supabase/migrations/20270210000000_diagnoses.sql`. 2026-12-23 PocketQ 운영 DB에 적용했다(오너 승인).
 
 | 컬럼 | 타입 | 내용 |
 |---|---|---|

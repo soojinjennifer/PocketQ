@@ -1,7 +1,7 @@
 -- 수풀잉 오답노트(PRD §4.10 MYPAGE-7~8, §7 diagnoses): "봐 주세요" 진단 결과 저장 테이블
 -- 적용 방법: Supabase 대시보드 > SQL Editor 에 이 파일 내용을 그대로 붙여넣어 실행한다.
 -- (이 저장소에는 supabase CLI가 없으므로 파일만 관리하고 실행은 오너가 직접 한다.)
--- 2026-12-22 현재 이 파일은 어느 DB에도 적용되지 않았다.
+-- 2026-12-23 PocketQ 운영 DB에 적용했다(오너 승인).
 --
 -- 비파괴 변경이다 — 새 테이블 1개와 select 정책 1개만 만든다. 기존 problems/solutions/chat_messages/resume_solutions는 건드리지 않는다.
 -- 재실행 안전하다(`create table if not exists`, 정책은 `drop policy if exists` 후 다시 만든다).
