@@ -174,7 +174,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 | `freeAccessEndAt` | ISO string \| null | `max(체험 종료, 무료 운영 종료)` |
 | `trialEndsAt` | ISO string \| null | `profiles.trial_ends_at`(행이 없으면 가입 시각으로 계산) |
 | `openPromoEndAt` | ISO string | `billing_settings.open_promo_end_at` |
-| `notice` | `{ kind: "open_promo" \| "trial" \| "expired", message }` \| null | 화면 안내 문구(서버가 KST로 만든다, L1 §4.1). Basic 구독 중·유료 전환 off이고 무료 운영 기간이 지났으면 null |
+| `notice` | `{ kind: "open_promo" \| "trial" \| "expired", message }` \| null | 화면 안내 문구(서버가 KST로 만든다, L1 §4.1). Basic 구독 중·유료 전환 off(`paid_mode_enabled = false`)이면 null |
 | `subscription` | `{ provider: "toss" \| "apple", status, currentPeriodEnd }` \| null | `basic_active`를 만든 구독 |
 | `serverNow` | ISO string | 판정 기준 시각 |
 | `expiredReason` | `"trial_ended" \| "payment_failed" \| "canceled" \| "refunded" \| "ended"`(선택) | V-5. `expired`일 때만 넣는다(그 밖에는 키 없음). `notice.kind`는 사유와 무관하게 `"expired"`이고 `notice.message`가 사유별 문구(위 402 표). 웹은 분기하지 않는다 |

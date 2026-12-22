@@ -194,7 +194,7 @@ function endTimeLabel(end: Date): string {
  * 화면 안내 문구(L1 §4.1 + 오너 결정 O9).
  * - basic_active → 없음
  * - expired → 사유별 종료 문구(V-5, `expiredMessageFor`). 사유가 없으면 trial_ended 문구
- * - 유료 전환 스위치가 꺼져 있고 무료 운영 기간이 지났으면 → 없음(곧 끝날 것이 없다)
+ * - 유료 전환 스위치가 꺼져 있으면 → 없음(판매 시작일이 정해지지 않아 무료 이용이 끝나는 날도 없다, 2026-12-23)
  * - 무료 이용 종료를 만든 쪽의 문구: 무료 운영 종료가 같거나 더 늦으면 무료 운영 문구, 체험 종료가 더 늦으면 체험 문구
  *   - 무료 운영: "오픈 기념 무료 이용 중 · {M}월 {D}일까지"(open_promo_end − 1ms의 KST 날짜)
  *   - 체험: D = KST날짜(free_access_end − 1ms) − KST날짜(now). 0 "오늘 {T}에 끝나요", 1 "내일 {T}에 끝나요", ≥2 "D일 남았어요"
@@ -214,9 +214,10 @@ export function buildBillingNotice(input: {
     return { kind: "expired", message: expired ? expiredMessageFor(expired.reason, expired.provider) : EXPIRED_NOTICE_MESSAGE };
   }
 
+  if (!settings.paidModeEnabled) return null;
+
   const promoEnd = settings.openPromoEndAt;
   const promoOver = now.getTime() >= promoEnd.getTime();
-  if (!settings.paidModeEnabled && promoOver) return null;
 
   // 체험 종료가 무료 운영 종료보다 늦지 않으면(같으면 무료 운영 — O9 ①) 무료 운영 문구.
   if (trialEndsAt === null || trialEndsAt.getTime() <= promoEnd.getTime()) {

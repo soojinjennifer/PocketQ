@@ -71,7 +71,8 @@ const EXISTING_MEMBER_LINE =
 
 export const TERMS_V1_2_NOTICE: LegalNotice = {
   id: "terms-v1.2",
-  version: 1,
+  // 2: 진단 결과 저장(오답노트) 줄 추가와 무료 운영 종료일 수정(2026-12-23) — 이미 확인한 회원에게도 다시 보여 준다.
+  version: 2,
   noticeStartsAt: "2026-12-22T18:00:00+09:00",
   effectiveAt: "2026-12-30T00:00:00+09:00",
   endsAt: "2027-01-29T23:59:59+09:00",
