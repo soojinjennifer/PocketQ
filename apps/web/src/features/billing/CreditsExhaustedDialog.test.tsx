@@ -40,7 +40,12 @@ describe("CreditsExhaustedDialog (BILL-12D)", () => {
     expect(screen.getAllByRole("button")).toHaveLength(1);
     expect(screen.queryByText("남은 크레딧")).not.toBeInTheDocument();
     expect(screen.queryByText("문제 1개")).not.toBeInTheDocument();
-    expect(screen.getByText("이미 푼 문제와 학습 기록은 계속 볼 수 있어요.")).toBeInTheDocument();
+    expect(screen.getByText("지금은 크레딧을 충전할 수 없어요. 이미 푼 문제와 학습 기록은 계속 볼 수 있어요.")).toBeInTheDocument();
+  });
+
+  it("충전 열림이면 충전 닫힘 문구가 없다", () => {
+    renderDialog();
+    expect(screen.queryByText(/지금은 크레딧을 충전할 수 없어요/)).not.toBeInTheDocument();
   });
 
   it("X·Escape → onDismiss", () => {

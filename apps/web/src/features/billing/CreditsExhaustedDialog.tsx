@@ -5,6 +5,7 @@ import { CENTERED_PILL, FOOTNOTE } from "../../shared/ui/page-shell/layoutStyles
 import { PanelDialog } from "../../shared/ui/panel-dialog/PanelDialog";
 import {
   BASIC_START_LABEL,
+  CREDIT_CHARGE_CLOSED_NOTICE,
   CREDIT_CHARGE_LABEL,
   CREDITS_EXHAUSTED_NOTICE,
   CREDITS_EXHAUSTED_TITLE,
@@ -28,6 +29,7 @@ interface CreditsExhaustedDialogProps {
 
 /**
  * 크레딧 부족 팝업(Figma BILL-12D `617:1813`, Basic 닫힘 12D-b `617:1837`). 순서: InfoRows → 하단 안내(설명 `aria-describedby`) →
+ * 충전 닫힘이면 안내 앞에 "지금은 크레딧을 충전할 수 없어요." →
  * 충전하기(primary) → Basic으로 시작하기(pill-glass, 가운데). 간격은 `PanelCard form` gap 16 그대로.
  */
 export function CreditsExhaustedDialog({
@@ -45,7 +47,7 @@ export function CreditsExhaustedDialog({
     <PanelDialog title={CREDITS_EXHAUSTED_TITLE} describedBy={noticeId} onClose={onDismiss}>
       {rows.length > 0 ? <InfoRows rows={rows} /> : null}
       <p id={noticeId} className={`${FOOTNOTE} break-keep`}>
-        {CREDITS_EXHAUSTED_NOTICE}
+        {canCharge ? CREDITS_EXHAUSTED_NOTICE : `${CREDIT_CHARGE_CLOSED_NOTICE} ${CREDITS_EXHAUSTED_NOTICE}`}
       </p>
       {canCharge ? (
         <Button variant="primary" onClick={onCharge}>

@@ -10,6 +10,8 @@ import type { InfoRowItem } from "../../../shared/ui/info-row/InfoRows";
 export const PLAN_CHOICE_TITLE = "계속 풀려면 이용 방법을 골라 주세요";
 export const CREDITS_EXHAUSTED_TITLE = "크레딧이 부족해요";
 export const CREDITS_EXHAUSTED_NOTICE = "이미 푼 문제와 학습 기록은 계속 볼 수 있어요.";
+/** 12D에서 충전이 명시적으로 닫혔을 때(충전하기 없음) 안내 앞에 붙는 문장. 오너 요청 2026-12-22, Figma 미반영(문구 임시). */
+export const CREDIT_CHARGE_CLOSED_NOTICE = "지금은 크레딧을 충전할 수 없어요.";
 export const BASIC_START_LABEL = "Basic으로 시작하기";
 export const CREDIT_CHARGE_LABEL = "충전하기";
 

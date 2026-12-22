@@ -778,5 +778,6 @@ describe("402 결제 유도 팝업의 크레딧 형태(BILL-12A·12D) — 웹 �
     expect(within(dialog).queryByRole("button", { name: "충전하기" })).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Basic으로 시작하기" })).toBeInTheDocument();
     expect(within(dialog).queryByText("남은 크레딧")).toBeNull();
+    expect(dialog).toHaveAccessibleDescription("지금은 크레딧을 충전할 수 없어요. 이미 푼 문제와 학습 기록은 계속 볼 수 있어요.");
   });
 });
