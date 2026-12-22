@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../features/auth/AuthProvider";
 import { CREDIT_RETURN_STORAGE_KEY } from "../features/billing/credits/creditChargeReturn";
 import { ApiError } from "../shared/api/ApiError";
+import type { SolveStreamEvent } from "../shared/api/solveProblem";
 import { supabase } from "../shared/lib/supabase/client";
 import { createFakeSession, type AuthStateListener } from "../test/supabaseTestUtils";
 import { routeConfig } from "./routes";
@@ -44,6 +45,10 @@ vi.mock("../shared/api/problemHistory", () => ({
 }));
 
 vi.mock("../shared/api/billingStatus", () => ({ fetchBillingStatus: vi.fn() }));
+vi.mock("../shared/api/recognizeProblem", () => ({ recognizeProblem: vi.fn() }));
+vi.mock("../shared/api/solveProblem", () => ({ solveProblemStream: vi.fn() }));
+vi.mock("../shared/api/suggestedQuestions", () => ({ getSuggestedQuestions: vi.fn().mockResolvedValue({ questions: [] }) }));
+vi.mock("../shared/api/chatMessage", () => ({ sendChatMessage: vi.fn() }));
 
 vi.mock("../shared/api/billingCheckout", () => ({
   fetchCheckoutPreview: vi.fn(),
@@ -106,6 +111,8 @@ const { fetchBillingStatus } = await import("../shared/api/billingStatus");
 const billing = await import("../shared/api/billingCheckout");
 const credits = await import("../shared/api/billingCredits");
 const { loadTossPayments } = await import("../features/billing/tossSdk");
+const { recognizeProblem } = await import("../shared/api/recognizeProblem");
+const { solveProblemStream } = await import("../shared/api/solveProblem");
 
 const ORDER_ID = `cr_${"a".repeat(32)}`;
 const SUCCESS_URL = `/billing/credits/success?paymentKey=pk_test_1&orderId=${ORDER_ID}&amount=30000`;
@@ -620,5 +627,156 @@ describe("크레딧 사용 내역(11B 임시 틀)", () => {
     startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
     renderApp(["/billing/credits/history"]);
     expect(await screen.findByText("크레딧 내역이 없어요")).toBeInTheDocument();
+  });
+});
+
+describe("402 결제 유도 팝업의 크레딧 형태(BILL-12A·12D) — 웹 통합", () => {
+  const EXPIRED_MESSAGE = "무료 체험이 종료되었어요. Basic으로 학습을 이어가세요.";
+  const PLAN_CHOICE_TITLE = "계속 풀려면 이용 방법을 골라 주세요";
+  const EXHAUSTED_TITLE = "크레딧이 부족해요";
+  const RECOGNIZED = { problemId: "problem-1", recognizedText: "x+1=2", recognizedLatex: null, createdAt: "2026-12-30T00:00:00.000Z" };
+  const LOW_BALANCE: CreditCheckoutPreviewOpen = {
+    ...CREDIT_PREVIEW,
+    balance: { balance: 5, paidBalance: 5, bonusBalance: 0, problems: 0 },
+  };
+
+  const trialEnded = () => new ApiError("subscription_required", EXPIRED_MESSAGE, 402, { reason: "trial_ended" });
+  const creditsExhausted = () => new ApiError("subscription_required", "크레딧이 부족해요.", 402, { reason: "credits_exhausted" });
+
+  beforeEach(() => {
+    vi.mocked(recognizeProblem).mockReset();
+    vi.mocked(solveProblemStream).mockReset();
+    startWith(createFakeSession({ user_metadata: { nickname: "새싹", grade: "M2" } }));
+    const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), translate: vi.fn(), drawImage: vi.fn(), fill: vi.fn(), fillStyle: "", globalCompositeOperation: "source-over" };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ctx as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function toBlob(this: HTMLCanvasElement, callback: BlobCallback) {
+      callback(new Blob(["x"], { type: "image/jpeg" }));
+    });
+    vi.stubGlobal("ResizeObserver", class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function writeProblem(container: HTMLElement): Promise<void> {
+    const canvas = await waitFor(() => {
+      const found = container.querySelector("canvas");
+      if (!found) throw new Error("canvas");
+      return found;
+    });
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: "pen", clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: "pen", clientX: 30, clientY: 40, pressure: 0.5, buttons: 1 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: "pen", clientX: 30, clientY: 40 });
+  }
+
+  // 스트림을 열기 전 응답 오류(`!response.ok` → ApiError)로 끝나는 solve.
+  async function* failsBeforeOpen(error: Error): AsyncGenerator<SolveStreamEvent> {
+    await Promise.resolve();
+    throw error;
+  }
+
+  async function reachLandscapeSolve402(error: Error) {
+    vi.mocked(recognizeProblem).mockResolvedValue(RECOGNIZED);
+    vi.mocked(solveProblemStream).mockImplementation(() => failsBeforeOpen(error));
+    const view = renderApp(["/solve/pencilcanvas"]);
+    await writeProblem(view.container);
+    fireEvent.click(screen.getByRole("button", { name: "문제 인식하기" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "아직 못 풀겠어요" })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: "아직 못 풀겠어요" }));
+    return view;
+  }
+
+  it("(a) pencilcanvas 인식 402 → 12A → 충전하기 → 12B('문제 풀기') → 토스 → 12C '문제 풀기로' → 새 입력(필기·사진 없음, D-C4)", async () => {
+    vi.mocked(recognizeProblem).mockRejectedValue(trialEnded());
+    vi.mocked(credits.confirmCreditCheckout).mockResolvedValue(SUCCEEDED);
+    const { router, container } = renderApp(["/solve/pencilcanvas"]);
+    await writeProblem(container);
+    // 필기가 있으면 "문제 인식하기"가 활성 — 돌아온 뒤 비활성이면 필기가 비워진 것이다.
+    expect(screen.getByRole("button", { name: "문제 인식하기" })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "문제 인식하기" }));
+
+    const dialog = await screen.findByRole("dialog", { name: PLAN_CHOICE_TITLE });
+    expect(within(dialog).getByRole("region", { name: "Basic 월정액" })).toHaveTextContent("월 27,000원");
+    const creditCard = within(dialog).getByRole("region", { name: "크레딧 충전" });
+    expect(creditCard).toHaveTextContent("10,000원부터");
+    expect(creditCard).toHaveTextContent("문제 1개 = 10크레딧(1,000원) · 결제일부터 1년 이용");
+    expect(screen.queryByText("문제를 인식하지 못했습니다")).toBeNull();
+
+    fireEvent.click(within(creditCard).getByRole("button", { name: "충전하기" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "크레딧 충전" })).toBeInTheDocument();
+    expect(`${router.state.location.pathname}${router.state.location.search}`).toBe("/billing/credits?returnTo=/solve/pencilcanvas");
+    expect(within(screen.getByRole("banner")).getByRole("link", { name: "문제 풀기" })).toHaveAttribute("href", "/solve/pencilcanvas");
+
+    fireEvent.click(screen.getByRole("radio", { name: "32문제 30,000원 · 300크레딧 + 보너스 20크레딧" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 충전 조건을 확인했습니다" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관·환불정책에 동의합니다 (v1.2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "동의하고 결제하기" }));
+    await waitFor(() => expect(requestPayment).toHaveBeenCalledTimes(1));
+    const stored = JSON.parse(window.sessionStorage.getItem(CREDIT_RETURN_STORAGE_KEY) ?? "{}") as Record<string, { returnTo: string }>;
+    expect(stored[ORDER_ID]?.returnTo).toBe("/solve/pencilcanvas");
+
+    // 토스가 successUrl로 돌려보낸다(같은 앱 인스턴스 — 문제 입력 Provider가 이미 언마운트됐는지 확인한다).
+    await act(async () => {
+      await router.navigate(SUCCESS_URL);
+    });
+    const done = await screen.findByRole("dialog", { name: "크레딧을 충전했어요" });
+    fireEvent.click(within(done).getByRole("button", { name: "문제 풀기로" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/solve/pencilcanvas"));
+
+    // 새 입력: 필기 0획이라 "문제 인식하기"가 비활성, 결제 유도 팝업·사진 없음.
+    expect(await screen.findByRole("button", { name: "문제 인식하기" })).toBeDisabled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(container.querySelector("img[src^='blob:']")).toBeNull();
+    expect(recognizeProblem).toHaveBeenCalledTimes(1);
+  });
+
+  it("(b) landscape solve 402 credits_exhausted → 12D(5크레딧·10크레딧) → Basic으로 시작하기 → /billing/subscribe", async () => {
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue(LOW_BALANCE);
+    const { router } = await reachLandscapeSolve402(creditsExhausted());
+
+    const dialog = await screen.findByRole("dialog", { name: EXHAUSTED_TITLE });
+    expect(router.state.location.pathname).toBe("/solve/landscape");
+    expect(dialog).toHaveAccessibleDescription("이미 푼 문제와 학습 기록은 계속 볼 수 있어요.");
+    expect(within(dialog).getByText("남은 크레딧").nextElementSibling).toHaveTextContent("5크레딧");
+    expect(within(dialog).getByText("문제 1개").nextElementSibling).toHaveTextContent("10크레딧");
+    expect(within(dialog).getByRole("button", { name: "충전하기" })).toBeInTheDocument();
+    expect(screen.queryByText("풀이를 만들지 못했습니다")).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Basic으로 시작하기" }));
+    expect(await screen.findByRole("heading", { level: 3, name: "Basic 구독 신청" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/billing/subscribe");
+  });
+
+  it("(c) 크레딧 꺼짐(available:false) → 기존 BILL-2 그대로, 크레딧 문구 없음", async () => {
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue({ available: false });
+    vi.mocked(recognizeProblem).mockRejectedValue(trialEnded());
+    const { container } = renderApp(["/solve/pencilcanvas"]);
+    await writeProblem(container);
+    fireEvent.click(screen.getByRole("button", { name: "문제 인식하기" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Basic 구독이 필요해요" });
+    expect(dialog).toHaveAccessibleDescription("Basic으로 학습을 이어가세요.");
+    expect(within(dialog).getByText("플랜").nextElementSibling).toHaveTextContent("Basic");
+    expect(within(dialog).getByRole("button", { name: "월 27,000원으로 시작하기" })).toBeInTheDocument();
+    expect(within(dialog).queryByText(/크레딧/)).toBeNull();
+    expect(screen.queryByRole("dialog", { name: PLAN_CHOICE_TITLE })).toBeNull();
+    expect(screen.queryByRole("button", { name: "충전하기" })).toBeNull();
+  });
+
+  it("(d) credits_exhausted + 크레딧 미리보기 available:false → 12D에 충전하기 없음(Basic만)", async () => {
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue({ available: false });
+    await reachLandscapeSolve402(creditsExhausted());
+
+    const dialog = await screen.findByRole("dialog", { name: EXHAUSTED_TITLE });
+    expect(within(dialog).queryByRole("button", { name: "충전하기" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Basic으로 시작하기" })).toBeInTheDocument();
+    expect(within(dialog).queryByText("남은 크레딧")).toBeNull();
   });
 });

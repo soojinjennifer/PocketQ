@@ -19,6 +19,11 @@ vi.mock("../../../features/problem-input/preparePhotoForUpload", () => ({
   preparePhotoForUpload: (file: File) => mockPreparePhoto(file),
 }));
 
+// 402 결제 유도 팝업은 크레딧 미리보기도 함께 부른다(BILL-12A·12D) — 크레딧 스위치 꺼짐으로 즉시 응답해 기존 BILL-2 형태를 유지한다.
+vi.mock("../../../shared/api/billingCredits", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../shared/api/billingCredits")>()),
+  fetchCreditCheckoutPreview: () => Promise.resolve({ available: false }),
+}));
 // 402 결제 유도 팝업(`SubscriptionRequiredModal`)이 부르는 결제 미리보기 — 결제 닫힘으로 즉시 응답해 3초 대기 없이
 // CTA 없는 닫힘 형태로 곧바로 뜨게 한다(이 파일의 다른 테스트는 팝업을 띄우지 않으므로 영향 없음).
 vi.mock("../../../shared/api/billingCheckout", async (importOriginal) => ({

@@ -27,9 +27,12 @@ const OPEN_PREVIEW = {
   otherProvider: null,
 } satisfies CheckoutPreviewOpen;
 
-/** C4 범위 밖 진입점(12A·12D Figma 대기): 402 결제 유도 팝업은 크레딧을 조회하지도 보여 주지도 않는다. */
-describe("402 결제 유도 팝업 — 크레딧 진입점 없음", () => {
-  it("크레딧 미리보기를 부르지 않고, 크레딧 문구·충전 링크가 없다", async () => {
+/**
+ * 402 결제 유도 팝업은 크레딧 미리보기를 늘 함께 부른다(BILL-12A·12D, 2026-12-22). 크레딧 스위치가 꺼져 있으면(`available: false`)
+ * 기존 BILL-2 그대로 — 크레딧 문구·충전 버튼·링크가 없다.
+ */
+describe("402 결제 유도 팝업 — 크레딧 꺼짐이면 크레딧 진입점 없음", () => {
+  it("크레딧 미리보기는 부르지만 available:false면 크레딧 문구·충전 버튼·링크가 없다", async () => {
     vi.mocked(fetchCheckoutPreview).mockResolvedValue(OPEN_PREVIEW);
     vi.mocked(fetchCreditCheckoutPreview).mockResolvedValue({ available: false });
     render(
@@ -40,6 +43,8 @@ describe("402 결제 유도 팝업 — 크레딧 진입점 없음", () => {
     expect(await screen.findByRole("button", { name: "월 27,000원으로 시작하기" })).toBeInTheDocument();
     expect(screen.queryByText(/크레딧/)).not.toBeInTheDocument();
     expect(document.querySelector('a[href^="/billing/credits"]')).toBeNull();
-    expect(fetchCreditCheckoutPreview).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "충전하기" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Basic 구독이 필요해요" })).toBeInTheDocument();
+    expect(fetchCreditCheckoutPreview).toHaveBeenCalledTimes(1);
   });
 });

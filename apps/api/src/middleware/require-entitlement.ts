@@ -8,7 +8,8 @@ import { getRequestUser } from "../shared/lib/request-user";
  * AI를 호출하는 라우트의 이용 권한 게이트(L1_BILLING §3.4). `authenticate` 바로 뒤, 업로드·검증·SSE 헤더보다 앞에 둔다 —
  * SSE 라우트(solve·resume)도 스트림을 열기 전에 JSON 402를 돌려준다.
  *
- * - 권한 없음(expired) → 402 `subscription_required`. message는 사유별 문구, `details: { reason }`(V-5 — 웹은 분기하지 않는다)
+ * - 권한 없음(expired) → 402 `subscription_required`. message는 사유별 문구, `details: { reason }`(V-5 — 웹은 `reason === "credits_exhausted"`
+ *   일 때만 분기해 크레딧 부족 팝업 BILL-12D를 띄우고, 그 밖의 사유는 같은 결제 유도 팝업이다(2026-12-22))
  * - 판정 조회 실패(DB 일시 오류, 체험 시각을 알 수 없음 등) → **허용** + console.error(오너 결정 O2)
  * - 선불 크레딧(C1): credit 판정이면 요청에 크레딧 모드를 붙이고 통과한다(차감은 핸들러가 문제를 확인한 뒤 한다).
  *   `perProblem`이 true인 라우트(문제 단위: 줄 인식·진단·풀이·이어풀기·질문·추천 질문)는 크레딧 부족(credits_exhausted)이어도

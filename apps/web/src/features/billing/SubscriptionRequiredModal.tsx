@@ -1,15 +1,19 @@
 import { useEffect, useId, useState } from "react";
 import { useNavigate } from "react-router";
-import type { CheckoutPreviewOpen } from "shared-types";
 import { formatWon } from "../../shared/lib/format/billingFormat";
 import { Button } from "../../shared/ui/button/Button";
 import { InfoRows } from "../../shared/ui/info-row/InfoRows";
 import { FOOTNOTE } from "../../shared/ui/page-shell/layoutStyles";
 import { PanelDialog } from "../../shared/ui/panel-dialog/PanelDialog";
 import { AgeDeclarationDialog } from "./AgeDeclarationDialog";
+import { CreditsExhaustedDialog } from "./CreditsExhaustedDialog";
+import { PlanChoiceDialog } from "./PlanChoiceDialog";
+import { creditChargePath } from "./credits/creditChargeReturn";
+import { useCreditCheckoutPreview } from "./credits/useCreditCheckoutPreview";
+import { derivePaywallView, type PaywallView } from "./derivePaywallView";
 import { useCheckoutPreview } from "./useCheckoutPreview";
 
-/** 결제 미리보기를 기다리는 최대 시간(N-4). 넘으면 CTA 없는 닫힘 형태로 띄운다. */
+/** 결제·크레딧 미리보기를 기다리는 최대 시간(N-4). 넘으면 그때까지 모르는 쪽은 닫힘·모름으로 보고 띄운다. */
 export const SUBSCRIPTION_PREVIEW_WAIT_MS = 3000;
 
 const SUBTITLE = "Basic으로 학습을 이어가세요.";
@@ -18,66 +22,55 @@ const FOOTER_NOTICE =
 /** 만 19세 미만 결제 불가(보호자 본인확인 전) 때 하단 안내에 덧붙이는 이유 — 구독 신청 화면 안내(`SubscribeStatusNotice` minorUnavailable)와 같은 뜻. */
 const MINOR_UNAVAILABLE_NOTICE = "만 19세 미만은 보호자 본인확인 절차가 준비되면 보호자 동의를 받아 결제할 수 있어요.";
 
-/** 한 번 정해진 형태는 바꾸지 않는다 — 3초 뒤 늦게 도착한 미리보기로 카드가 갑자기 커지지 않게 한다. */
-type SettledView =
-  | {
-      kind: "open";
-      plan: CheckoutPreviewOpen["plan"];
-      /** 연령 미신고(`blocker === "age_declaration_required"`)면 CTA가 이동 대신 연령 확인 팝업을 연다. */
-      needsAge: boolean;
-    }
-  | { kind: "closed"; minorUnavailable: boolean };
-
 type ModalStep = "paywall" | "age";
 
 interface SubscriptionRequiredModalProps {
   /** X(닫기)·Escape. 호출 측이 해당 요청의 오류 상태를 정리한다. */
   onDismiss: () => void;
+  /** 402 `details.reason === "credits_exhausted"`(크레딧 부족) — 크레딧 부족 팝업(BILL-12D)으로 띄운다. 기본 false. */
+  creditsExhausted?: boolean;
 }
 
+/** 크레딧 충전(12B)에서 돌아올 곳. 가로 풀이 화면에서 와도 새 문제 입력(`/solve/pencilcanvas`)으로 돌아온다. */
+const CREDIT_CHARGE_PATH = creditChargePath("/solve/pencilcanvas");
+
 /**
- * 풀이 화면 AI 요청이 402(`subscription_required`)로 막혔을 때의 결제 유도 팝업(Figma BILL-2 `501:7693` 카드 `501:7694`,
- * 결제 닫힘 `519:897`). 부제는 Figma 고정 문구다(서버 message 미사용).
+ * 풀이 화면 AI 요청이 402(`subscription_required`)로 막혔을 때의 결제 유도 팝업 컨테이너. 구독 미리보기
+ * (`GET /api/billing/checkout-preview`)와 크레딧 미리보기(`GET /api/billing/credits/checkout-preview`)를 함께 불러
+ * `derivePaywallView`로 형태를 한 번만 정한다(최대 `SUBSCRIPTION_PREVIEW_WAIT_MS` 기다림, 그 뒤 늦게 온 응답으로 바꾸지 않는다).
  *
- * - 결제 열림(`GET /api/billing/checkout-preview`가 `available: true`): InfoRows 3행 + "월 {금액}원으로 시작하기" →
- *   `/billing/subscribe`(오류 상태를 지우지 않고 이동한다 — 지우면 `/solve/landscape` 가드가 먼저 `/camera`로 보낸다).
- *   연령 미신고(`blocker === "age_declaration_required"`)면 이동하지 않고 같은 자리에 연령 확인 팝업(`AgeDeclarationDialog`,
- *   Figma `517:1208`)을 띄운다. 저장 뒤 이동은 그 팝업이 한다. 그 밖의 blocker(보호자·이미 구독 등)는 바로 이동한다.
- * - 결제 닫힘·미리보기 오류·약 3초 안에 응답 없음·만 19세 미만 결제 불가(`guardian_verification_unavailable`):
- *   CTA·InfoRows 없이 X로만 닫는다.
- * - 미리보기를 기다리는 동안(최대 `SUBSCRIPTION_PREVIEW_WAIT_MS`)은 아무것도 그리지 않는다.
+ * - 크레딧 부족(`creditsExhausted`) → `CreditsExhaustedDialog`(BILL-12D `617:1813`/12D-b `617:1837`).
+ * - 그 밖의 이유 + 크레딧 충전 열림 → `PlanChoiceDialog`(BILL-12A `617:1773`/12A-b `617:1795`).
+ * - 그 밖 → 기존 BILL-2(`501:7693` 카드 `501:7694`, 결제 닫힘 `519:897`) DOM 그대로. 부제는 Figma 고정 문구(서버 message 미사용).
+ *   결제 열림: InfoRows 3행 + "월 {금액}원으로 시작하기". 결제 닫힘·미리보기 오류·시간 초과·만 19세 미만 결제 불가
+ *   (`guardian_verification_unavailable`): CTA·InfoRows 없이 X로만 닫는다.
+ *
+ * Basic 시작은 어느 형태든 같다 — `/billing/subscribe`로 이동(오류 상태를 지우지 않는다 — 지우면 `/solve/landscape` 가드가 먼저
+ * `/camera`로 보낸다). 연령 미신고(`blocker === "age_declaration_required"`)면 이동하지 않고 같은 자리에 연령 확인 팝업
+ * (`AgeDeclarationDialog`, Figma `517:1208`)을 띄운다. 충전하기는 `/billing/credits?returnTo=/solve/pencilcanvas`로 이동한다 —
+ * 풀이 화면을 떠나면 문제 입력 Provider가 언마운트돼 돌아왔을 때 새 입력이다(D-C4).
+ * 미리보기를 기다리는 동안은 아무것도 그리지 않는다.
  *
  * 접근성은 `PanelDialog`(dialog·aria-modal·제목 연결, 처음 포커스 X, Escape 닫기, 배경 클릭 무시)를 따른다.
  * 단계가 바뀌면 `key`로 다시 마운트해 포커스를 새 팝업의 X로 옮긴다. 연령 단계의 X·Escape도 `onDismiss`(팝업 전체 닫기)다.
  */
-export function SubscriptionRequiredModal({ onDismiss }: SubscriptionRequiredModalProps) {
+export function SubscriptionRequiredModal({ onDismiss, creditsExhausted = false }: SubscriptionRequiredModalProps) {
   const navigate = useNavigate();
-  const { state } = useCheckoutPreview();
-  const [settled, setSettled] = useState<SettledView | null>(null);
+  const { state: subscription } = useCheckoutPreview();
+  const { state: credit } = useCreditCheckoutPreview();
+  const [settled, setSettled] = useState<PaywallView | null>(null);
+  const [timedOut, setTimedOut] = useState(false);
   const [step, setStep] = useState<ModalStep>("paywall");
   const subtitleId = useId();
 
-  // 미리보기가 기다리는 시간 안에 도착하면 그 결과로 형태를 정한다(렌더 중 state 조정 패턴).
-  if (settled === null && state.kind !== "loading") {
-    setSettled(
-      // 만 19세 미만 결제 불가(보호자 본인확인 전, 2026-12-20)는 결제 닫힘과 같은 CTA 없는 형태 — 신청 화면으로 보내지 않는다.
-      state.kind === "ready" && state.preview.available && state.preview.blocker !== "guardian_verification_unavailable"
-        ? {
-            kind: "open",
-            plan: state.preview.plan,
-            needsAge: state.preview.blocker === "age_declaration_required",
-          }
-        : {
-            kind: "closed",
-            minorUnavailable: state.kind === "ready" && state.preview.available && state.preview.blocker === "guardian_verification_unavailable",
-          },
-    );
+  // 두 미리보기가 모두 도착하거나 기다리는 시간이 지나면 그때의 값으로 형태를 정한다(렌더 중 state 조정 패턴).
+  // 시간이 지나도 `loading`인 쪽은 모르는 값으로 본다.
+  if (settled === null && (timedOut || (subscription.kind !== "loading" && credit.kind !== "loading"))) {
+    setSettled(derivePaywallView({ creditsExhausted, subscription, credit }));
   }
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setSettled((prev) => prev ?? { kind: "closed", minorUnavailable: false });
-    }, SUBSCRIPTION_PREVIEW_WAIT_MS);
+    const timer = window.setTimeout(() => setTimedOut(true), SUBSCRIPTION_PREVIEW_WAIT_MS);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -86,32 +79,64 @@ export function SubscriptionRequiredModal({ onDismiss }: SubscriptionRequiredMod
   if (step === "age") return <AgeDeclarationDialog key="age" onDismiss={onDismiss} />;
 
   const handleStart = () => {
-    if (settled.kind === "open" && settled.needsAge) setStep("age");
+    if (settled.basic?.needsAge) setStep("age");
     else void navigate("/billing/subscribe");
   };
+  const handleCharge = () => {
+    void navigate(CREDIT_CHARGE_PATH);
+  };
 
+  if (settled.kind === "plan-choice") {
+    return (
+      <PlanChoiceDialog
+        key="paywall"
+        basic={settled.basic}
+        credit={settled.credit}
+        onStartBasic={handleStart}
+        onCharge={handleCharge}
+        onDismiss={onDismiss}
+      />
+    );
+  }
+
+  if (settled.kind === "credits-exhausted") {
+    return (
+      <CreditsExhaustedDialog
+        key="paywall"
+        balance={settled.balance}
+        creditsPerProblem={settled.creditsPerProblem}
+        canCharge={settled.canCharge}
+        showBasic={settled.basic !== null}
+        onCharge={handleCharge}
+        onStartBasic={handleStart}
+        onDismiss={onDismiss}
+      />
+    );
+  }
+
+  const basic = settled.basic;
   return (
     <PanelDialog key="paywall" title="Basic 구독이 필요해요" describedBy={subtitleId} onClose={onDismiss}>
       <p id={subtitleId} className="text-label-secondary text-[17px] leading-[22px] break-keep">
         {SUBTITLE}
       </p>
       {/* Figma 501:7694 순서: 부제 → InfoRows → 하단 안내 → CTA(맨 아래). 닫힘(519:898)은 부제 → 하단 안내. */}
-      {settled.kind === "open" ? (
+      {basic ? (
         <InfoRows
           rows={[
-            { label: "플랜", value: settled.plan.name },
-            { label: "요금", value: `월 ${formatWon(settled.plan.amount)}원` },
+            { label: "플랜", value: basic.plan.name },
+            { label: "요금", value: `월 ${formatWon(basic.plan.amount)}원` },
             { label: "결제 방식", value: "매월 자동결제" },
           ]}
         />
       ) : null}
       <p className={`${FOOTNOTE} break-keep`}>{FOOTER_NOTICE}</p>
-      {settled.kind === "closed" && settled.minorUnavailable ? (
+      {settled.minorUnavailable ? (
         <p className={`${FOOTNOTE} break-keep`}>{MINOR_UNAVAILABLE_NOTICE}</p>
       ) : null}
-      {settled.kind === "open" ? (
+      {basic ? (
         <Button variant="primary" onClick={handleStart}>
-          월 {formatWon(settled.plan.amount)}원으로 시작하기
+          월 {formatWon(basic.plan.amount)}원으로 시작하기
         </Button>
       ) : null}
     </PanelDialog>

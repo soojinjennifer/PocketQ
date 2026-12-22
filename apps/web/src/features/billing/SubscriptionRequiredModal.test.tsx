@@ -1,11 +1,13 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
-import type { CheckoutPreviewOpen } from "shared-types";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import type { CheckoutPreviewOpen, CreditCheckoutPreviewOpen, CreditCheckoutPreviewResponse } from "shared-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../shared/api/billingCheckout", () => ({ fetchCheckoutPreview: vi.fn(), postAgeDeclaration: vi.fn() }));
+vi.mock("../../shared/api/billingCredits", () => ({ fetchCreditCheckoutPreview: vi.fn() }));
 
 const { fetchCheckoutPreview, postAgeDeclaration } = await import("../../shared/api/billingCheckout");
+const { fetchCreditCheckoutPreview } = await import("../../shared/api/billingCredits");
 const { SubscriptionRequiredModal, SUBSCRIPTION_PREVIEW_WAIT_MS } = await import("./SubscriptionRequiredModal");
 
 const OPEN_PREVIEW = {
@@ -25,14 +27,42 @@ const OPEN_PREVIEW = {
   otherProvider: null,
 } satisfies CheckoutPreviewOpen;
 
-const CTA = "월 27,000원으로 시작하기";
+const CREDIT_PREVIEW: CreditCheckoutPreviewOpen = {
+  available: true,
+  blocker: null,
+  ageDeclaration: "adult_19_plus",
+  balance: { balance: 5, paidBalance: 5, bonusBalance: 0, problems: 0 },
+  creditsPerProblem: 10,
+  wonPerCredit: 100,
+  packs: [{ id: "credit_10000", name: "충전권 10,000원", amount: 10000, credits: 100, bonusCredits: 0, totalCredits: 100, problems: 10 }],
+  notices: [],
+  creditRefundNotice: "환불",
+  refundPolicyUrl: "/terms",
+  noChargeNotice: null,
+  termsVersion: "t",
+  refundPolicyVersion: "r",
+  pricingVersion: "p",
+};
 
-function renderModal(onDismiss = vi.fn()) {
+const CTA = "월 27,000원으로 시작하기";
+const PLAN_CHOICE_TITLE = "계속 풀려면 이용 방법을 골라 주세요";
+const EXHAUSTED_TITLE = "크레딧이 부족해요";
+
+function CreditChargeProbe() {
+  const location = useLocation();
+  return <p>충전 화면 {`${location.pathname}${location.search}`}</p>;
+}
+
+function renderModal(onDismiss = vi.fn(), { creditsExhausted = false }: { creditsExhausted?: boolean } = {}) {
   render(
     <MemoryRouter initialEntries={["/solve/pencilcanvas"]}>
       <Routes>
-        <Route path="/solve/pencilcanvas" element={<SubscriptionRequiredModal onDismiss={onDismiss} />} />
+        <Route
+          path="/solve/pencilcanvas"
+          element={<SubscriptionRequiredModal onDismiss={onDismiss} creditsExhausted={creditsExhausted} />}
+        />
         <Route path="/billing/subscribe" element={<p>구독 신청 화면</p>} />
+        <Route path="/billing/credits" element={<CreditChargeProbe />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -44,6 +74,9 @@ const AGE_TITLE = "구독을 시작하기 전에 나이를 확인할게요";
 beforeEach(() => {
   vi.mocked(fetchCheckoutPreview).mockReset();
   vi.mocked(postAgeDeclaration).mockReset();
+  vi.mocked(fetchCreditCheckoutPreview).mockReset();
+  // 기존 BILL-2 테스트는 크레딧 스위치 꺼짐(`available: false`) 기준이다.
+  vi.mocked(fetchCreditCheckoutPreview).mockResolvedValue({ available: false });
 });
 
 afterEach(() => {
@@ -208,6 +241,125 @@ describe("SubscriptionRequiredModal", () => {
       expect(await screen.findByText("구독 신청 화면")).toBeInTheDocument();
       expect(screen.queryByRole("dialog", { name: AGE_TITLE })).toBeNull();
       expect(postAgeDeclaration).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("크레딧 형태(BILL-12A·12D)", () => {
+    it("크레딧 충전 열림 + 무료 이용 종료 → 12A: 충전하기는 /billing/credits?returnTo=/solve/pencilcanvas, onDismiss 없음", async () => {
+      vi.mocked(fetchCheckoutPreview).mockResolvedValue(OPEN_PREVIEW);
+      vi.mocked(fetchCreditCheckoutPreview).mockResolvedValue(CREDIT_PREVIEW);
+      const onDismiss = renderModal();
+
+      await screen.findByRole("dialog", { name: PLAN_CHOICE_TITLE });
+      expect(screen.queryByRole("dialog", { name: "Basic 구독이 필요해요" })).toBeNull();
+      expect(screen.getByRole("button", { name: "닫기" })).toHaveFocus();
+      fireEvent.click(screen.getByRole("button", { name: "충전하기" }));
+      expect(await screen.findByText("충전 화면 /billing/credits?returnTo=/solve/pencilcanvas")).toBeInTheDocument();
+      expect(onDismiss).not.toHaveBeenCalled();
+    });
+
+    it("12A Basic → /billing/subscribe, 연령 미신고면 연령 단계", async () => {
+      vi.mocked(fetchCheckoutPreview).mockResolvedValue({ ...OPEN_PREVIEW, blocker: "age_declaration_required", ageDeclaration: null });
+      vi.mocked(fetchCreditCheckoutPreview).mockResolvedValue(CREDIT_PREVIEW);
+      renderModal();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Basic으로 시작하기" }));
+      expect(screen.getByRole("dialog", { name: AGE_TITLE })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "닫기" })).toHaveFocus();
+    });
+
+    it("12A-b: Basic 닫힘이면 크레딧 카드만", async () => {
+      vi.mocked(fetchCheckoutPreview).mockResolvedValue({ available: false });
+      vi.mocked(fetchCreditCheckoutPreview).mockResolvedValue(CREDIT_PREVIEW);
+      renderModal();
+
+      await screen.findByRole("dialog", { name: PLAN_CHOICE_TITLE });
+      expect(screen.queryByRole("button", { name: "Basic으로 시작하기" })).toBeNull();
+      expect(screen.getByRole("button", { name: "충전하기" })).toBeInTheDocument();
+    });
+
+    it("크레딧 부족 → 12D(서버 잔액·문제당 크레딧), Basic → /billing/subscribe", async () => {
+      vi.mocked(fetchCheckoutPreview).mockResolvedValue(OPEN_PREVIEW);
+      vi.mocked(fetchCreditCheckoutPreview).mockResolvedValue(CREDIT_PREVIEW);
+      renderModal(vi.fn(), { creditsExhausted: true });
+
+      const dialog = await screen.findByRole("dialog", { name: EXHAUSTED_TITLE });
+      expect(dialog).toHaveAccessibleDescription("이미 푼 문제와 학습 기록은 계속 볼 수 있어요.");
+      expect(screen.getByText("남은 크레딧").nextElementSibling).toHaveTextContent("5크레딧");
+      expect(screen.getByText("문제 1개").nextElementSibling).toHaveTextContent("10크레딧");
+      expect(screen.getByRole("button", { name: "충전하기" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Basic으로 시작하기" }));
+      expect(await screen.findByText("구독 신청 화면")).toBeInTheDocument();
+    });
+
+    it("크레딧 부족 + 크레딧 미리보기 오류: 충전하기는 남고(12B가 다시 확인) 잔액 행은 없다", async () => {
+      vi.mocked(fetchCheckoutPreview).mockResolvedValue({ available: false });
+      vi.mocked(fetchCreditCheckoutPreview).mockRejectedValue(new Error("boom"));
+      renderModal(vi.fn(), { creditsExhausted: true });
+
+      await screen.findByRole("dialog", { name: EXHAUSTED_TITLE });
+      expect(screen.queryByText("남은 크레딧")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "충전하기" }));
+      expect(await screen.findByText("충전 화면 /billing/credits?returnTo=/solve/pencilcanvas")).toBeInTheDocument();
+    });
+
+    it("크레딧 부족 + 크레딧 명시적 닫힘 + Basic 닫힘: X만", async () => {
+      vi.mocked(fetchCheckoutPreview).mockResolvedValue({ available: false });
+      vi.mocked(fetchCreditCheckoutPreview).mockResolvedValue({ available: false });
+      renderModal(vi.fn(), { creditsExhausted: true });
+
+      await screen.findByRole("dialog", { name: EXHAUSTED_TITLE });
+      expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["닫기"]);
+    });
+
+    it("두 미리보기를 모두 기다린다 — 구독만 먼저 와도 그리지 않고, 크레딧이 오면 12A로 한 번 정한다", async () => {
+      vi.mocked(fetchCheckoutPreview).mockResolvedValue(OPEN_PREVIEW);
+      let resolveCredit: (value: CreditCheckoutPreviewResponse) => void = () => {};
+      vi.mocked(fetchCreditCheckoutPreview).mockReturnValue(
+        new Promise<CreditCheckoutPreviewResponse>((resolve) => {
+          resolveCredit = resolve;
+        }),
+      );
+      renderModal();
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      await act(async () => {
+        resolveCredit(CREDIT_PREVIEW);
+        await Promise.resolve();
+      });
+      expect(await screen.findByRole("dialog", { name: PLAN_CHOICE_TITLE })).toBeInTheDocument();
+    });
+
+    it("크레딧 미리보기가 3초 안에 안 오면 BILL-2로 정하고, 늦게 온 크레딧 응답으로 바뀌지 않는다", async () => {
+      vi.useFakeTimers();
+      vi.mocked(fetchCheckoutPreview).mockResolvedValue(OPEN_PREVIEW);
+      let resolveCredit: (value: CreditCheckoutPreviewResponse) => void = () => {};
+      vi.mocked(fetchCreditCheckoutPreview).mockReturnValue(
+        new Promise<CreditCheckoutPreviewResponse>((resolve) => {
+          resolveCredit = resolve;
+        }),
+      );
+      renderModal();
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(SUBSCRIPTION_PREVIEW_WAIT_MS);
+      });
+      expect(screen.getByRole("dialog", { name: "Basic 구독이 필요해요" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: CTA })).toBeInTheDocument();
+
+      await act(async () => {
+        resolveCredit(CREDIT_PREVIEW);
+        await Promise.resolve();
+      });
+      expect(screen.getByRole("dialog", { name: "Basic 구독이 필요해요" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: PLAN_CHOICE_TITLE })).toBeNull();
     });
   });
 });

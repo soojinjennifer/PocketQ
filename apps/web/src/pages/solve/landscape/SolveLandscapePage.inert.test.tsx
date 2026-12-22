@@ -12,6 +12,11 @@ import { SolveLandscapePage } from "./SolveLandscapePage";
 
 // N-5: 결과 화면(landscape) 모달 L1~L5가 열린 동안 배경(헤더·캔버스·결과 패널·ActionBar)이 `inert`인지 구조로 검증한다.
 
+// 402 결제 유도 팝업은 크레딧 미리보기도 함께 부른다(BILL-12A·12D) — 크레딧 스위치 꺼짐으로 즉시 응답해 기존 BILL-2 형태를 유지한다.
+vi.mock("../../../shared/api/billingCredits", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../shared/api/billingCredits")>()),
+  fetchCreditCheckoutPreview: () => Promise.resolve({ available: false }),
+}));
 vi.mock("../../../shared/api/billingCheckout", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../shared/api/billingCheckout")>()),
   fetchCheckoutPreview: () => Promise.resolve({ available: false }),

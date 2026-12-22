@@ -38,6 +38,11 @@ vi.mock("../shared/api/problemHistory", () => ({
   bulkDeleteProblemHistory: vi.fn(),
 }));
 vi.mock("../shared/api/billingStatus", () => ({ fetchBillingStatus: vi.fn() }));
+// 402 결제 유도 팝업은 크레딧 미리보기도 함께 부른다(BILL-12A·12D) — 크레딧 스위치 꺼짐으로 즉시 응답해 기존 BILL-2 형태를 유지한다.
+vi.mock("../shared/api/billingCredits", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../shared/api/billingCredits")>()),
+  fetchCreditCheckoutPreview: () => Promise.resolve({ available: false }),
+}));
 vi.mock("../shared/api/billingCheckout", () => ({
   fetchCheckoutPreview: vi.fn(),
   postAgeDeclaration: vi.fn(),

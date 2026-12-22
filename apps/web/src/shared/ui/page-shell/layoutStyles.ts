@@ -29,6 +29,9 @@ export const FOOTNOTE_SIZE = "text-[13px] leading-[18px]";
 /** Footnote Semibold secondary(13/18 590) — 입력칸 라벨·라디오 그룹 이름·설정 섹션 제목. */
 export const FOOTNOTE_LABEL = `text-label-secondary ${FOOTNOTE_SIZE} font-[590]`;
 
+/** Title 2(22/28 Bold) primary — 팝업 제목(`PanelDialog` `<h2>`)·요금제 선택 카드 가격(BILL-12A `617:1773`). */
+export const TITLE2 = "text-label-primary text-[22px] leading-[28px] font-bold";
+
 /** Headline(17/22 590) primary — 카드 안 소제목·플랜 이름. */
 export const HEADLINE = "text-label-primary text-[17px] leading-[22px] font-[590]";
 

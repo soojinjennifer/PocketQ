@@ -32,6 +32,7 @@ import { useHasSolveWorkInProgress } from "../../../features/problem-input/useHa
 import { useProblemInput } from "../../../features/problem-input/useProblemInput";
 import { ActionBar } from "../../../features/solve-session/ActionBar";
 import { SolveHeader } from "../../../features/solve-session/SolveHeader";
+import { isPaywallErrorKind } from "../../../shared/api/aiErrorKind";
 import { useBodyClass } from "../../../shared/lib/dom/useBodyClass";
 import { deriveHighlightRegion } from "../../../shared/lib/solve/deriveHighlightRegion";
 import { deriveWorkLineJudgments } from "../../../shared/lib/solve/deriveWorkLineJudgments";
@@ -244,9 +245,10 @@ export function SolveLandscapePage() {
       : isChatConsentError
         ? dismissChatError
         : null;
-  const isSubmitSubscriptionError = hasError && submitErrorKind === "subscription_required";
-  const isResumeSubscriptionError = resumeStatus === "error" && resumeErrorKind === "subscription_required";
-  const isChatSubscriptionError = chatStatus === "error" && chatErrorKind === "subscription_required";
+  // 402는 `subscription_required`·`credits_exhausted`(크레딧 부족, BILL-12D) 둘 다 결제 유도 팝업이다(`isPaywallErrorKind`).
+  const isSubmitSubscriptionError = hasError && isPaywallErrorKind(submitErrorKind);
+  const isResumeSubscriptionError = resumeStatus === "error" && isPaywallErrorKind(resumeErrorKind);
+  const isChatSubscriptionError = chatStatus === "error" && isPaywallErrorKind(chatErrorKind);
   const dismissSubscriptionError = dismissConsentError
     ? null
     : isSubmitSubscriptionError
@@ -256,6 +258,13 @@ export function SolveLandscapePage() {
         : isChatSubscriptionError
           ? dismissChatError
           : null;
+  const subscriptionErrorKind = isSubmitSubscriptionError
+    ? submitErrorKind
+    : isResumeSubscriptionError
+      ? resumeErrorKind
+      : isChatSubscriptionError
+        ? chatErrorKind
+        : null;
   const isSubmitPopupError = isSubmitConsentError || isSubmitSubscriptionError;
   const isResumePopupError = isResumeConsentError || isResumeSubscriptionError;
   const chatInlineErrorMessage = isChatSubscriptionError || isChatConsentError ? null : chatErrorMessage;
@@ -313,7 +322,12 @@ export function SolveLandscapePage() {
     <>
       {dismissConsentError ? <OverseasConsentRequiredModal onDismiss={dismissConsentError} /> : null}
 
-      {dismissSubscriptionError ? <SubscriptionRequiredModal onDismiss={dismissSubscriptionError} /> : null}
+      {dismissSubscriptionError ? (
+        <SubscriptionRequiredModal
+          onDismiss={dismissSubscriptionError}
+          creditsExhausted={subscriptionErrorKind === "credits_exhausted"}
+        />
+      ) : null}
 
       {hasError && !isSubmitPopupError ? (
         <Modal

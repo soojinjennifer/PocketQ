@@ -630,7 +630,10 @@ export interface BillingStatusResponse {
   /** 권한을 주는 구독(basic_active일 때). 없으면 null. */
   subscription: { provider: BillingProvider; status: SubscriptionStatus; currentPeriodEnd: string } | null;
   serverNow: string;
-  /** expired일 때 이유(V-5, 선택). 웹은 분기하지 않는다 — 문구는 `notice.message`. expired가 아니면 생략한다. */
+  /**
+   * expired일 때 이유(V-5, 선택). 웹은 이 값으로 분기하지 않는다 — 문구는 `notice.message`. expired가 아니면 생략한다.
+   * (2026-12-22) 같은 이유가 실리는 402 `details.reason`은 웹이 `credits_exhausted`일 때만 분기한다(크레딧 부족 팝업 BILL-12D).
+   */
   expiredReason?: BillingExpiredReason;
   /**
    * 웹에서 구독 신청(토스 결제)을 열 수 있는지(결제 Phase 2, Q-O1). false면 구독 신청 CTA·설정의 구독 신청 행을 그리지 않는다.

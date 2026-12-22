@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { PanelCard } from "../card/PanelCard";
 import { FOCUS_RING } from "../focus/focusRing";
 import { useModalPresence } from "../modal-scope/modalPresence";
-import { FLOW_CARD } from "../page-shell/layoutStyles";
+import { FLOW_CARD, TITLE2 } from "../page-shell/layoutStyles";
 
 interface PanelDialogProps {
   /** 머리 행의 `<h2>` 제목 — 대화상자 이름(`aria-labelledby`)이 된다. */
@@ -112,7 +112,7 @@ export function PanelDialog({
           </div>
         ) : null}
         <div className="flex items-center gap-2">
-          <h2 id={headingId} className="text-label-primary flex-1 text-[22px] leading-[28px] font-bold break-keep">
+          <h2 id={headingId} className={`${TITLE2} flex-1 break-keep`}>
             {title}
           </h2>
           {closable ? (

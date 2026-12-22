@@ -33,6 +33,7 @@ import { ProblemCard, type ProblemCardData } from "../../../features/solve-sessi
 import { RecognizedChip } from "../../../features/solve-session/RecognizedChip";
 import { RecognizedProblemPopup } from "../../../features/solve-session/RecognizedProblemPopup";
 import { SolveHeader } from "../../../features/solve-session/SolveHeader";
+import { isPaywallErrorKind } from "../../../shared/api/aiErrorKind";
 import { useBodyClass } from "../../../shared/lib/dom/useBodyClass";
 import { Modal } from "../../../shared/ui/modal/Modal";
 import { ModalScope } from "../../../shared/ui/modal-scope/ModalScope";
@@ -359,8 +360,8 @@ export function SolvePencilcanvasPage() {
     />
   ) : isRecognizeError && recognizeErrorKind === "overseas_consent_required" ? (
     <OverseasConsentRequiredModal onDismiss={resetSubmission} />
-  ) : isRecognizeError && recognizeErrorKind === "subscription_required" ? (
-    <SubscriptionRequiredModal onDismiss={resetSubmission} />
+  ) : isRecognizeError && isPaywallErrorKind(recognizeErrorKind) ? (
+    <SubscriptionRequiredModal onDismiss={resetSubmission} creditsExhausted={recognizeErrorKind === "credits_exhausted"} />
   ) : isRecognizeError ? (
     <Modal
       icon="error"
@@ -382,8 +383,8 @@ export function SolvePencilcanvasPage() {
     />
   ) : isWorkError && workErrorKind === "overseas_consent_required" ? (
     <OverseasConsentRequiredModal onDismiss={handleDismissWorkError} />
-  ) : isWorkError && workErrorKind === "subscription_required" ? (
-    <SubscriptionRequiredModal onDismiss={handleDismissWorkError} />
+  ) : isWorkError && isPaywallErrorKind(workErrorKind) ? (
+    <SubscriptionRequiredModal onDismiss={handleDismissWorkError} creditsExhausted={workErrorKind === "credits_exhausted"} />
   ) : isWorkError ? (
     <Modal
       icon="error"
