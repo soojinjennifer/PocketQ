@@ -117,7 +117,7 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 1. **코드 병합·웹 배포:** `main`에 병합하면 `pocketq-web`이 자동 배포된다(대시보드에서 Auto-Deploy를 켠 경우). 위 표의 off 행에 적은 화면 변경이 바로 적용된다.
 2. **SQL 적용(오너):** Supabase SQL Editor에서 `supabase/migrations/20270210000000_diagnoses.sql`을 실행한다. 새 테이블만 만들며 기존 테이블은 바꾸지 않는다.
 3. **API 배포(오너):** `pocketq-api`를 수동 배포한다. 플래그는 아직 넣지 않는다. `main`에서 아직 배포하지 않은 다른 API 변경도 함께 나가므로, 배포 전에 Render Events의 마지막 배포 커밋과 비교한다.
-4. **개인정보 처리방침(결정 필요, 오너):** 현행 1.0과 12/30 시행본 1.1은 저장 항목에 "내 풀이의 줄 단위 인식 결과"를 적었지만 진단 결과(막힌 줄, 오류 유형·설명, 관련 개념)는 적지 않았다. 진단 결과를 추가할지, 추가하면 언제부터 알릴지 정한다(방침의 변경 고지: 시행 7일 전, 이용자 권리에 중요한 변경은 30일 전). 정하기 전에는 켜지 않는다.
+4. **개인정보 처리방침(수정안 작성, 오너 확인 필요):** 처리방침 v1.1 수정안(2026-12-23)에 진단 결과 저장을 추가하고 "2026년 12월 30일 이후 운영자가 알린 날부터" 적용한다고 적었다. 게시한 날부터 7일(중요한 변경으로 보면 30일)이 지나야 켤 수 있다. 12/23에 게시하면 12/30 또는 1/22다. 켜기 전에 시작하는 날을 서비스 화면으로 알린다(`legalNotices.ts`의 안내 줄과 `version`). 수정 배경: 현행 1.0과 12/30 시행본 1.1은 저장 항목에 "내 풀이의 줄 단위 인식 결과"를 적었지만 진단 결과(막힌 줄, 오류 유형·설명, 관련 개념)는 적지 않았다. 7일과 30일 중 어느 기준인지는 오너가 정한다. 정하기 전에는 켜지 않는다.
 5. **플래그 on:** `pocketq-api`에 `DIAGNOSIS_PERSIST_ENABLED=true`를 넣고 재시작한다.
 6. **확인:** 테스트 계정으로 "봐 주세요"를 실행한 뒤 `diagnoses`에 1행이 생기는지, 마이페이지에 오답노트 버튼과 그 문제가 보이는지 본다. 같은 문제를 다시 진단해도 1행이어야 한다. 서버 로그에 `diagnoses 테이블 사용 불가`나 `saveDiagnosis`가 없어야 한다.
 
@@ -235,7 +235,7 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
 4. **API 배포**(`pocketq-api`): 서버가 기동 시 `billing_settings`·`profiles`·`subscriptions`를 읽기 시작한다. 새 환경변수 없음.
 5. **웹 배포**(`pocketq-web`): 마이페이지에 무료 운영·체험 안내 배너가 보인다.
 
-**유료 전환(12/29 최종 점검 때)**: SQL Editor에서 `update billing_settings set paid_mode_enabled = true;`. 서버가 60초 캐시하므로 **늦어도 60초 뒤** 반영된다(재시작 불필요). 긴급히 되돌릴 때도 `false`로 바꾸면 60초 안에 모두 허용된다.
+**유료 전환(판매 시작일은 미정, 목표 12/30)**: 판매 시작일이 정해지면 SQL Editor에서 **두 값을 한 번에** 바꾼다: `update billing_settings set open_promo_end_at = '<판매 시작 시각>+09', paid_mode_enabled = true;`. 스위치만 켜면 `open_promo_end_at`(현재 12/30 0시)이 지난 뒤에는 체험이 끝난 회원의 무료 이용이 바로 끝난다. 두 값을 바꾸면 마이페이지에 "오픈 기념 무료 이용 중 · M월 D일까지"가 다시 보인다. 서버가 60초 캐시하므로 **늦어도 60초 뒤** 반영된다(재시작 불필요). 긴급히 되돌릴 때도 `false`로 바꾸면 60초 안에 모두 허용된다.
 
 **장애 시 동작**: 판정용 조회가 일시적으로 실패하면 AI 요청을 **허용**하고 서버 로그(`[requireEntitlement]`, `[billingRepository]`)만 남긴다(오너 결정 O2).
 
@@ -270,7 +270,9 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
 4. 토스 테스트 환경: 카드 등록창의 본인인증 번호는 `000000`, 카드 번호는 앞 6자리(BIN)만 유효하면 등록된다. 오류 재현은 API 요청 헤더 `TossPayments-Test-Code: <오류 코드>`(서버 코드에는 이 헤더를 넣지 않았다 — 필요하면 별도 작업).
    출처: https://docs.tosspayments.com/guides/v2/billing/integration , https://docs.tosspayments.com/reference/using-api/authorization
 
-### 결제 열기 (12/29 최종 점검 때, 오너)
+### 결제 열기 (판매 시작일 직전, 오너)
+
+> 2026-12-23 운영 DB 확인: `checkout_opens_at`은 이미 지난 2026-12-08이고 `paid_terms_version`·`refund_policy_version`은 테스트 값(`test-local`)이다. 결제를 열기 전에 아래 4단계 값으로 모두 바꾼다.
 
 1. 약관 v1.2·개정 처리방침이 시행됐는지 확인(L1 §7.3 — 시행 전에는 결제·보호자 정보를 수집하지 않는다).
 2. **`TRUST_PROXY_HOPS` 확인·설정(필수)**. 미설정이면 동의 증빙 IP가 프록시 IP로 남고 보호자 링크 IP 제한이 전원 공용이 된다(위 환경변수 표).
@@ -287,7 +289,7 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
      refund_policy_version = '<환불 정책 버전>',
      refund_notice        = '<결제 화면·보호자 화면에 보일 환불 기준 요약>',
      refund_policy_url    = '<환불 정책 전문 URL 또는 null>',
-     checkout_opens_at    = '2026-12-29 00:00+09';   -- 이 시각부터 열린다
+     checkout_opens_at    = '<판매 시작 시각>+09';   -- 이 시각부터 열린다
    ```
    서버가 60초 캐시하므로 **늦어도 60초 뒤** 반영된다. `GET /api/billing/status`의 `checkoutAvailable`이 true가 되는지 확인.
 5. **긴급 닫기**: `update billing_settings set checkout_opens_at = null;`(60초 안에 닫힘) 또는 `BILLING_CHECKOUT_ENABLED`를 지우고 재배포. 닫혀도 이미 결제한 구독의 이용 권한은 그대로다(판정은 1단계 `getEntitlement`).

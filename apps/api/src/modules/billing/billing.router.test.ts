@@ -174,9 +174,9 @@ describe("GET /api/billing/status", () => {
     expect(res.status).toBe(200);
     expect(res.body.entitlement).toBe("open_promo");
     expect(res.body.canUseAi).toBe(true);
-    // profiles 테이블도 없어 가입 시각(12/24 15:00, E2)으로 체험 종료(12/31 15:00)를 계산한다 — 체험이 더 늦어 체험 문구.
+    // profiles 테이블도 없어 가입 시각(12/24 15:00, E2)으로 체험 종료(12/31 15:00)를 계산한다. 기본값은 유료 전환 off라 안내 문구는 없다.
     expect(res.body.trialEndsAt).toBe("2026-12-31T06:00:00.000Z");
-    expect(res.body.notice).toEqual({ kind: "trial", message: "무료 체험이 12일 남았어요" });
+    expect(res.body.notice).toBeNull();
   });
 
   it("판정 조회가 실패하면 500(배너만 숨겨진다)", async () => {

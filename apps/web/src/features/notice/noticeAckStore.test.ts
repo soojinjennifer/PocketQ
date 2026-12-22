@@ -22,14 +22,14 @@ function throwingStorage(): NoticeAckStorage {
 
 describe("noticeAckStore", () => {
   it("키는 pocketq.notice.ack.{userId}.{id}@{version}", () => {
-    expect(noticeAckKey("user-a", TERMS_V1_2_NOTICE)).toBe("pocketq.notice.ack.user-a.terms-v1.2@1");
+    expect(noticeAckKey("user-a", TERMS_V1_2_NOTICE)).toBe("pocketq.notice.ack.user-a.terms-v1.2@2");
   });
 
   it("확인 전에는 미확인, 확인하면 같은 계정은 확인됨(값은 확인 시각)", () => {
     expect(isNoticeAcknowledged("user-a", TERMS_V1_2_NOTICE)).toBe(false);
     expect(acknowledgeNotice("user-a", TERMS_V1_2_NOTICE, NOW)).toBe(true);
     expect(isNoticeAcknowledged("user-a", TERMS_V1_2_NOTICE)).toBe(true);
-    expect(window.localStorage.getItem("pocketq.notice.ack.user-a.terms-v1.2@1")).toBe(NOW.toISOString());
+    expect(window.localStorage.getItem("pocketq.notice.ack.user-a.terms-v1.2@2")).toBe(NOW.toISOString());
   });
 
   it("사용자별 키 — 다른 계정은 여전히 미확인", () => {
@@ -39,7 +39,7 @@ describe("noticeAckStore", () => {
 
   it("고지 버전이 오르면 다시 미확인", () => {
     acknowledgeNotice("user-a", TERMS_V1_2_NOTICE, NOW);
-    expect(isNoticeAcknowledged("user-a", { ...TERMS_V1_2_NOTICE, version: 2 })).toBe(false);
+    expect(isNoticeAcknowledged("user-a", { ...TERMS_V1_2_NOTICE, version: 3 })).toBe(false);
   });
 
   it("저장소 읽기 예외는 미확인, 쓰기 예외는 false(던지지 않음)", () => {

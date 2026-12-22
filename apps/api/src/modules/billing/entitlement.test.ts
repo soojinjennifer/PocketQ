@@ -174,12 +174,8 @@ describe("buildBillingNotice — L1 §4.1 기대 문구(유료 전환 on)", () =
     expect(notice("2026-12-30T15:00", "2027-01-05T20:00", DEFAULT_BILLING_SETTINGS).notice).toBeNull();
   });
 
-  it("유료 전환 off여도 무료 운영 기간 안이면 같은 문구", () => {
-    expect(notice("2026-11-02T10:00", "2026-12-19T12:00", DEFAULT_BILLING_SETTINGS).notice?.message).toBe(
-      "오픈 기념 무료 이용 중 · 12월 29일까지",
-    );
-    expect(notice("2026-12-24T15:00", "2026-12-29T12:00", DEFAULT_BILLING_SETTINGS).notice?.message).toBe(
-      "무료 체험이 2일 남았어요",
-    );
+  it("유료 전환 off이면 무료 운영 기간 안이어도 끝나는 날을 말하지 않는다(판매 시작일 미정)", () => {
+    expect(notice("2026-11-02T10:00", "2026-12-19T12:00", DEFAULT_BILLING_SETTINGS).notice).toBeNull();
+    expect(notice("2026-12-24T15:00", "2026-12-29T12:00", DEFAULT_BILLING_SETTINGS).notice).toBeNull();
   });
 });
