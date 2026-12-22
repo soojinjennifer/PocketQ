@@ -20,6 +20,22 @@ export interface CreditAccountBalance {
   balance: number;
 }
 
+/** 사용 내역용 원장 한 행(증감이 0이 아닌 행만). */
+export interface CreditLedgerRow {
+  id: string;
+  entryType: string;
+  delta: number;
+  balanceAfter: number;
+  /** DB가 준 그대로의 시각 문자열(다음 페이지 기준으로 다시 쓴다). */
+  createdAt: string;
+}
+
+/** 원장 페이지 기준: 이 행보다 앞선(더 오래된) 행부터. */
+export interface CreditLedgerCursor {
+  createdAt: string;
+  id: string;
+}
+
 export interface CreditBalanceDetail extends CreditAccountBalance {
   paid: number;
   bonus: number;
@@ -102,6 +118,8 @@ export interface CreditRepository {
   adminAdjust(input: CreditAdminAdjustInput): Promise<CreditAdminAdjustOutcome>;
   /** 재열람 계보: problems.source_problem_id(원본 id). 없거나 컬럼이 없으면 null. */
   getSourceProblemId(problemId: string): Promise<string | null>;
+  /** 사용 내역: 이 회원의 증감 있는 원장 행을 최신순으로 `limit`개까지. 표가 없으면 빈 배열. */
+  listLedger(userId: string, input: { before: CreditLedgerCursor | null; limit: number }): Promise<CreditLedgerRow[]>;
 }
 
 export const CREDIT_SETTINGS_TTL_MS = 60_000;
@@ -446,6 +464,35 @@ export function createCreditRepository(
         return null;
       }
     },
+    async listLedger(userId, { before, limit }) {
+      let query = getClient()
+        .from("credit_ledger")
+        .select("id,entry_type,delta,balance_after,created_at")
+        .eq("user_id", userId)
+        .neq("delta", 0)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(limit);
+      if (before) {
+        // 같은 시각 행은 id로 이어 붙인다. 시각 문자열에 `:`·`+`가 있어 큰따옴표로 감싼다.
+        query = query.or(`created_at.lt."${before.createdAt}",and(created_at.eq."${before.createdAt}",id.lt.${before.id})`);
+      }
+      const { data, error } = await query;
+      if (error) {
+        if (isMissingSchemaError(error)) return [];
+        throw error;
+      }
+      const rows: CreditLedgerRow[] = [];
+      for (const raw of Array.isArray(data) ? (data as unknown[]) : []) {
+        const row = asRow(raw);
+        const id = str(row["id"]);
+        const createdAt = str(row["created_at"]);
+        const entryType = str(row["entry_type"]);
+        if (!id || !createdAt || !entryType) continue;
+        rows.push({ id, entryType, delta: int(row["delta"]) ?? 0, balanceAfter: int(row["balance_after"]) ?? 0, createdAt });
+      }
+      return rows;
+    },
   };
 }
 
@@ -488,4 +535,5 @@ export const creditRepository: CreditRepository = {
   grant: (input) => (databaseActive ? getDefault().grant(input) : Promise.reject(inactiveError("grant"))),
   adminAdjust: (input) => (databaseActive ? getDefault().adminAdjust(input) : Promise.reject(inactiveError("adminAdjust"))),
   getSourceProblemId: (problemId) => (databaseActive ? getDefault().getSourceProblemId(problemId) : Promise.resolve(null)),
+  listLedger: (userId, input) => (databaseActive ? getDefault().listLedger(userId, input) : Promise.resolve([])),
 };

@@ -15,6 +15,7 @@ import { SolvePencilcanvasPage } from "../pages/solve/pencilcanvas/SolvePencilca
 import { CardChangeReturnPage } from "../pages/billing/CardChangeReturnPage";
 import { CheckoutReturnPage } from "../pages/billing/CheckoutReturnPage";
 import { CreditChargePage } from "../pages/billing/CreditChargePage";
+import { CreditHistoryPage } from "../pages/billing/CreditHistoryPage";
 import { CreditCheckoutReturnPage } from "../pages/billing/CreditCheckoutReturnPage";
 import { CreditsOpenGate } from "../features/billing/credits/CreditsOpenGate";
 import { ManageSubscriptionPage } from "../pages/billing/ManageSubscriptionPage";
@@ -162,6 +163,15 @@ const appRoutes: RouteObject[] = [
         <CreditsOpenGate fallback={<NotFoundPage />}>
           <CreditChargePage />
         </CreditsOpenGate>
+      </ProtectedRoute>
+    ),
+  },
+  // 크레딧 사용 내역(11B). 게이트 없음 — 판매가 닫혀 있어도 이미 받은 크레딧의 내역은 본다(서버도 게이트 없음).
+  {
+    path: "/billing/credits/history",
+    element: (
+      <ProtectedRoute>
+        <CreditHistoryPage />
       </ProtectedRoute>
     ),
   },

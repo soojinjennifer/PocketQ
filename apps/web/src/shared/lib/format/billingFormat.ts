@@ -106,3 +106,21 @@ export function formatKstMonthDayTime(iso: string): string {
   }
   return KST_MONTH_DAY_TIME.format(date);
 }
+
+const KST_DOT_DATE_TIME_PARTS = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Seoul",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/** ISO 시각 → KST "2026.12.22 14:05"(크레딧 사용 내역 일시). 잘못된 값이면 원문 그대로. */
+export function formatKstDotDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const part = (type: Intl.DateTimeFormatPartTypes) => KST_DOT_DATE_TIME_PARTS.formatToParts(date).find((p) => p.type === type)?.value ?? "";
+  return `${part("year")}.${part("month")}.${part("day")} ${part("hour")}:${part("minute")}`;
+}

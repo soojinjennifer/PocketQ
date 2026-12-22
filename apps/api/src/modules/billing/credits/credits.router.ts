@@ -7,7 +7,8 @@ import { rateLimiter } from "../../../middleware/rate-limiter";
 import { createFailureLimiter, type FailureLimitOptions } from "../../../middleware/require-ops-access";
 import { validateRequest } from "../../../middleware/validate-request";
 import { AppError } from "../../../shared/errors/AppError";
-import { ageDeclarationSchema } from "../billing.schemas";
+import { ageDeclarationSchema, paymentsQuerySchema } from "../billing.schemas";
+import { CREDIT_HISTORY_DEFAULT_LIMIT } from "./creditHistory";
 import type { BillingCreditDeps } from "../billingDeps";
 import { asyncHandler, requireUser, routeParam } from "../routeHelpers";
 import { creditsDisabledError, requireCreditGate, setRequestCreditGate, type CreditGateService } from "./creditCheckoutService";
@@ -44,6 +45,21 @@ export function createCreditCheckoutRouter(credits: BillingCreditDeps): Router {
       const gate = await credits.gate.check(user.id);
       const body: CreditCheckoutPreviewResponse = gate.open ? await credits.checkout.preview(user, gate) : { available: false };
       res.status(200).json(body);
+    }),
+  );
+
+  // 크레딧 사용 내역(11B). 게이트 없음 — 판매가 닫혀 있어도 이미 받은 크레딧의 내역은 본다(API_SPEC).
+  router.get(
+    "/billing/credits/history",
+    authenticate,
+    rateLimiter,
+    asyncHandler(async (req, res) => {
+      const parsed = paymentsQuerySchema.safeParse(req.query);
+      if (!parsed.success) throw new AppError("validation_error", "요청 형식이 올바르지 않습니다.", 400);
+      const user = requireUser(req);
+      res.status(200).json(
+        await credits.history.list(user.id, { cursor: parsed.data.cursor ?? null, limit: parsed.data.limit ?? CREDIT_HISTORY_DEFAULT_LIMIT }),
+      );
     }),
   );
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { INLINE_LINK_TOUCH } from "../page-shell/layoutStyles";
 import { TEXT_LINK_FOCUS_RING } from "../text-link/textLinkStyle";
+import { TABLE_CELL, TABLE_LAST_CELL, TABLE_ROW, TABLE_SCROLL, TABLE_TEXT } from "../history-table/historyTableStyles";
 
 /**
  * 결제 내역 한 행의 표시용 값. 모든 값은 이미 화면 문구로 바꾼 글자다 — 이 컴포넌트는 날짜·금액을 계산하거나 형식을 바꾸지 않는다
@@ -33,8 +34,8 @@ interface PaymentTableProps {
 }
 
 /** 열 사이 간격 `space/12` — 마지막 열(영수증)만 뺀다. */
-const CELL = "py-3 pr-3 text-left whitespace-nowrap";
-const LAST_CELL = "py-3 text-right whitespace-nowrap";
+const CELL = TABLE_CELL;
+const LAST_CELL = TABLE_LAST_CELL;
 
 /**
  * 열별 글자 색·굵기(Figma `Billing/Payment Row` `491:341`). 머리 행도 같은 컴포넌트를 재사용하므로 같은 값을 쓴다
@@ -67,11 +68,11 @@ export function PaymentTable({ rows, caption = "결제내역", focusRowId = null
   }, [focusRowId]);
 
   return (
-    <div className="w-full overflow-x-auto">
-      <table className="w-full text-[15px] leading-[20px]">
+    <div className={TABLE_SCROLL}>
+      <table className={TABLE_TEXT}>
         <caption className="sr-only">{caption}</caption>
         <thead>
-          <tr className="border-separator border-b">
+          <tr className={TABLE_ROW}>
             <th scope="col" className={COLUMN_STYLES.paidDate}>결제일</th>
             <th scope="col" className={COLUMN_STYLES.period}>이용 기간</th>
             <th scope="col" className={COLUMN_STYLES.amount}>금액</th>
@@ -83,7 +84,7 @@ export function PaymentTable({ rows, caption = "결제내역", focusRowId = null
           {rows.map((row) => (
             <tr
               key={row.id}
-              className="border-separator border-b"
+              className={TABLE_ROW}
               {...(row.id === focusRowId ? { ref: focusRowRef, tabIndex: -1 } : {})}
             >
               <td className={COLUMN_STYLES.paidDate}>{row.paidDate}</td>

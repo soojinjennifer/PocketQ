@@ -1262,6 +1262,27 @@ export interface BillingCreditsResponse {
   packs: CreditPackSummary[];
 }
 
+/** 크레딧 사용 내역 한 줄의 종류(`GET /api/billing/credits/history`). 원장 종류를 화면 단위로 묶었다. */
+export type CreditHistoryKind = "charge" | "use" | "use_cancel" | "refund" | "refund_cancel" | "adjust" | "expire";
+
+export interface CreditHistoryItem {
+  id: string;
+  /** ISO 시각. */
+  occurredAt: string;
+  kind: CreditHistoryKind;
+  /** 서버가 정한 표시 문구(예: "충전"·"문제 풀이"). */
+  label: string;
+  /** 크레딧 증감(사용은 음수). 0인 원장 행(확정·환불 완료 기록)은 내려 주지 않는다. */
+  delta: number;
+  /** 이 행 직후 잔액. */
+  balanceAfter: number;
+}
+
+export interface CreditHistoryResponse {
+  items: CreditHistoryItem[];
+  nextCursor: string | null;
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // 선불 크레딧 C2 — 토스 일반결제 충전(`/api/billing/credits/checkout/*`), 주문 조회, 관리자 조정·환불.
 // 계약 원문: docs/API_SPEC.md "선불 크레딧 C2". 금액·크레딧·문제 수는 모두 서버 값이다(화면이 계산하지 않는다).

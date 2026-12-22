@@ -898,7 +898,19 @@ failUrl에서 부른다. 본문 `{ creditOrderId, code?, message? }` — `credit
 
 ### GET `/api/billing/credits/history`
 
-L1 §8 그대로(원장 기준, `cursor`·`limit` 1~50, 기본 20). 행 종류: 충전·차감·반환·환불(`refund_hold`·`refund`·`refund_release`는 환불 한 건으로 묶어 보여 줄지 구현 때 정한다). 11B 화면용이며 이번 C4 범위 밖일 수 있다. 게이트 없음(스위치 off여도 조회).
+구현(2026-12-22). 원장 기준 최신순, `cursor`·`limit`(1~50, 기본 20). 게이트 없음(판매가 닫혀 있어도 조회). 증감 0인 원장 행(`commit`·`refund`)은 빼고, 문제 풀이는 예약(`hold`) 때 한 줄, 풀이를 마치지 못해 반환되면(`release`) 한 줄이 더 붙는다.
+
+```json
+{
+  "items": [
+    { "id": "…", "occurredAt": "2026-12-22T05:10:00.000Z", "kind": "use", "label": "문제 풀이", "delta": -10, "balanceAfter": 310 },
+    { "id": "…", "occurredAt": "2026-12-22T05:00:00.000Z", "kind": "charge", "label": "충전", "delta": 320, "balanceAfter": 320 }
+  ],
+  "nextCursor": null
+}
+```
+
+`kind`: `charge`(grant "충전") · `use`(hold "문제 풀이") · `use_cancel`(release "풀이 취소로 돌려받음") · `refund`(refund_hold "환불") · `refund_cancel`(refund_release "환불 취소로 돌려받음") · `adjust`(admin_grant "지급"·admin_revoke "회수") · `expire`("이용 기간 만료"). 잘못된 커서 `400 validation_error`.
 
 ### 보호자 동의 API 확장
 

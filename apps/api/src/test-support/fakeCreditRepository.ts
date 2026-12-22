@@ -9,6 +9,8 @@ import type {
   CreditGrantOutcome,
   CreditHoldInput,
   CreditHoldOutcome,
+  CreditLedgerCursor,
+  CreditLedgerRow,
   CreditPackRecord,
   CreditReleaseOutcome,
   CreditRepository,
@@ -65,6 +67,28 @@ export interface FakeLedgerEntry {
   balanceAfter: number;
   chargeId: string | null;
   idempotencyKey: string;
+  /** 기록 시각(ms). 원장 배열이 push할 때 채운다. */
+  createdAtMs?: number;
+  /** 행 id. 원장 배열이 push할 때 채운다. */
+  id?: string;
+}
+
+/** push할 때 기록 시각과 id를 붙이는 원장 배열(사용 내역 조회용). filter·map 결과는 보통 배열이다. */
+class StampedLedger extends Array<FakeLedgerEntry> {
+  static override get [Symbol.species](): ArrayConstructor {
+    return Array;
+  }
+  private seq = 0;
+  constructor(private readonly now: () => number) {
+    super();
+  }
+  override push(...entries: FakeLedgerEntry[]): number {
+    for (const entry of entries) {
+      entry.createdAtMs ??= this.now();
+      entry.id ??= `ledger-${String(++this.seq).padStart(8, "0")}`;
+    }
+    return super.push(...entries);
+  }
 }
 
 type Method = keyof CreditRepository;
@@ -74,7 +98,7 @@ export class FakeCreditRepository implements CreditRepository {
   readonly accounts = new Map<string, { balance: number }>();
   readonly lots: FakeLot[] = [];
   readonly charges: FakeCharge[] = [];
-  readonly ledger: FakeLedgerEntry[] = [];
+  readonly ledger: FakeLedgerEntry[] = new StampedLedger(() => this.nowMs());
   readonly precall = new Map<string, number>();
   readonly sourceProblemIds = new Map<string, string>();
   packs: CreditPackRecord[] = [
@@ -487,5 +511,21 @@ export class FakeCreditRepository implements CreditRepository {
   getSourceProblemId(problemId: string): Promise<string | null> {
     this.enter("getSourceProblemId");
     return Promise.resolve(this.sourceProblemIds.get(problemId) ?? null);
+  }
+
+  listLedger(userId: string, { before, limit }: { before: CreditLedgerCursor | null; limit: number }): Promise<CreditLedgerRow[]> {
+    this.enter("listLedger");
+    const rows = this.ledger
+      .filter((entry) => entry.userId === userId && entry.delta !== 0)
+      .map((entry) => ({
+        id: entry.id ?? "",
+        entryType: entry.entryType,
+        delta: entry.delta,
+        balanceAfter: entry.balanceAfter,
+        createdAt: new Date(entry.createdAtMs ?? 0).toISOString(),
+      }))
+      .sort((a, b) => (a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt)))
+      .filter((row) => !before || row.createdAt < before.createdAt || (row.createdAt === before.createdAt && row.id < before.id));
+    return Promise.resolve(rows.slice(0, limit));
   }
 }

@@ -92,6 +92,7 @@ vi.mock("../shared/api/billingCredits", () => ({
   fetchCreditOrder: vi.fn(),
   changedCreditConditions: vi.fn(),
   postCreditAgeDeclaration: vi.fn(),
+  fetchCreditHistory: vi.fn(),
 }));
 
 const requestBillingAuth = vi.fn<() => Promise<void>>();
@@ -575,5 +576,49 @@ describe("크레딧 충전 C4 — 웹 통합", () => {
     );
     expect(await screen.findByRole("dialog", { name: "크레딧을 충전했어요" })).toBeInTheDocument();
     expect(credits.confirmCreditCheckout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("크레딧 사용 내역(11B 임시 틀)", () => {
+  it("설정 '크레딧 사용 내역' 행 → 내역 표(최신순, 부호·잔액) → 더 보기", async () => {
+    vi.mocked(credits.fetchCreditHistory)
+      .mockResolvedValueOnce({
+        items: [
+          { id: "l3", occurredAt: "2026-12-22T05:10:00.000Z", kind: "use", label: "문제 풀이", delta: -10, balanceAfter: 310 },
+          { id: "l1", occurredAt: "2026-12-22T05:00:00.000Z", kind: "charge", label: "충전", delta: 320, balanceAfter: 320 },
+        ],
+        nextCursor: "c1",
+      })
+      .mockResolvedValueOnce({
+        items: [{ id: "l0", occurredAt: "2026-12-21T05:00:00.000Z", kind: "adjust", label: "지급", delta: 1000, balanceAfter: 1000 }],
+        nextCursor: null,
+      });
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    const { router } = renderApp(["/settings"]);
+
+    const row = await screen.findByRole("link", { name: "크레딧 사용 내역" });
+    expect(row).toHaveAttribute("href", "/billing/credits/history");
+    fireEvent.click(row);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "크레딧 사용 내역" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/billing/credits/history");
+    const table = screen.getByRole("table", { name: "크레딧 사용 내역" });
+    const bodyRows = within(table).getAllByRole("row").slice(1);
+    expect(bodyRows.map((r) => within(r).getAllByRole("cell").map((c) => c.textContent))).toEqual([
+      ["2026.12.22 14:10", "문제 풀이", "−10", "310"],
+      ["2026.12.22 14:00", "충전", "+320", "320"],
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
+    expect(await screen.findByRole("cell", { name: "지급" })).toBeInTheDocument();
+    expect(credits.fetchCreditHistory).toHaveBeenLastCalledWith("c1");
+    expect(screen.queryByRole("button", { name: "더 보기" })).not.toBeInTheDocument();
+  });
+
+  it("내역이 없으면 빈 상태 한 줄", async () => {
+    vi.mocked(credits.fetchCreditHistory).mockResolvedValue({ items: [], nextCursor: null });
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    renderApp(["/billing/credits/history"]);
+    expect(await screen.findByText("크레딧 내역이 없어요")).toBeInTheDocument();
   });
 });

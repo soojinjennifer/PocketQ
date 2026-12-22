@@ -9,6 +9,9 @@ import type {
   CreditCheckoutStartRequest,
   CreditCheckoutStartResponse,
   CreditConditionsChangedDetails,
+  CreditHistoryItem,
+  CreditHistoryKind,
+  CreditHistoryResponse,
   CreditOrderStatus,
   CreditOrderStatusResponse,
 } from "shared-types";
@@ -246,4 +249,40 @@ export function changedCreditConditions(error: unknown): CreditConditionsChanged
     termsVersion: details["termsVersion"],
     pricingVersion: details["pricingVersion"],
   };
+}
+
+const HISTORY_KINDS: readonly CreditHistoryKind[] = ["charge", "use", "use_cancel", "refund", "refund_cancel", "adjust", "expire"];
+
+function isCreditHistoryItem(value: unknown): value is CreditHistoryItem {
+  return (
+    isRecord(value) &&
+    typeof value["id"] === "string" &&
+    typeof value["occurredAt"] === "string" &&
+    includes(HISTORY_KINDS, value["kind"]) &&
+    typeof value["label"] === "string" &&
+    isNumber(value["delta"]) &&
+    isNumber(value["balanceAfter"])
+  );
+}
+
+function isCreditHistory(value: unknown): value is CreditHistoryResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value["items"]) &&
+    value["items"].every(isCreditHistoryItem) &&
+    (value["nextCursor"] === null || typeof value["nextCursor"] === "string")
+  );
+}
+
+/** `GET /api/billing/credits/history` — 크레딧 사용 내역(최신순, "더 보기"는 `nextCursor`). 판매가 닫혀 있어도 조회된다. */
+export async function fetchCreditHistory(cursor?: string | null): Promise<CreditHistoryResponse> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+  const { data } = await requestBillingJson({
+    path: `/api/billing/credits/history${query}`,
+    method: "GET",
+    auth: true,
+    fallbackMessage: "크레딧 사용 내역을 불러오지 못했어요.",
+    isValid: isCreditHistory,
+  });
+  return data;
 }

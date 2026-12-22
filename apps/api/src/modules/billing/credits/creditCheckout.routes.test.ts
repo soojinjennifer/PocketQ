@@ -1228,3 +1228,55 @@ describe("지급 전 일부 취소 → 남은 금액 자동 취소(2026-12-20 �
     expect(alerts("credit_canceled_before_grant")).toHaveLength(1);
   });
 });
+
+describe("크레딧 사용 내역(GET /billing/credits/history)", () => {
+  async function useOne(key: string, finish: "commit" | "release"): Promise<void> {
+    h.setNow(new Date(h.now().getTime() + 60_000));
+    const held = await h.credits.store.hold({ userId: ADULT, chargeKey: key, credits: 10, problemId: key, route: "solve", ttlSeconds: 600 });
+    if (held.outcome !== "held") throw new Error(`hold ${held.outcome}`);
+    if (finish === "commit") await h.credits.store.commit(held.chargeId);
+    else await h.credits.store.release(held.chargeId, "error");
+  }
+
+  it("충전·문제 풀이·풀이 취소를 최신순으로, 잔액과 함께 보여 준다(증감 0인 확정 행은 뺀다)", async () => {
+    h.credits.store.nowMs = () => h.now().getTime();
+    await buy();
+    await useOne("p-1", "commit");
+    await useOne("p-2", "release");
+    const res = await request(h.app).get("/api/billing/credits/history").set(auth("tok-adult"));
+    expect(res.status).toBe(200);
+    const rows = (res.body.items as { kind: string; label: string; delta: number; balanceAfter: number }[]).map((i) => [i.kind, i.label, i.delta, i.balanceAfter]);
+    expect(rows).toEqual([
+      ["use_cancel", "풀이 취소로 돌려받음", 10, 310],
+      ["use", "문제 풀이", -10, 300],
+      ["use", "문제 풀이", -10, 310],
+      ["charge", "충전", 320, 320],
+    ]);
+    expect(res.body.nextCursor).toBeNull();
+  });
+
+  it("limit·nextCursor로 이어 본다, 남의 내역은 보이지 않는다, 판매가 닫혀 있어도 조회된다", async () => {
+    h.credits.store.nowMs = () => h.now().getTime();
+    await buy();
+    await useOne("p-1", "commit");
+    await useOne("p-2", "commit");
+    const first = await request(h.app).get("/api/billing/credits/history?limit=2").set(auth("tok-adult"));
+    expect((first.body.items as { delta: number }[]).map((i) => i.delta)).toEqual([-10, -10]);
+    expect(typeof first.body.nextCursor).toBe("string");
+    const second = await request(h.app).get(`/api/billing/credits/history?limit=2&cursor=${first.body.nextCursor as string}`).set(auth("tok-adult"));
+    expect((second.body.items as { delta: number }[]).map((i) => i.delta)).toEqual([320]);
+    expect(second.body.nextCursor).toBeNull();
+
+    const other = await request(h.app).get("/api/billing/credits/history").set(auth("tok-other"));
+    expect(other.body).toEqual({ items: [], nextCursor: null });
+
+    setup({ credits: { paymentConfig: { ok: false, reason: "payment_keys_missing" } } });
+    const closed = await request(h.app).get("/api/billing/credits/history").set(auth("tok-adult"));
+    expect(closed.status).toBe(200);
+  });
+
+  it("잘못된 커서는 400", async () => {
+    const res = await request(h.app).get("/api/billing/credits/history?cursor=bad").set(auth("tok-adult"));
+    expect(res.status).toBe(400);
+  });
+});

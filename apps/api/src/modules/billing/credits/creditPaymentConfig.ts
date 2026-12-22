@@ -1,3 +1,4 @@
+import { env } from "../../../config/env";
 import { parseWebOrigin } from "../checkoutAvailability";
 
 /**
@@ -57,4 +58,16 @@ export function evaluateCreditPaymentConfig(input: CreditPaymentEnvInput): Credi
   const webOrigin = parseWebOrigin(input.webOrigin, input.nodeEnv);
   if (!webOrigin) return { ok: false, reason: "web_origin_invalid" };
   return { ok: true, config: { mode, secretKey, clientKey, webOrigin } };
+}
+
+/** 운영 env로 판정한 충전 일반결제 설정. 키가 없으면 닫힘. */
+export function creditPaymentConfigFromEnv(): CreditPaymentConfigResult {
+  return evaluateCreditPaymentConfig({
+    secretKey: env.tossPaymentSecretKey,
+    clientKey: env.tossPaymentClientKey,
+    billingSecretKey: env.tossSecretKey,
+    liveKeysAllowed: env.tossLiveKeysAllowed,
+    webOrigin: env.billingWebOrigin,
+    nodeEnv: env.nodeEnv,
+  });
 }

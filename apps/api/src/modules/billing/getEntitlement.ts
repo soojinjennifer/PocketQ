@@ -1,6 +1,8 @@
 import type { BillingRepository } from "../../infrastructure/persistence/billingRepository";
 import { billingRepository } from "../../infrastructure/persistence/billingRepository";
 import { creditRepository, type CreditRepository } from "../../infrastructure/persistence/creditRepository";
+import { env } from "../../config/env";
+import { creditPaymentConfigFromEnv } from "./credits/creditPaymentConfig";
 import type { CreditSettings } from "./credits/creditSettings";
 import type { AuthenticatedUser } from "../../shared/types/auth-user";
 import { trialEndForSignup, type BillingSettings } from "./billingSettings";
@@ -87,9 +89,26 @@ export interface EntitlementServiceDeps {
   clock: () => Date;
   /** 선불 크레딧(C1). 생략하면 크레딧 스위치 off와 같다(기존 판정). */
   credits?: Pick<CreditRepository, "getCreditSettings" | "getAccountBalance">;
+  /**
+   * 토스 가맹 심사 계정(`CREDITS_REVIEW_USER_IDS`). 충전 일반결제 키가 테스트 키일 때만(`testMode`) 쓰인다.
+   * 이 계정은 무료 운영 중이어도 잔액이 문제당 차감액 이상이면 크레딧으로 처리한다 — 충전한 크레딧이 실제로 차감되는 모습을
+   * 심사에 보여 주기 위해서다. 잔액이 모자라면 다른 회원처럼 무료 운영으로 허용한다. 라이브 키에서는 꺼진다.
+   */
+  creditReview?: { userIds: readonly string[]; testMode: boolean };
 }
 
-export function createEntitlementService({ repo, clock, credits }: EntitlementServiceDeps): EntitlementService {
+export function createEntitlementService({ repo, clock, credits, creditReview }: EntitlementServiceDeps): EntitlementService {
+  const reviewers = new Set(creditReview?.testMode ? creditReview.userIds : []);
+
+  /** 무료 운영 중인 심사 계정의 크레딧 모드(위 `creditReview`). 해당 없거나 잔액이 모자라면 null — 조회 오류는 던진다(O2로 허용). */
+  async function reviewCreditMode(userId: string): Promise<CreditAccessMode | null> {
+    if (!credits || !reviewers.has(userId)) return null;
+    const creditSettings = await credits.getCreditSettings();
+    const { balance } = await credits.getAccountBalance(userId);
+    if (balance < creditSettings.creditsPerProblem) return null;
+    return { kind: "credit", userId, balance, sufficient: true, settings: creditSettings };
+  }
+
   async function resolve(user: AuthenticatedUser, settings: BillingSettings, now: Date): Promise<EntitlementResult> {
     const [storedTrialEnd, subscriptions] = await Promise.all([
       repo.getTrialEndsAt(user.id),
@@ -147,7 +166,10 @@ export function createEntitlementService({ repo, clock, credits }: EntitlementSe
   async function checkAiAccess(user: AuthenticatedUser): Promise<AiAccess> {
     const now = clock();
     const settings = await repo.getSettings();
-    if (isOpenPromo(now, settings)) return { allowed: true };
+    if (isOpenPromo(now, settings)) {
+      const review = await reviewCreditMode(user.id);
+      return review ? { allowed: true, mode: review } : { allowed: true };
+    }
     const result = await resolve(user, settings, now);
     const credit = result.credit;
     if (result.decision.state === "credit" && credit) {
@@ -189,4 +211,10 @@ export const entitlementService: EntitlementService = createEntitlementService({
   repo: billingRepository,
   clock: () => new Date(),
   credits: creditRepository,
+  creditReview: { userIds: env.creditsReviewUserIds, testMode: isCreditTestMode() },
 });
+
+function isCreditTestMode(): boolean {
+  const config = creditPaymentConfigFromEnv();
+  return config.ok && config.config.mode === "test";
+}

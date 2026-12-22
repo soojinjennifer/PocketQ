@@ -37,7 +37,8 @@ import { createCreditAdminService, type CreditAdminService } from "./credits/cre
 import { createCreditAutoRemainder } from "./credits/creditAutoRemainder";
 import { createCreditCheckoutService, createCreditGate, type CreditCheckoutService, type CreditGateService } from "./credits/creditCheckoutService";
 import { createCreditOpsService } from "./credits/creditOpsService";
-import { CREDIT_PAYMENT_CLOSED, evaluateCreditPaymentConfig, type CreditPaymentConfigResult } from "./credits/creditPaymentConfig";
+import { createCreditHistoryService, type CreditHistoryService } from "./credits/creditHistory";
+import { CREDIT_PAYMENT_CLOSED, creditPaymentConfigFromEnv, type CreditPaymentConfigResult } from "./credits/creditPaymentConfig";
 import { createCreditSettlement } from "./credits/creditSettlement";
 import { createCreditWebhookService, type CreditWebhookService, type CreditWebhookSettings } from "./credits/creditWebhookService";
 import { createCardChangeService, type CardChangeService } from "./cardChangeService";
@@ -124,6 +125,8 @@ export interface BillingCreditDeps {
   checkout: CreditCheckoutService;
   admin: CreditAdminService;
   webhook: CreditWebhookService;
+  /** 크레딧 사용 내역(원장). */
+  history: CreditHistoryService;
 }
 
 /** 선불 크레딧 C2 구성. 생략하면 일반결제 키 없음(충전 결제 닫힘, tick 단계 없음, 웹훅 503). */
@@ -277,6 +280,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   const ageDeclaration = createAgeDeclarationService({ repo, clock });
   const credits: BillingCreditDeps = {
     ageDeclaration,
+    history: createCreditHistoryService(creditRepo),
     gate: createCreditGate({ paymentConfig: creditParts.paymentConfig, credits: creditRepo, orders: creditOrders, loadCheckoutSettings: loadSettings, clock, reviewUserIds: creditParts.reviewUserIds ?? [] }),
     checkout: createCreditCheckoutService({
       credits: creditRepo,
@@ -436,14 +440,7 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
   }
   const appleRepo = getDefaultAppleBillingRepository();
   // 선불 크레딧 C2 일반결제 키. 비어 있으면(기본) 조용히 닫힘, 값이 있는데 틀리면 이유 코드만 경고(키 값 없음).
-  const creditPaymentConfig = evaluateCreditPaymentConfig({
-    secretKey: env.tossPaymentSecretKey,
-    clientKey: env.tossPaymentClientKey,
-    billingSecretKey: env.tossSecretKey,
-    liveKeysAllowed: env.tossLiveKeysAllowed,
-    webOrigin: env.billingWebOrigin,
-    nodeEnv: env.nodeEnv,
-  });
+  const creditPaymentConfig = creditPaymentConfigFromEnv();
   if (!creditPaymentConfig.ok && creditPaymentConfig.reason !== "payment_keys_missing") {
     console.warn(`[billing] 크레딧 충전 일반결제 설정이 올바르지 않아 충전 결제를 닫습니다(이유: ${creditPaymentConfig.reason}).`);
   }
