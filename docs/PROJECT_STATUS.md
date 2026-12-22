@@ -794,7 +794,7 @@ GPU 없이 진행하는 유사 문제 DB 트랙(`Prompt/13. Similar Problem DB.m
 - 지표: `unjudgedAt5/10`(top-k 중 미판정 비율, 분모 min(k,len), 빈 결과 null) — overall/slice/perQuery, score report `sp2-score-v2`. 검증기 경고 `LABELS_DO_NOT_COVER_POOL`.
 - 오너 결정: depth 10. 실데이터 `data/aihub/71859/eval/labeled-s1.p1.json`(`sp2-draft-s1.p1`): 추가 1,603, 문항당 후보 36/47/55(min/median/max), 총 4,603. 오너 라벨 30개 보존(해당 문항 풀 47). `labeling-s1.p1.html` 약 4.1MB.
 - 검증: typecheck/lint/test/build PASS (api 105 files / 1437 tests, +51), Stage 1–3.5 CLI 3종 PASS, Playwright A–H·I-local·I-tamper·J0–J7(file:// 및 http 출처) PASS.
-- NOT VERIFIED: 실제 CDN 경로(이 환경), Safari/iPad 실기기, 오너 LAN 서버에서의 이관(127.0.0.1 http로만 확인).
+- 오너 LAN 서버(http)에서 이전 버전 진행분 이관 정상 확인(2026-12-22). NOT VERIFIED: Safari/iPad 실기기.
 - 이월 LOW: J7이 보강 전 unj@10>0을 단언하지 않음(단위 테스트는 단언), 이관은 1회뿐이라 옛/새 페이지 병행 시 진행 분기(런북: 새 페이지로 교체), labeler만 다른 동일 라벨 재가져오기는 unchanged, 보강 쿼리의 블라인드 순서 재정렬.
 - 다음: 오너 라벨링(새 페이지) → label-import → 기준 검색기 실제 점수. SP-3(크레딧 필요)는 자동 시작하지 않음.
 
