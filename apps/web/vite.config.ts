@@ -26,6 +26,7 @@ export const STATIC_HTML_PAGES = [
   "terms-v1.1.html",
   "terms-v1.2.html",
   "terms-v1.2-changes.html",
+  "credit-policy.html",
   "privacy-v1.0.html",
   "privacy-v1.1.html",
   "privacy-v1.1-changes.html",

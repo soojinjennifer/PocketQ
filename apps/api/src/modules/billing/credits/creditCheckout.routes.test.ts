@@ -182,6 +182,26 @@ describe("토스 심사 계정(CREDITS_REVIEW_USER_IDS, 테스트 키일 때만)
     expect(logs.some((l) => l.includes("심사 계정에 테스트 모드로 충전을 엽니다"))).toBe(true);
   });
 
+  it("심사 계정에는 '무료 기간에는 차감되지 않아요' 안내를 보내지 않는다(심사 계정은 실제로 차감된다). 일반 체험 회원에게는 그대로", async () => {
+    const trialing = "d0000000-0000-4000-8000-0000000000aa";
+    USERS["tok-trial"] = trialing;
+    const addTrialing = () =>
+      h.store.addUser(trialing, { trialEndsAt: kst("2027-02-10T10:00"), ageDeclaration: "adult_19_plus", ageDeclaredAt: kst("2026-12-20T10:00") });
+
+    setup();
+    addTrialing();
+    const member = await preview("tok-trial");
+    expect(member.body.available).toBe(true);
+    expect(member.body.noChargeNotice).toEqual(expect.stringContaining("차감"));
+
+    setup({ credits: { reviewUserIds: [trialing] }, checkoutSettings: null });
+    closeEverything(h);
+    addTrialing();
+    const reviewer = await preview("tok-trial");
+    expect(reviewer.body.available).toBe(true);
+    expect(reviewer.body.noChargeNotice).toBeNull();
+  });
+
   it("라이브 키면 심사 목록을 무시하고 닫힌다", async () => {
     const live = evaluateCreditPaymentConfig({
       secretKey: "live_sk_FAKElive0000000001",

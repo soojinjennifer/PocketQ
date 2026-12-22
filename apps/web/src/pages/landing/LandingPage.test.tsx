@@ -141,6 +141,8 @@ describe("LandingPage", () => {
     expect(terms).toHaveAttribute("href", "/terms.html");
     expect(privacy).not.toHaveAttribute("target");
     expect(terms).not.toHaveAttribute("target");
+    // 토스 포인트 충전 가맹 요건: 로그인 없이 볼 수 있는 크레딧 환불 정책(2026-12-22).
+    expect(within(footer).getByRole("link", { name: "크레딧 환불 정책" })).toHaveAttribute("href", "/credit-policy.html");
   });
 
   it("오너 앱 아이콘(글자 뺀 crop)을 Nav와 Why 카드에 1x/2x로 쓴다", () => {

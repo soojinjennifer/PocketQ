@@ -344,6 +344,15 @@ describe("재열람 계보", () => {
     expect(await charging.resolveReopenRoot(USER, "src")).toBeNull();
   });
 
+  it("스위치 off여도 토스 심사 계정은 계보를 잇는다 — 무료 운영 중에도 차감되므로 다시 풀 때 두 번 차감하지 않게", async () => {
+    repo.settings = { ...SETTINGS, enabled: false };
+    repo.sourceProblemIds.set("reopened-review", "root-review");
+    const review = createCreditCharging({ repo, clock: () => new Date("2027-01-10T03:00:00Z"), reviewUserIds: [USER] });
+    expect(await review.resolveReopenRoot(USER, "reopened-review")).toBe("root-review");
+    expect(await review.resolveReopenRoot(USER, "plain-review")).toBe("plain-review");
+    expect(await review.resolveReopenRoot("someone-else", "plain-review")).toBeNull();
+  });
+
   it("메모리에 원본이 있으면 그 root, 없으면 DB, 그것도 없으면 원본 자신", async () => {
     inMemoryProblemStore.set({
       problemId: "reopened-1",

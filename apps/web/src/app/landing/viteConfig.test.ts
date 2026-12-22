@@ -58,6 +58,7 @@ describe("vite 멀티 페이지 설정(랜딩 /home.html)", () => {
       "terms-v1.1.html",
       "terms-v1.2.html",
       "terms-v1.2-changes.html",
+      "credit-policy.html",
       "privacy-v1.0.html",
       "privacy-v1.1.html",
       "privacy-v1.1-changes.html",

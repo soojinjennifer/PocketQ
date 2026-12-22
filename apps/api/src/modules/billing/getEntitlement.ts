@@ -1,8 +1,7 @@
 import type { BillingRepository } from "../../infrastructure/persistence/billingRepository";
 import { billingRepository } from "../../infrastructure/persistence/billingRepository";
 import { creditRepository, type CreditRepository } from "../../infrastructure/persistence/creditRepository";
-import { env } from "../../config/env";
-import { creditPaymentConfigFromEnv } from "./credits/creditPaymentConfig";
+import { activeCreditReviewUserIds } from "./credits/creditPaymentConfig";
 import type { CreditSettings } from "./credits/creditSettings";
 import type { AuthenticatedUser } from "../../shared/types/auth-user";
 import { trialEndForSignup, type BillingSettings } from "./billingSettings";
@@ -211,10 +210,5 @@ export const entitlementService: EntitlementService = createEntitlementService({
   repo: billingRepository,
   clock: () => new Date(),
   credits: creditRepository,
-  creditReview: { userIds: env.creditsReviewUserIds, testMode: isCreditTestMode() },
+  creditReview: { userIds: activeCreditReviewUserIds(), testMode: true },
 });
-
-function isCreditTestMode(): boolean {
-  const config = creditPaymentConfigFromEnv();
-  return config.ok && config.config.mode === "test";
-}

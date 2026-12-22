@@ -71,3 +71,12 @@ export function creditPaymentConfigFromEnv(): CreditPaymentConfigResult {
     nodeEnv: env.nodeEnv,
   });
 }
+
+/**
+ * 토스 가맹 심사 계정(`CREDITS_REVIEW_USER_IDS`) 중 지금 쓰이는 목록. 충전 일반결제 키가 테스트 키일 때만 돌려주고, 라이브 키·키 없음이면 빈 목록이다.
+ * 무료 운영 중 심사 계정의 크레딧 차감(판정)과 재열람 계보(차감)가 같은 목록을 쓴다.
+ */
+export function activeCreditReviewUserIds(): readonly string[] {
+  const config = creditPaymentConfigFromEnv();
+  return config.ok && config.config.mode === "test" ? env.creditsReviewUserIds : [];
+}

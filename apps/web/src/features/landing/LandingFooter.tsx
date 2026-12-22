@@ -5,6 +5,7 @@ import { LANDING_CONTAINER, LANDING_FOCUS_RING, LANDING_HIT_AREA } from "./landi
 const LEGAL_LINKS = [
   { href: "/privacy.html", label: "개인정보처리방침" },
   { href: "/terms.html", label: "이용약관" },
+  { href: "/credit-policy.html", label: "크레딧 환불 정책" },
 ] as const;
 
 /**

@@ -10,6 +10,7 @@ import { billingAlert } from "../opsAlert";
 import { basicRefundRepository } from "../../../infrastructure/persistence/basicRefundRepository";
 import { createBasicUseRecorder, type BasicUseRecorder } from "../basicUseRecorder";
 import { getRequestBasicUse, getRequestCreditMode } from "./requestCreditMode";
+import { activeCreditReviewUserIds } from "./creditPaymentConfig";
 
 /**
  * 선불 크레딧 문제 단위 차감(C1, DC-1 B안).
@@ -65,6 +66,11 @@ export interface CreditChargingDeps {
   clock: () => Date;
   /** 정책 2026-12 §2.1: Basic 요청의 성공 제공 뒤 회차별 첫 유료 이용 기록. 생략하면 기록하지 않는다. */
   basicUse?: BasicUseRecorder;
+  /**
+   * 토스 가맹 심사 계정(테스트 키일 때만 넘긴다). 무료 운영 중에도 차감되므로, 크레딧 스위치가 꺼져 있어도 재열람 계보를 이어
+   * 같은 문제를 다시 풀 때 두 번 차감하지 않는다.
+   */
+  reviewUserIds?: readonly string[];
 }
 
 const NOOP_TICKET: ChargeTicket = Object.freeze({
@@ -126,7 +132,8 @@ function basicUseTicket(recorder: BasicUseRecorder, userId: string): ChargeTicke
   };
 }
 
-export function createCreditCharging({ repo, clock, basicUse }: CreditChargingDeps): CreditChargingService {
+export function createCreditCharging({ repo, clock, basicUse, reviewUserIds = [] }: CreditChargingDeps): CreditChargingService {
+  const reviewers = new Set(reviewUserIds);
   function alert(step: string, mode: CreditAccessMode, error: unknown, extra = ""): void {
     billingAlert("credit_charge_failed", {
       userId: mode.userId,
@@ -282,7 +289,7 @@ export function createCreditCharging({ repo, clock, basicUse }: CreditChargingDe
       } catch {
         enabled = false;
       }
-      if (!enabled) return null;
+      if (!enabled && !reviewers.has(userId)) return null;
       const stored = inMemoryProblemStore.get(sourceProblemId);
       if (stored && stored.userId === userId) return stored.rootProblemId ?? sourceProblemId;
       try {
@@ -372,6 +379,7 @@ export const creditCharging: CreditChargingService = createCreditCharging({
   repo: creditRepository,
   clock: () => new Date(),
   basicUse: createBasicUseRecorder({ repo: basicRefundRepository, clock: () => new Date() }),
+  reviewUserIds: activeCreditReviewUserIds(),
 });
 export const creditStatusService: CreditStatusService = createCreditStatusService(creditRepository);
 export const creditSweep = createCreditSweep(creditRepository);

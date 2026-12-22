@@ -383,7 +383,8 @@ export function createCreditCheckoutService(deps: CreditCheckoutDeps): CreditChe
         credits.listActivePacks(),
         profiles.getProfile(user.id),
         orders.findInflightOrder(user.id),
-        noChargeNotice(user),
+        // 심사 계정은 무료 운영 중에도 차감된다(getEntitlement `creditReview`) — "차감되지 않아요" 안내는 사실과 달라 뺀다.
+        gate.review ? Promise.resolve(null) : noChargeNotice(user),
       ]);
       const age = profile?.ageDeclaredAt ? profile.ageDeclaration : null;
       let blocker: CreditCheckoutBlocker | null = null;
