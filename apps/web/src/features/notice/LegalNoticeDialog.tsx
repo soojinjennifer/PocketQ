@@ -33,9 +33,12 @@ export function LegalNoticeDialog({ active, onAcknowledge }: LegalNoticeDialogPr
       </p>
       <div id={boxId}>
         <NoticeBox>
-          {notice.boxLines.map((line) => (
-            <p key={line}>{line}</p>
-          ))}
+          {/* 번호를 글 바깥(왼쪽)에 두어 줄이 바뀌어도 문장 시작이 한 줄로 맞는다. */}
+          <ol className="flex list-outside list-decimal flex-col gap-2 pl-5">
+            {notice.boxLines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ol>
         </NoticeBox>
       </div>
       <div>
@@ -43,7 +46,7 @@ export function LegalNoticeDialog({ active, onAcknowledge }: LegalNoticeDialogPr
           <MenuRow key={link.href} label={link.label} href={link.href} />
         ))}
       </div>
-      <p className={`${FOOTNOTE} break-keep`}>링크는 새 탭에서 열려요.</p>
+      <p className={`${FOOTNOTE} break-keep`}>링크는 새 탭에서 열립니다.</p>
       <Button variant="primary" onClick={onAcknowledge}>
         확인했어요
       </Button>

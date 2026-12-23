@@ -167,8 +167,8 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
 
     const dialog = await screen.findByRole("dialog", { name: NOTICE_TITLE });
     expect(router.state.location.pathname).toBe("/solve/pencilcanvas");
-    expect(dialog).toHaveAccessibleDescription(/판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있어요\./);
-    expect(dialog).toHaveAccessibleDescription(/2027년 1월 22일부터 적용돼요\./);
+    expect(dialog).toHaveAccessibleDescription(/판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있습니다\./);
+    expect(dialog).toHaveAccessibleDescription(/2027년 1월 22일부터 적용됩니다\./);
     expect(within(dialog).queryByRole("button", { name: "닫기" })).toBeNull();
     // Escape로 닫히지 않는다(DN-8).
     fireEvent.keyDown(document, { key: "Escape" });

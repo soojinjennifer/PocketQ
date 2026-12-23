@@ -46,7 +46,7 @@ export interface LegalNotice {
   title: string;
   /** 팝업 부제(Body 17/22 secondary) — 시행 전후 문구. */
   subtitle: Readonly<Record<LegalNoticePhase, string>>;
-  /** 팝업 안내 상자 줄. 맨 앞 "· "는 글자 그대로다(목록 기호 아님). */
+  /** 팝업 안내 상자의 번호 목록 항목(번호는 화면이 붙인다). */
   boxLines: readonly string[];
   /** 팝업 문서 링크 행(`MenuRow`, 새 탭). */
   links: readonly LegalNoticeLink[];
@@ -63,11 +63,11 @@ export interface LegalNotice {
  * 판매 안내 문장 — 2026-12-21 오너 결정(B): 무료 운영을 종료일 없이 이어 가므로 판매 시작일을 적지 않는다(토스 빌링 미신청,
  * 크레딧은 '포인트 충전' 업종 재심사). 시행 전후 같은 문장. 판매일이 정해지면 `version`을 올리고 날짜를 넣는다.
  */
-const SALE_LINE = "Basic 월정액과 크레딧 충전을 준비하고 있어요. 판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있어요.";
+const SALE_LINE = "Basic 월정액과 크레딧 충전을 준비하고 있습니다. 판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있습니다.";
 
 /** 기존 회원 안내 문장 — 12/30 전후 모두 같은 문장(날짜로 두 적용일을 밝힌다). */
 const EXISTING_MEMBER_LINE =
-  "기존 회원에게 자동으로 요금이 청구되지는 않아요. 기존 회원에게는 이용약관의 중요한 변경 사항이 2027년 1월 22일부터 적용돼요.";
+  "기존 회원에게 자동으로 요금이 청구되지는 않습니다. 기존 회원에게는 이용약관의 중요한 변경 사항이 2027년 1월 22일부터 적용됩니다.";
 
 export const TERMS_V1_2_NOTICE: LegalNotice = {
   id: "terms-v1.2",

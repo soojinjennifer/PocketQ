@@ -13,17 +13,17 @@ const UPCOMING = { notice: TERMS_V1_2_NOTICE, phase: "upcoming" as const };
 const EFFECTIVE = { notice: TERMS_V1_2_NOTICE, phase: "effective" as const };
 const TITLE = "유료 서비스 출시와 약관 개정 안내";
 const MEMBER_LINE =
-  "기존 회원에게 자동으로 요금이 청구되지는 않아요. 기존 회원에게는 이용약관의 중요한 변경 사항이 2027년 1월 22일부터 적용돼요.";
-const SUBTITLE_UPCOMING = `Basic 월정액과 크레딧 충전을 준비하고 있어요. 판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있어요. ${MEMBER_LINE}`;
-const SUBTITLE_EFFECTIVE = `Basic 월정액과 크레딧 충전을 준비하고 있어요. 판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있어요. ${MEMBER_LINE}`;
+  "기존 회원에게 자동으로 요금이 청구되지는 않습니다. 기존 회원에게는 이용약관의 중요한 변경 사항이 2027년 1월 22일부터 적용됩니다.";
+const SUBTITLE_UPCOMING = `Basic 월정액과 크레딧 충전을 준비하고 있습니다. 판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있습니다. ${MEMBER_LINE}`;
+const SUBTITLE_EFFECTIVE = `Basic 월정액과 크레딧 충전을 준비하고 있습니다. 판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있습니다. ${MEMBER_LINE}`;
 /** 공지문 `docs/legal/NOTICE_2026-12-22.md` §1 주요 내용 1~5의 요약. */
 const LINES = [
-  "· Basic 월 27,000원과 앞으로 제공할 크레딧 충전 상품의 이용·결제 조건을 안내해요.",
-  "· Basic 중도해지·미사용 환불과 미사용 유상 크레딧 환불 절차를 마련해요. 별도 환불 수수료는 없어요.",
-  "· 미성년자 결제에는 법정대리인 동의 절차를 적용해요.",
-  "· 개인정보 처리 목적·보유 기간·위탁·국외 이전 내용을 구체적으로 안내해요.",
-  "· 2026년 12월 30일부터 '봐 주세요' 진단 결과를 저장해 오답노트로 모아 보여 드려요.",
-  "· 만 14세 미만 가입은 2027년 1월 15일부터 법정대리인 동의·확인 절차를 거쳐 제공할 예정이에요.",
+  "Basic 월 27,000원과 앞으로 제공할 크레딧 충전 상품의 이용·결제 조건을 안내합니다.",
+  "Basic 중도해지·미사용 환불과 미사용 유상 크레딧 환불 절차를 마련합니다. 별도 환불 수수료는 없습니다.",
+  "미성년자 결제에는 법정대리인 동의 절차를 적용합니다.",
+  "개인정보 처리 목적·보유 기간·위탁·국외 이전 내용을 구체적으로 안내합니다.",
+  "2026년 12월 30일부터 '봐 주세요' 진단 결과를 저장해 오답노트로 모아 보여 드립니다.",
+  "만 14세 미만 가입은 2027년 1월 15일부터 법정대리인 동의·확인 절차를 거쳐 제공할 예정입니다.",
 ];
 const BANNER_UPCOMING = "유료 서비스 출시·약관 개정 안내 · 판매 시작일은 따로 안내, 기존 회원 1월 22일 적용";
 const BANNER_EFFECTIVE = "유료 서비스 출시·약관 개정 안내 · 판매 시작일은 따로 안내, 기존 회원 1월 22일 적용";
@@ -34,15 +34,14 @@ afterEach(() => {
 });
 
 describe("LegalNoticeDialog (Figma 595:1268)", () => {
-  it("제목·부제·안내 상자 다섯 줄·Footnote·확인 버튼 하나, X 없음, 확인 버튼에 포커스", () => {
+  it("제목·부제·안내 상자 번호 목록·Footnote·확인 버튼 하나, X 없음, 확인 버튼에 포커스", () => {
     render(<LegalNoticeDialog active={UPCOMING} onAcknowledge={vi.fn()} />);
     const dialog = screen.getByRole("dialog", { name: TITLE });
     expect(screen.getByText(SUBTITLE_UPCOMING)).toBeInTheDocument();
-    for (const line of LINES) {
-      expect(screen.getByText(line)).toBeInTheDocument();
-    }
-    expect(screen.getByText("링크는 새 탭에서 열려요.")).toBeInTheDocument();
-    expect(dialog.querySelector("ul, li")).toBeNull();
+    const list = dialog.querySelector("ol");
+    expect(list).toHaveClass("list-decimal", "list-outside");
+    expect([...(list?.children ?? [])].map((item) => item.textContent)).toEqual(LINES);
+    expect(screen.getByText("링크는 새 탭에서 열립니다.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "닫기" })).toBeNull();
     expect(screen.getAllByRole("button")).toHaveLength(1);
     // 길어진 팝업은 화면 밖 버튼 대신 제목에 첫 포커스(정책 개편 P0 사후 검수).
@@ -61,7 +60,7 @@ describe("LegalNoticeDialog (Figma 595:1268)", () => {
       expect(dialog).toHaveTextContent("판매 시작일은 따로 알려 드리고");
       expect(dialog).not.toHaveTextContent("12월 30일부터 Basic");
       expect(dialog).toHaveTextContent("2027년 1월 22일");
-      expect(dialog).toHaveTextContent("자동으로 요금이 청구되지는 않아요");
+      expect(dialog).toHaveTextContent("자동으로 요금이 청구되지는 않습니다");
       // 동의라는 말은 법정대리인 동의 절차 안내에만 나온다(제목·부제·버튼·링크에는 없음).
       expect(screen.getByRole("heading", { name: TITLE })).not.toHaveTextContent("동의");
       expect(screen.getByText(active.notice.subtitle[active.phase])).not.toHaveTextContent("동의");
