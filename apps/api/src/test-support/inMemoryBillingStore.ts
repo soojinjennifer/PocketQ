@@ -16,6 +16,7 @@ import type { AgeDeclaration, SubscriptionStatus } from "shared-types";
 import type { BillingSettings } from "../modules/billing/billingSettings";
 import { isRevokePastPeriod, REVOKE_DOWNGRADED_CODE } from "../modules/billing/refundRules";
 import { computeCycleRefund } from "../modules/billing/basicRefundRules";
+import { kstParts } from "../modules/billing/kstTime";
 import type { BasicRefundRepository, TerminateResult } from "../infrastructure/persistence/basicRefundRepository";
 import type { CheckoutSettings } from "../modules/billing/checkoutAvailability";
 import type { BillingRepository } from "../infrastructure/persistence/billingRepository";
@@ -224,6 +225,13 @@ interface GuardianRow extends GuardianConsentRecord {
   revokeTokenHash: string | null;
   decidedIp: string | null;
 }
+
+const IDENTITY_CLEARED = {
+  identityVerificationId: null,
+  identityVerificationIssuedAt: null,
+  identityVerifiedAt: null,
+  identityVerificationMethod: null,
+} as const;
 
 class UniqueViolation extends Error {
   readonly code = "23505";
@@ -730,7 +738,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
             g.status === "approved" &&
             g.shownPlanId === condition.planId &&
             g.shownAmount === condition.amount &&
-            g.shownInterval === condition.interval,
+            g.shownInterval === condition.interval &&
+            (condition.requireIdentity !== true || g.identityVerifiedAt !== null),
         );
       return row ? clone(row) : null;
     },
@@ -746,6 +755,9 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         nameAttempts: 0,
         revokeTokenHash: null,
         decidedIp: null,
+        ...IDENTITY_CLEARED,
+        identityVerificationStartCount: 0,
+        identityVerificationStartDay: null,
       };
       guardians.push(row);
       return { record: clone(row) };
@@ -754,7 +766,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       await tick();
       const row = guardians.find((g) => g.id === id && g.status === "pending");
       if (!row) return null;
-      Object.assign(row, { ...patch, nameAttempts: 0 });
+      // DB 트리거 guardian_consents_identity_reset과 같게: 토큰이 바뀌면 본인확인을 비운다(시작 횟수는 유지).
+      Object.assign(row, { ...patch, nameAttempts: 0, ...IDENTITY_CLEARED });
       return clone(row);
     },
     async markSent(id, sendCount, sentAt) {
@@ -768,7 +781,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     async markExpired(id) {
       await tick();
       const row = guardians.find((g) => g.id === id && g.status === "pending");
-      if (row) row.status = "expired";
+      if (row) Object.assign(row, { status: "expired", ...IDENTITY_CLEARED });
     },
     async findByTokenHash(tokenHash) {
       await tick();
@@ -786,7 +799,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       const row = guardians.find((g) => g.id === id && g.status === "pending");
       if (!row) return null;
       row.nameAttempts += 1;
-      if (row.nameAttempts >= maxAttempts) row.status = "expired";
+      if (row.nameAttempts >= maxAttempts) Object.assign(row, { status: "expired", ...IDENTITY_CLEARED });
       return row.nameAttempts;
     },
     async decide(input) {
@@ -795,11 +808,52 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       if (!row || row.status !== "pending" || row.tokenExpiresAt.getTime() <= clock().getTime()) {
         return { applied: false, status: row?.status ?? null };
       }
+      if (input.decision === "approve" && input.requireIdentity && row.identityVerifiedAt === null) {
+        return { applied: false, status: row.status, identityRequired: true };
+      }
       row.status = input.decision === "approve" ? "approved" : "declined";
       row.decidedAt = clock();
       row.decidedIp = null;
       row.revokeTokenHash = input.decision === "approve" ? input.revokeHash : null;
       return { applied: true, status: row.status };
+    },
+    async issueIdentityVerification(id, identityVerificationId, maxPerDay) {
+      await tick();
+      // RPC billing_guardian_identity_issue와 같게(읽기·쓰기 사이에 await 없음).
+      const row = guardians.find((g) => g.id === id);
+      const now = clock();
+      if (!row || row.status !== "pending" || row.tokenExpiresAt.getTime() <= now.getTime()) return { applied: false, reason: "not_pending" };
+      if (row.identityVerifiedAt !== null) return { applied: false, reason: "already_verified" };
+      const kst = kstParts(now);
+      const day = `${kst.year}-${String(kst.month).padStart(2, "0")}-${String(kst.day).padStart(2, "0")}`;
+      const sameDay = row.identityVerificationStartDay === day;
+      if (sameDay && row.identityVerificationStartCount >= maxPerDay) return { applied: false, reason: "rate_limited" };
+      if (guardians.some((g) => g.identityVerificationId === identityVerificationId)) throw new UniqueViolation("23505 guardian_consents_identity_verification_id_key");
+      row.identityVerificationId = identityVerificationId;
+      row.identityVerificationIssuedAt = now;
+      row.identityVerificationStartCount = sameDay ? row.identityVerificationStartCount + 1 : 1;
+      row.identityVerificationStartDay = day;
+      return { applied: true };
+    },
+    async findByIdentityVerificationId(identityVerificationId) {
+      await tick();
+      const row = guardians.find((g) => g.identityVerificationId === identityVerificationId && !deletedUsers.has(g.userId));
+      return row ? clone(row) : null;
+    },
+    async markIdentityVerified(input) {
+      await tick();
+      const row = guardians.find(
+        (g) =>
+          g.id === input.id &&
+          g.identityVerificationId === input.identityVerificationId &&
+          g.identityVerifiedAt === null &&
+          g.status === "pending" &&
+          g.tokenExpiresAt.getTime() > clock().getTime(),
+      );
+      if (!row) return null;
+      row.identityVerifiedAt = clock();
+      row.identityVerificationMethod = input.method;
+      return row.identityVerifiedAt;
     },
     async revoke(revokeHash) {
       await tick();

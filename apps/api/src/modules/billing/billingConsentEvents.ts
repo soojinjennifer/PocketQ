@@ -86,8 +86,15 @@ export type GuardianConsentDecision = "approve" | "decline" | "withdraw";
 /**
  * 보호자 결제 동의(승인·거절·철회). 대상은 학생(회원), 행위자는 보호자. `guardianReference`는 `guardian_consents.id`뿐(이름·연락처 금지).
  * 키 `guardian:{id}:{decision}` — 한 동의 요청당 결정·철회 각 1건.
+ * 본인확인을 거친 승인이면 `verificationMethod`(채널 단위 값)·`verificationReference`(포트원 본인인증 id)를 남긴다(2026-12-24 D4 — 개인정보 없음).
  */
-export function guardianPaymentConsentEvent(input: { studentUserId: string; guardianConsentId: string; decision: GuardianConsentDecision }): NewConsentEvent {
+export function guardianPaymentConsentEvent(input: {
+  studentUserId: string;
+  guardianConsentId: string;
+  decision: GuardianConsentDecision;
+  verificationMethod?: string;
+  verificationReference?: string;
+}): NewConsentEvent {
   const action: ConsentAction = input.decision === "approve" ? "agree" : input.decision === "decline" ? "decline" : "withdraw";
   return {
     subjectUserId: input.studentUserId,
@@ -98,6 +105,8 @@ export function guardianPaymentConsentEvent(input: { studentUserId: string; guar
     documentRef: GUARDIAN_DOCUMENT?.ref ?? null,
     scope: {},
     action,
+    ...(input.verificationMethod ? { verificationMethod: input.verificationMethod } : {}),
+    ...(input.verificationReference ? { verificationReference: input.verificationReference } : {}),
     retentionClass: GUARDIAN_DOCUMENT?.retentionClass ?? "transaction_5y",
     idempotencyKey: `guardian:${input.guardianConsentId}:${input.decision}`,
   };

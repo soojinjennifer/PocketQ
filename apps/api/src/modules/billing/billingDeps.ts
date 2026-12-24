@@ -60,8 +60,12 @@ import {
 import { createCheckoutService, type CheckoutService } from "./checkoutService";
 import { entitlementService, type EntitlementService } from "./getEntitlement";
 import { createGuardianConsentService, type GuardianConsentService } from "./guardianConsentService";
-import { CLOSED_MINOR_PAYMENT_POLICY, createMinorPaymentPolicy, type MinorPaymentPolicy } from "./minorPaymentPolicy";
-import { createIdentityVerificationService } from "../../infrastructure/identity/identityVerificationService";
+import { CLOSED_MINOR_PAYMENT_POLICY, createMinorPaymentPolicies, type MinorPaymentPolicy } from "./minorPaymentPolicy";
+import {
+  createIdentityVerificationService,
+  DISABLED_IDENTITY_VERIFICATION,
+  type IdentityVerificationService,
+} from "../../infrastructure/identity/identityVerificationService";
 
 /** 결제 Phase 3 관리자·내부 작업 인증 설정. 값이 비면 닫힘(계획 §7.3). */
 export interface BillingOpsAccess {
@@ -174,10 +178,16 @@ export interface BillingPhase2Parts {
   /** 정책 2026-12 P1b: 결제·Apple·보호자 동의의 `consent_events` 기록 저장소. 생략하면 기록하지 않는다(운영 기본 구성은 Supabase). */
   consentRepo?: Pick<ConsentRepository, "insertEvents">;
   /**
-   * 만 19세 미만 Basic 결제 열림 정책(약관 v1.2 제6조의8 제2항, 2026-12-20). 생략하면 닫힘 — 운영 기본 구성은
-   * 본인확인 서비스로 만든 정책(지금은 `GUARDIAN_IDENTITY_FLOW_READY = false`라 항상 닫힘)을 넘긴다.
+   * 만 19세 미만 Basic(토스) 결제 열림 정책(약관 v1.2 제6조의8 제2항, 2026-12-20·12-24). 생략하면 닫힘 — 운영 기본 구성은
+   * `createMinorPaymentPolicies(본인확인, MINOR_BASIC_PURCHASE_ENABLED).basic`을 넘긴다.
    */
   minorPayment?: MinorPaymentPolicy;
+  /** 만 19세 미만 Apple 구매 자격 정책. 생략하면 닫힘(운영은 항상 닫힘, 2026-12-24 D6). */
+  minorApplePayment?: MinorPaymentPolicy;
+  /** 만 19세 미만 선불 충전 정책. 생략하면 닫힘(운영은 항상 닫힘, L1 §6B.8). */
+  minorCreditPayment?: MinorPaymentPolicy;
+  /** 보호자 본인확인(포트원). 생략하면 닫힘. */
+  identity?: IdentityVerificationService;
   /** 선불 크레딧 C2. 생략하면 닫힘. */
   credits?: BillingCreditParts;
 }
@@ -188,6 +198,9 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   setBillingAlertClock(() => clock().getTime());
   const consentEvents = createBillingConsentRecorder(parts.consentRepo, clock);
   const minorPayment = parts.minorPayment ?? CLOSED_MINOR_PAYMENT_POLICY;
+  const minorApplePayment = parts.minorApplePayment ?? CLOSED_MINOR_PAYMENT_POLICY;
+  const minorCreditPayment = parts.minorCreditPayment ?? CLOSED_MINOR_PAYMENT_POLICY;
+  const identity = parts.identity ?? DISABLED_IDENTITY_VERIFICATION;
   const loadSettings = parts.loadSettings ?? (() => repo.getCheckoutSettings());
   const availability = createCheckoutAvailability({
     config,
@@ -227,7 +240,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   });
   const apple: AppleBillingDeps = {
     config: appleParts.config,
-    eligibility: createAppleEligibilityService({ config: appleParts.config, appleRepo: appleParts.repo, repo, guardianRepo, expiry, loadSettings, clock, consentEvents, minorPayment }),
+    eligibility: createAppleEligibilityService({ config: appleParts.config, appleRepo: appleParts.repo, repo, guardianRepo, expiry, loadSettings, clock, consentEvents, minorPayment: minorApplePayment }),
     transactions: createAppleTransactionService({
       config: appleParts.config,
       clientsFactory: appleParts.clientsFactory,
@@ -289,7 +302,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
       entitlement,
       paymentFactory,
       settlement: creditSettlement,
-      minorPayment,
+      minorPayment: minorCreditPayment,
       consentEvents,
       clock,
       ...(parts.sleep ? { sleep: parts.sleep } : {}),
@@ -382,7 +395,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
       ...(parts.confirmPollMs !== undefined ? { confirmPollMs: parts.confirmPollMs } : {}),
     }),
     ageDeclaration,
-    guardian: createGuardianConsentService({ repo, guardianRepo, notifier, clock, consentEvents, minorPayment }),
+    guardian: createGuardianConsentService({ repo, guardianRepo, notifier, clock, consentEvents, minorPayment, identity }),
   };
 }
 
@@ -441,6 +454,9 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
   const appleRepo = getDefaultAppleBillingRepository();
   // 선불 크레딧 C2 일반결제 키. 비어 있으면(기본) 조용히 닫힘, 값이 있는데 틀리면 이유 코드만 경고(키 값 없음).
   const creditPaymentConfig = creditPaymentConfigFromEnv();
+  // 약관 v1.2 제6조의8 제2항·2026-12-24 D6: 미성년 Basic(토스)은 본인확인 + MINOR_BASIC_PURCHASE_ENABLED일 때만, Apple 구매·충전은 닫힘.
+  const identity = createIdentityVerificationService();
+  const minorPolicies = createMinorPaymentPolicies(identity, env.minorBasicPurchaseEnabled);
   if (!creditPaymentConfig.ok && creditPaymentConfig.reason !== "payment_keys_missing") {
     console.warn(`[billing] 크레딧 충전 일반결제 설정이 올바르지 않아 충전 결제를 닫습니다(이유: ${creditPaymentConfig.reason}).`);
   }
@@ -474,8 +490,10 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
     tossFactory: createLazyTossClientFactory(),
     entitlement: entitlementService,
     consentRepo: createConsentRepository(),
-    // 약관 v1.2 제6조의8 제2항: 보호자 본인확인 절차가 준비될 때까지 만 19세 미만 Basic 결제는 닫힌다(minorPaymentPolicy).
-    minorPayment: createMinorPaymentPolicy(createIdentityVerificationService()),
+    minorPayment: minorPolicies.basic,
+    minorApplePayment: minorPolicies.apple,
+    minorCreditPayment: minorPolicies.credits,
+    identity,
     clock: () => new Date(),
     loadSettings: () => (isBillingCheckoutDatabaseActive() ? repo.getCheckoutSettings() : Promise.resolve(null)),
     apple: {

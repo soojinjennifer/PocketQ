@@ -31,6 +31,16 @@ export interface GuardianConsentRecord {
   lastSentAt: Date | null;
   nameAttempts: number;
   createdAt: Date;
+  /** 서버가 발급한 포트원 본인인증 id(`gv_…`). 재발송·만료 때 비운다(DB 트리거). */
+  identityVerificationId: string | null;
+  identityVerificationIssuedAt: Date | null;
+  /** 보호자 본인확인(성년 확인 포함)이 끝난 시각. 이름·전화번호·생년월일·CI는 저장하지 않는다(2026-12-24 D4). */
+  identityVerifiedAt: Date | null;
+  identityVerificationMethod: string | null;
+  /** 한국 시간 `identityVerificationStartDay` 날짜의 본인인증 시작 횟수(재발송해도 유지). */
+  identityVerificationStartCount: number;
+  /** "YYYY-MM-DD"(KST). */
+  identityVerificationStartDay: string | null;
 }
 
 export interface NewGuardianConsent {
@@ -56,13 +66,22 @@ export interface ConsentCondition {
   planId: string;
   amount: number;
   interval: string;
+  /**
+   * 새 결제(체크아웃·재결제·preview)에서 보호자 본인확인이 끝난 동의만 인정할지(2026-12-24 D5). 미성년 Basic이 열려 있을 때만 true.
+   * 정기 갱신(SQL RPC)은 이 조건을 쓰지 않는다 — 기존 승인 동의로 계속된다.
+   */
+  requireIdentity?: boolean;
 }
 
 export interface GuardianDecideInput {
   tokenHash: string;
   decision: "approve" | "decline";
   revokeHash: string | null;
+  /** 승인에 보호자 본인확인(identity_verified_at)이 필요한지(RPC `p_require_identity`). 거절에는 쓰지 않는다(D9). */
+  requireIdentity: boolean;
 }
+
+export type IdentityIssueResult = { applied: true } | { applied: false; reason: "not_pending" | "already_verified" | "rate_limited" };
 
 export interface GuardianRevokeResult {
   applied: boolean;
@@ -96,14 +115,35 @@ export interface GuardianConsentRepository {
    * maxAttempts에 닿으면 같은 UPDATE로 expired로 바꾼다(병렬 오답도 하나씩 센다). pending이 아니면 null.
    */
   recordNameMismatch(id: string, maxAttempts: number): Promise<number | null>;
-  decide(input: GuardianDecideInput): Promise<{ applied: boolean; status: GuardianConsentRowStatus | null }>;
+  /** `identityRequired`: 적용되지 않은 이유가 본인확인 미완료(행은 pending·만료 전). */
+  decide(input: GuardianDecideInput): Promise<{ applied: boolean; status: GuardianConsentRowStatus | null; identityRequired?: boolean }>;
+  /**
+   * 본인인증 id 발급(RPC `billing_guardian_identity_issue`): pending·만료 전·미확인 행에만, KST 하루 maxPerDay회.
+   * 같은 행의 이전 id는 이 id로 바뀐다(이전 id로는 완료할 수 없다).
+   */
+  issueIdentityVerification(id: string, identityVerificationId: string, maxPerDay: number): Promise<IdentityIssueResult>;
+  /** 학생이 탈퇴한 동의(user_id null)는 null. */
+  findByIdentityVerificationId(identityVerificationId: string): Promise<GuardianConsentRecord | null>;
+  /** 발급한 id와 같고 아직 미확인인 pending 행만(CAS, RPC `billing_guardian_identity_mark_verified`). 적용되면 확인 시각. */
+  markIdentityVerified(input: { id: string; identityVerificationId: string; method: string }): Promise<Date | null>;
   revoke(revokeHash: string): Promise<GuardianRevokeResult>;
   /** 학생 닉네임·이메일(auth.admin.getUserById). 전체 이메일은 서비스가 마스킹해서만 내보낸다. */
   getStudent(userId: string): Promise<StudentInfo | null>;
 }
 
-const CONSENT_COLUMNS =
+const LEGACY_CONSENT_COLUMNS =
   "id,user_id,guardian_name,guardian_relation,guardian_contact,guardian_contact_masked,token_hash,token_expires_at,status,shown_plan_id,shown_amount,shown_interval,terms_version,decided_at,revoked_at,send_count,last_sent_at,name_attempts,created_at";
+const CONSENT_COLUMNS =
+  LEGACY_CONSENT_COLUMNS +
+  ",identity_verification_id,identity_verification_issued_at,identity_verified_at,identity_verification_method,identity_verification_start_count,identity_verification_start_day";
+
+/** 본인확인 컬럼(20270209000000_guardian_identity.sql)이 아직 없을 때 PostgREST·Postgres가 돌려주는 코드. */
+function isMissingIdentityColumn(error: unknown): boolean {
+  const record = asRow(error);
+  const code = record["code"];
+  const message = typeof record["message"] === "string" ? record["message"] : "";
+  return (code === "42703" || code === "PGRST204") && message.includes("identity_verif");
+}
 const ROW_STATUSES: readonly GuardianConsentRowStatus[] = ["pending", "approved", "declined", "expired", "revoked"];
 const SUBSCRIPTION_STATUSES: readonly SubscriptionStatus[] = ["incomplete", "active", "cancel_scheduled", "past_due", "expired", "refunded"];
 
@@ -160,6 +200,12 @@ function mapConsent(row: Record<string, unknown>): GuardianConsentRecord {
     lastSentAt: toDate(row["last_sent_at"]),
     nameAttempts: int(row["name_attempts"]),
     createdAt: requireValue(toDate(row["created_at"]), "created_at"),
+    identityVerificationId: str(row["identity_verification_id"]),
+    identityVerificationIssuedAt: toDate(row["identity_verification_issued_at"]),
+    identityVerifiedAt: toDate(row["identity_verified_at"]),
+    identityVerificationMethod: str(row["identity_verification_method"]),
+    identityVerificationStartCount: int(row["identity_verification_start_count"]),
+    identityVerificationStartDay: str(row["identity_verification_start_day"]),
   };
 }
 
@@ -181,12 +227,29 @@ function patchRow(patch: PendingPatch): Record<string, unknown> {
     terms_version: patch.termsVersion,
     send_count: patch.sendCount,
     name_attempts: 0,
+    // 본인확인 값(id·시각·방법)은 여기서 쓰지 않는다 — 토큰이 바뀌면 DB 트리거 guardian_consents_identity_reset이 비운다(시작 횟수는 남긴다).
+    // 마이그레이션 적용 전에도 이 update가 깨지지 않게 하기 위해서다.
   };
 }
 
 export function createGuardianConsentRepository(getClient: () => SupabaseClient): GuardianConsentRepository {
+  // 마이그레이션 적용 전에 API가 먼저 배포돼도 기존 보호자 흐름이 깨지지 않게, 본인확인 컬럼이 없으면 예전 컬럼으로 한 번 다시 읽는다
+  // (본인확인 값은 null — 미성년 Basic이 닫혀 있는 기본 상태와 같다). 매번 새 컬럼부터 시도하므로 SQL을 적용하면 재시작 없이 새 컬럼을 쓴다.
+  let warnedMissing = false;
+  async function withColumns<T extends { error: unknown }>(run: (columns: string) => PromiseLike<T>): Promise<T> {
+    const result = await run(CONSENT_COLUMNS);
+    if (result.error && isMissingIdentityColumn(result.error)) {
+      if (!warnedMissing) {
+        warnedMissing = true;
+        console.warn("[guardianConsentRepository] 본인확인 컬럼이 없어 예전 컬럼으로 읽습니다(20270209000000_guardian_identity.sql 적용 필요).");
+      }
+      return run(LEGACY_CONSENT_COLUMNS);
+    }
+    return result;
+  }
+
   async function findOne(column: string, value: string): Promise<GuardianConsentRecord | null> {
-    const { data, error } = await getClient().from("guardian_consents").select(CONSENT_COLUMNS).eq(column, value).maybeSingle();
+    const { data, error } = await withColumns((columns) => getClient().from("guardian_consents").select(columns).eq(column, value).maybeSingle());
     if (error) throw error;
     if (!data) return null;
     const row = asRow(data);
@@ -197,56 +260,55 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
 
   return {
     async getLatest(userId) {
-      const { data, error } = await getClient()
-        .from("guardian_consents")
-        .select(CONSENT_COLUMNS)
-        .eq("user_id", userId)
-        .order("created_at", { ascending: false })
-        .limit(1);
+      const { data, error } = await withColumns((columns) =>
+        getClient().from("guardian_consents").select(columns).eq("user_id", userId).order("created_at", { ascending: false }).limit(1),
+      );
       if (error) throw error;
       const row = firstRow(data);
       return row ? mapConsent(row) : null;
     },
 
     async findPending(userId) {
-      const { data, error } = await getClient()
-        .from("guardian_consents")
-        .select(CONSENT_COLUMNS)
-        .eq("user_id", userId)
-        .eq("status", "pending")
-        .limit(1);
+      const { data, error } = await withColumns((columns) =>
+        getClient().from("guardian_consents").select(columns).eq("user_id", userId).eq("status", "pending").limit(1),
+      );
       if (error) throw error;
       const row = firstRow(data);
       return row ? mapConsent(row) : null;
     },
 
     async findApproved(userId, condition) {
-      const { data, error } = await getClient()
-        .from("guardian_consents")
-        .select(CONSENT_COLUMNS)
-        .eq("user_id", userId)
-        .eq("status", "approved")
-        .eq("shown_plan_id", condition.planId)
-        .eq("shown_amount", condition.amount)
-        .eq("shown_interval", condition.interval)
-        .order("decided_at", { ascending: false })
-        .limit(1);
+      const { data, error } = await withColumns((columns) => {
+        let query = getClient()
+          .from("guardian_consents")
+          .select(columns)
+          .eq("user_id", userId)
+          .eq("status", "approved")
+          .eq("shown_plan_id", condition.planId)
+          .eq("shown_amount", condition.amount)
+          .eq("shown_interval", condition.interval);
+        // 본인확인 필요(미성년 Basic 열림)는 마이그레이션 적용 뒤에만 켠다 — 컬럼이 없으면 이 조건은 오류로 끝난다(fail closed).
+        if (condition.requireIdentity === true) query = query.not("identity_verified_at", "is", null);
+        return query.order("decided_at", { ascending: false }).limit(1);
+      });
       if (error) throw error;
       const row = firstRow(data);
       return row ? mapConsent(row) : null;
     },
 
     async insertPending(input) {
-      const { data, error } = await getClient()
-        .from("guardian_consents")
-        .insert({
-          id: input.id,
-          user_id: input.userId,
-          status: "pending",
-          created_at: input.createdAt.toISOString(),
-          ...patchRow(input),
-        })
-        .select(CONSENT_COLUMNS);
+      const { data, error } = await withColumns((columns) =>
+        getClient()
+          .from("guardian_consents")
+          .insert({
+            id: input.id,
+            user_id: input.userId,
+            status: "pending",
+            created_at: input.createdAt.toISOString(),
+            ...patchRow(input),
+          })
+          .select(columns),
+      );
       if (error) {
         if (isUniqueViolation(error)) return { conflict: true };
         throw error;
@@ -257,12 +319,9 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
     },
 
     async updatePending(id, patch) {
-      const { data, error } = await getClient()
-        .from("guardian_consents")
-        .update(patchRow(patch))
-        .eq("id", id)
-        .eq("status", "pending")
-        .select(CONSENT_COLUMNS);
+      const { data, error } = await withColumns((columns) =>
+        getClient().from("guardian_consents").update(patchRow(patch)).eq("id", id).eq("status", "pending").select(columns),
+      );
       if (error) throw error;
       const row = firstRow(data);
       return row ? mapConsent(row) : null;
@@ -304,10 +363,44 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
         p_ip: null,
         p_ua: null,
         p_revoke_hash: input.revokeHash,
+        // 필요할 때만 넘긴다 — false면 5인자 호출이라 마이그레이션 적용 전(예전 함수)에도 그대로 동작한다.
+        ...(input.requireIdentity ? { p_require_identity: true } : {}),
       });
       if (response.error) throw response.error;
       const row = asRow(response.data as unknown);
-      return { applied: row["applied"] === true, status: rowStatus(row["status"]) };
+      return {
+        applied: row["applied"] === true,
+        status: rowStatus(row["status"]),
+        ...(row["reason"] === "identity_required" ? { identityRequired: true } : {}),
+      };
+    },
+
+    async issueIdentityVerification(id, identityVerificationId, maxPerDay) {
+      const response = await getClient().rpc("billing_guardian_identity_issue", {
+        p_id: id,
+        p_verification_id: identityVerificationId,
+        p_max: maxPerDay,
+      });
+      if (response.error) throw response.error;
+      const row = asRow(response.data as unknown);
+      if (row["applied"] === true) return { applied: true };
+      const reason = row["reason"];
+      return { applied: false, reason: reason === "already_verified" || reason === "rate_limited" ? reason : "not_pending" };
+    },
+
+    findByIdentityVerificationId(identityVerificationId) {
+      return findOne("identity_verification_id", identityVerificationId);
+    },
+
+    async markIdentityVerified(input) {
+      const response = await getClient().rpc("billing_guardian_identity_mark_verified", {
+        p_id: input.id,
+        p_verification_id: input.identityVerificationId,
+        p_method: input.method,
+      });
+      if (response.error) throw response.error;
+      const row = asRow(response.data as unknown);
+      return row["applied"] === true ? toDate(row["verified_at"]) : null;
     },
 
     async revoke(revokeHash) {

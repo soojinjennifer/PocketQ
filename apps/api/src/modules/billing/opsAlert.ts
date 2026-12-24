@@ -71,6 +71,9 @@ export type BillingAlertKind =
   | "guardian_mail_failed"
   | "guardian_mail_rejected"
   | "guardian_receipt_failed"
+  // 보호자 본인확인(포트원, 2026-12-24): 설정·인증 오류(critical) / 일시 실패(timeout·network·5xx·응답 모양, warn, 집계)
+  | "guardian_identity_config_invalid"
+  | "guardian_identity_provider_failed"
   // 선불 크레딧 C1(DC-6): 차감 RPC 실패로 차감 없이 허용함, 또는 확정 전에 예약이 반환돼 결과가 무료로 나감(critical)
   | "credit_charge_failed"
   // 선불 크레딧 C2: 닫힌(failed·expired) 충전 주문이 토스에서 승인돼 있어 지급함(warn) / 토스에서 직접 취소된 충전(우리 요청 없음, critical — 관리자 회수)
@@ -115,6 +118,7 @@ export const WARN_ALERT_KINDS: ReadonlySet<BillingAlertKind> = new Set<BillingAl
   "apple_price_increase",
   "apple_reconcile_drift",
   "guardian_mail_failed",
+  "guardian_identity_provider_failed",
   "consent_record_failed",
   "credit_paid_recovered",
   "credit_mode_mismatch",
@@ -128,6 +132,7 @@ export const AGGREGATED_ALERT_KINDS: ReadonlySet<BillingAlertKind> = new Set<Bil
   "apple_api_error",
   "webhook_signature_invalid",
   "guardian_mail_failed",
+  "guardian_identity_provider_failed",
 ]);
 
 /** 같은 키 재알림 간격: 즉시, 10분, 1시간, 6시간, 24시간(이후 24시간마다). */

@@ -84,6 +84,19 @@ export type ErrorCode =
   | "guardian_token_expired"
   /** 보호자 동의 요청을 보낼 발송 수단이 준비되지 않았다(503, Q-O5). */
   | "guardian_notifier_unavailable"
+  /**
+   * 보호자 본인확인이 필요한 승인인데 본인확인이 끝나지 않았거나 관계 확인(`guardianRelationshipConfirmed`)이 없다(403, 2026-12-24 D11).
+   * `details.reason`: `"identity_not_verified"` | `"relationship_not_confirmed"`.
+   */
+  | "guardian_identity_required"
+  /** 보호자 본인확인을 지금 쓸 수 없다 — 미성년 결제가 닫혀 있거나 포트원 조회 실패(503). 다시 시도할 수 있다. */
+  | "identity_verification_unavailable"
+  /** 발급한 본인인증 요청이 30분을 넘겼다(410). 본인인증을 다시 시작한다. */
+  | "identity_verification_expired"
+  /** 포트원 본인인증이 완료되지 않았다(미완료·실패·다른 채널·id 불일치·생년월일 확인 불가, 409). */
+  | "identity_not_verified"
+  /** 본인인증한 사람이 만 19세 미만이다 — 법정대리인(성년)만 동의할 수 있다(403). */
+  | "guardian_not_adult"
   /** 관리할 토스 구독이 없다(404, 결제 Phase 3). */
   | "subscription_not_found"
   /** 지금 상태에서는 해지할 수 없다(incomplete·expired·refunded·기간 종료, 409). */
@@ -833,6 +846,35 @@ export interface GuardianConsentView {
   decidedAt?: string;
   /** revoked일 때 철회 시각. */
   revokedAt?: string;
+  /** 보호자 본인확인 상태(2026-12-24). 예전 서버 응답에는 없을 수 있다 — 없으면 `required: false`로 본다. */
+  identity?: GuardianIdentityStatus;
+}
+
+/**
+ * 보호자 화면의 본인확인 상태. `required`가 true일 때만 `storeId`·`channelKey`(포트원 SDK 공개값, 웹 env 없음)를 싣는다.
+ * 본인확인 결과(이름·전화번호·생년월일)는 어디에도 싣지 않는다.
+ */
+export interface GuardianIdentityStatus {
+  /** 승인에 본인확인이 필요한지(미성년 Basic 결제가 열려 있을 때 true). 거절에는 필요 없다. */
+  required: boolean;
+  /** 이 동의 링크로 본인확인을 마쳤는지. */
+  verified: boolean;
+  storeId?: string;
+  channelKey?: string;
+}
+
+/** `POST /api/guardian-consents/:token/identity-verification` — 본인인증 시작(포트원 SDK `requestIdentityVerification`에 넘길 값). */
+export interface GuardianIdentityStartResponse {
+  /** 서버가 만든 본인인증 id(`gv_` + 32자 hex). 30분 동안 유효, 다시 시작하면 이전 id는 무효. */
+  identityVerificationId: string;
+  storeId: string;
+  channelKey: string;
+}
+
+/** `POST /api/guardian-identity-verifications/:identityVerificationId/complete` — 본인인증 결과 확인. */
+export interface GuardianIdentityCompleteResponse {
+  verified: true;
+  verifiedAt: string;
 }
 
 /** `POST /api/guardian-consents/:token/decision` */
@@ -840,6 +882,10 @@ export interface GuardianDecisionRequest {
   decision: "approve" | "decline";
   /** 보호자가 다시 입력한 이름(공백 정규화 후 대조, 5회 실패 시 링크 만료). */
   guardianNameConfirm: string;
+  /**
+   * 법정대리인 관계 확인(2026-12-24 D11). 본인확인이 필요한 승인(`identity.required`)이면 `true`가 있어야 한다. 문구는 Figma에서 정한다.
+   */
+  guardianRelationshipConfirmed?: true;
 }
 
 export interface GuardianDecisionResponse {

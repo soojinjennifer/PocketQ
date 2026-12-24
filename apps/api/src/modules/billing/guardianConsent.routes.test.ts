@@ -191,6 +191,8 @@ describe("⑫ 보호자 공개 링크", () => {
       termsVersion: "terms-v1.2",
       minorContractNotice: GUARDIAN_MINOR_CONTRACT_NOTICE,
       guardianNameMasked: "김**호",
+      // 본인확인이 필요하지 않으면(미성년 Basic 닫힘·하네스 기본) 포트원 공개값을 싣지 않는다.
+      identity: { required: false, verified: false },
     });
     const text = JSON.stringify(res.body);
     expect(text).not.toContain(STUDENT_EMAIL);

@@ -36,12 +36,14 @@ export function bodyParserAppError(info: BodyParserErrorInfo): AppError {
 
 /**
  * 경로 자체가 비밀값을 담는 라우트(최종 QA L-2). 앞부분이 맞으면 바로 다음 세그먼트를 `:token`으로 가린다.
- * - `/api/guardian-consents/:token(/decision|/revoke)` — 보호자 동의·철회 토큰(로그인 없이 토큰 = 권한)
+ * - `/api/guardian-consents/:token(/decision|/revoke|/identity-verification)` — 보호자 동의·철회 토큰(로그인 없이 토큰 = 권한)
+ * - `/api/guardian-identity-verifications/:identityVerificationId/complete` — 보호자 본인인증 id(완료 권한)
  * - `/admin/billing/apple/test-notification/:token` — App Store 테스트 알림 토큰
  * Express 라우팅은 대소문자를 가리지 않으므로 비교도 대소문자 무시. 본문 파서는 라우팅 전에 돌아 라우트 정보가 없다.
  */
 const SECRET_PATH_PREFIXES: readonly (readonly string[])[] = [
   ["api", "guardian-consents"],
+  ["api", "guardian-identity-verifications"],
   ["admin", "billing", "apple", "test-notification"],
 ];
 
