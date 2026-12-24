@@ -180,6 +180,25 @@ describe("listProblems 진단 요약·wrongNoteAvailable", () => {
     expect(detail).not.toHaveProperty("diagnosis");
   });
 
+  it("계정 목록만 켜면 그 계정만 목록·상세에 진단이 나오고, 다른 계정은 off와 같다(진단 쿼리 0)", async () => {
+    const options = { diagnosisPersistEnabled: false, diagnosisPersistUserIds: [USER.toUpperCase()] };
+    const mine = fakeDb();
+    mine.seed("diagnoses", [row(PID)]);
+    const list = await repo(mine, options).listProblems(USER);
+    expect(list.wrongNoteAvailable).toBe(true);
+    expect(list.items[0]?.diagnosis).toEqual(SUMMARY);
+    expect(await repo(mine, options).getProblemDetail(USER, PID)).toHaveProperty("diagnosis");
+
+    const others = fakeDb();
+    others.seed("diagnoses", [row(PID)]);
+    const repository = repo(others, { ...options, diagnosisPersistUserIds: ["someone-else"] });
+    const otherList = await repository.listProblems(USER);
+    expect(Object.keys(otherList)).toEqual(["items"]);
+    expect(otherList.items.some((item) => "diagnosis" in item)).toBe(false);
+    expect(await repository.getProblemDetail(USER, PID)).not.toHaveProperty("diagnosis");
+    expect(diagnosisCalls(others)).toHaveLength(0);
+  });
+
   it.each(["PGRST205", "42P01"] as const)("테이블 없음(%s): 목록은 그대로, 새 키 0", async (code) => {
     const list = await repo(fakeDb({ table: false, code })).listProblems(USER);
     expect(list.items).toHaveLength(2);
