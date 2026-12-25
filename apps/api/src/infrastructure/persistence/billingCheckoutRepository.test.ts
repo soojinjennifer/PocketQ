@@ -130,6 +130,7 @@ describe("guardianConsentRepository", () => {
       guardianContactMasked: "pa****@example.com",
       tokenHash: "h",
       tokenExpiresAt: new Date(),
+      scope: "subscription",
       shownPlanId: "basic_monthly",
       shownAmount: 27000,
       shownInterval: "month",

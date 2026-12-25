@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { BillingProvider, GuardianRelation, SubscriptionStatus } from "shared-types";
+import type { BillingProvider, GuardianConsentScope, GuardianRelation, SubscriptionStatus } from "shared-types";
 import { getSupabaseServerClient } from "../supabase/client";
 import { isUniqueViolation } from "./billingCheckoutRepository";
 
@@ -10,8 +10,24 @@ import { isUniqueViolation } from "./billingCheckoutRepository";
 
 export type GuardianConsentRowStatus = "pending" | "approved" | "declined" | "expired" | "revoked";
 
+/** 충전 동의에서 보호자에게 보여 준 조건(`scope = 'credit_packs'`). */
+export interface GuardianCreditConditions {
+  packId: string;
+  amount: number;
+  credits: number;
+  bonusCredits: number;
+  creditsPerProblem: number;
+  wonPerCredit: number;
+  pricingVersion: string;
+}
+
 export interface GuardianConsentRecord {
   id: string;
+  scope: GuardianConsentScope;
+  /** scope가 credit_packs일 때만. */
+  credit: GuardianCreditConditions | null;
+  /** 이 동의로 결제한(승인 중 포함) 충전 주문의 credit_orders.id. */
+  consumedOrderId: string | null;
   userId: string;
   guardianName: string;
   guardianRelation: GuardianRelation;
@@ -43,7 +59,14 @@ export interface GuardianConsentRecord {
   identityVerificationStartDay: string | null;
 }
 
-export interface NewGuardianConsent {
+/** 동의 조건. 구독은 플랜·금액·주기, 충전은 충전권 1건. */
+export type ShownConditions =
+  | { scope: "subscription"; shownPlanId: string; shownAmount: number; shownInterval: string }
+  | { scope: "credit_packs"; credit: GuardianCreditConditions };
+
+export type NewGuardianConsent = NewGuardianConsentBase & ShownConditions;
+
+export interface NewGuardianConsentBase {
   id: string;
   userId: string;
   guardianName: string;
@@ -52,15 +75,12 @@ export interface NewGuardianConsent {
   guardianContactMasked: string;
   tokenHash: string;
   tokenExpiresAt: Date;
-  shownPlanId: string;
-  shownAmount: number;
-  shownInterval: string;
   termsVersion: string;
   sendCount: number;
   createdAt: Date;
 }
 
-export type PendingPatch = Omit<NewGuardianConsent, "id" | "userId" | "createdAt">;
+export type PendingPatch = Omit<NewGuardianConsentBase, "id" | "userId" | "createdAt"> & ShownConditions;
 
 export interface ConsentCondition {
   planId: string;
@@ -89,6 +109,8 @@ export interface GuardianRevokeResult {
   provider: BillingProvider | null;
   subscriptionStatus: SubscriptionStatus | null;
   currentPeriodEnd: Date | null;
+  /** 충전 동의를 철회했을 때만: 이미 결제(승인 중 포함)했는지. */
+  creditOrderPaid?: boolean;
 }
 
 export interface StudentInfo {
@@ -97,11 +119,14 @@ export interface StudentInfo {
 }
 
 export interface GuardianConsentRepository {
-  getLatest(userId: string): Promise<GuardianConsentRecord | null>;
-  findPending(userId: string): Promise<GuardianConsentRecord | null>;
+  /** scope를 생략하면 구독 동의만 본다(충전 동의가 구독 화면·해지에 섞이지 않게). */
+  getLatest(userId: string, scope?: GuardianConsentScope): Promise<GuardianConsentRecord | null>;
+  findPending(userId: string, scope?: GuardianConsentScope): Promise<GuardianConsentRecord | null>;
+  /** 승인됐고 본인확인을 마쳤고 아직 쓰지 않은 충전 동의(최신순). 조건 비교는 `creditGuardianConsents.ts`. */
+  listUnusedCreditApprovals(userId: string, decidedAfter: Date): Promise<GuardianConsentRecord[]>;
   /** 같은 조건(플랜·금액·주기)으로 승인된 동의(L1 §4.5 "같은 조건이면 재사용"). */
   findApproved(userId: string, condition: ConsentCondition): Promise<GuardianConsentRecord | null>;
-  /** 23505(학생당 pending 1건)면 conflict. */
+  /** 23505(학생·scope당 pending 1건)면 conflict. */
   insertPending(input: NewGuardianConsent): Promise<{ record: GuardianConsentRecord } | { conflict: true }>;
   /** pending인 행만 수정(정보 수정·토큰 재발급 — 이전 토큰 무효). */
   updatePending(id: string, patch: PendingPatch): Promise<GuardianConsentRecord | null>;
@@ -133,16 +158,36 @@ export interface GuardianConsentRepository {
 
 const LEGACY_CONSENT_COLUMNS =
   "id,user_id,guardian_name,guardian_relation,guardian_contact,guardian_contact_masked,token_hash,token_expires_at,status,shown_plan_id,shown_amount,shown_interval,terms_version,decided_at,revoked_at,send_count,last_sent_at,name_attempts,created_at";
-const CONSENT_COLUMNS =
+const IDENTITY_CONSENT_COLUMNS =
   LEGACY_CONSENT_COLUMNS +
   ",identity_verification_id,identity_verification_issued_at,identity_verified_at,identity_verification_method,identity_verification_start_count,identity_verification_start_day";
+const CREDIT_COLUMNS = [
+  "scope",
+  "shown_pack_id",
+  "shown_credits",
+  "shown_bonus_credits",
+  "shown_credits_per_problem",
+  "shown_won_per_credit",
+  "shown_pricing_version",
+  "consumed_order_id",
+] as const;
+const CONSENT_COLUMNS = `${IDENTITY_CONSENT_COLUMNS},${CREDIT_COLUMNS.join(",")}`;
 
-/** 본인확인 컬럼(20270209000000_guardian_identity.sql)이 아직 없을 때 PostgREST·Postgres가 돌려주는 코드. */
-function isMissingIdentityColumn(error: unknown): boolean {
+function isMissingColumn(error: unknown, matches: (message: string) => boolean): boolean {
   const record = asRow(error);
   const code = record["code"];
   const message = typeof record["message"] === "string" ? record["message"] : "";
-  return (code === "42703" || code === "PGRST204") && message.includes("identity_verif");
+  return (code === "42703" || code === "PGRST204") && matches(message);
+}
+
+/** 충전 동의 컬럼(20270211000000_guardian_credit_consent.sql)이 아직 없을 때. */
+function isMissingCreditColumn(error: unknown): boolean {
+  return isMissingColumn(error, (message) => CREDIT_COLUMNS.some((column) => new RegExp(`\\b${column}\\b`).test(message)));
+}
+
+/** 본인확인 컬럼(20270209000000_guardian_identity.sql)이 아직 없을 때 PostgREST·Postgres가 돌려주는 코드. */
+function isMissingIdentityColumn(error: unknown): boolean {
+  return isMissingColumn(error, (message) => message.includes("identity_verif"));
 }
 const ROW_STATUSES: readonly GuardianConsentRowStatus[] = ["pending", "approved", "declined", "expired", "revoked"];
 const SUBSCRIPTION_STATUSES: readonly SubscriptionStatus[] = ["incomplete", "active", "cancel_scheduled", "past_due", "expired", "refunded"];
@@ -179,9 +224,25 @@ function relation(value: unknown): GuardianRelation {
   throw new Error("[guardianConsentRepository] guardian_relation 값이 올바르지 않습니다.");
 }
 
+function mapCredit(row: Record<string, unknown>): GuardianCreditConditions | null {
+  if (row["scope"] !== "credit_packs") return null;
+  return {
+    packId: requireValue(str(row["shown_pack_id"]), "shown_pack_id"),
+    amount: int(row["shown_amount"]),
+    credits: int(row["shown_credits"]),
+    bonusCredits: int(row["shown_bonus_credits"]),
+    creditsPerProblem: int(row["shown_credits_per_problem"]),
+    wonPerCredit: int(row["shown_won_per_credit"]),
+    pricingVersion: requireValue(str(row["shown_pricing_version"]), "shown_pricing_version"),
+  };
+}
+
 function mapConsent(row: Record<string, unknown>): GuardianConsentRecord {
   return {
     id: requireValue(str(row["id"]), "id"),
+    scope: row["scope"] === "credit_packs" ? "credit_packs" : "subscription",
+    credit: mapCredit(row),
+    consumedOrderId: str(row["consumed_order_id"]),
     userId: requireValue(str(row["user_id"]), "user_id"),
     guardianName: requireValue(str(row["guardian_name"]), "guardian_name"),
     guardianRelation: relation(row["guardian_relation"]),
@@ -213,6 +274,24 @@ function firstRow(data: unknown): Record<string, unknown> | null {
   return Array.isArray(data) && data.length > 0 ? asRow(data[0]) : null;
 }
 
+/** 구독이면 새 컬럼을 쓰지 않는다(DB 기본값 scope = 'subscription') — 충전 동의 SQL 적용 전에도 구독 흐름이 그대로 동작하게. */
+function conditionsRow(patch: ShownConditions): Record<string, unknown> {
+  if (patch.scope === "subscription") {
+    return { shown_plan_id: patch.shownPlanId, shown_amount: patch.shownAmount, shown_interval: patch.shownInterval };
+  }
+  const { credit } = patch;
+  return {
+    scope: "credit_packs",
+    shown_amount: credit.amount,
+    shown_pack_id: credit.packId,
+    shown_credits: credit.credits,
+    shown_bonus_credits: credit.bonusCredits,
+    shown_credits_per_problem: credit.creditsPerProblem,
+    shown_won_per_credit: credit.wonPerCredit,
+    shown_pricing_version: credit.pricingVersion,
+  };
+}
+
 function patchRow(patch: PendingPatch): Record<string, unknown> {
   return {
     guardian_name: patch.guardianName,
@@ -221,9 +300,7 @@ function patchRow(patch: PendingPatch): Record<string, unknown> {
     guardian_contact_masked: patch.guardianContactMasked,
     token_hash: patch.tokenHash,
     token_expires_at: patch.tokenExpiresAt.toISOString(),
-    shown_plan_id: patch.shownPlanId,
-    shown_amount: patch.shownAmount,
-    shown_interval: patch.shownInterval,
+    ...conditionsRow(patch),
     terms_version: patch.termsVersion,
     send_count: patch.sendCount,
     name_attempts: 0,
@@ -236,8 +313,16 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
   // 마이그레이션 적용 전에 API가 먼저 배포돼도 기존 보호자 흐름이 깨지지 않게, 본인확인 컬럼이 없으면 예전 컬럼으로 한 번 다시 읽는다
   // (본인확인 값은 null — 미성년 Basic이 닫혀 있는 기본 상태와 같다). 매번 새 컬럼부터 시도하므로 SQL을 적용하면 재시작 없이 새 컬럼을 쓴다.
   let warnedMissing = false;
+  let warnedCreditMissing = false;
   async function withColumns<T extends { error: unknown }>(run: (columns: string) => PromiseLike<T>): Promise<T> {
-    const result = await run(CONSENT_COLUMNS);
+    let result = await run(CONSENT_COLUMNS);
+    if (result.error && isMissingCreditColumn(result.error)) {
+      if (!warnedCreditMissing) {
+        warnedCreditMissing = true;
+        console.warn("[guardianConsentRepository] 충전 동의 컬럼이 없어 구독 동의만 읽습니다(20270211000000_guardian_credit_consent.sql 적용 필요).");
+      }
+      result = await run(IDENTITY_CONSENT_COLUMNS);
+    }
     if (result.error && isMissingIdentityColumn(result.error)) {
       if (!warnedMissing) {
         warnedMissing = true;
@@ -258,20 +343,27 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
     return mapConsent(row);
   }
 
+  /**
+   * scope별 조회. 구독은 `shown_plan_id`가 있는 행(구독 동의는 항상 있고 충전 동의는 DB 제약으로 항상 비어 있다) — scope 컬럼이 없는
+   * SQL 적용 전에도 같은 조회가 된다. 충전은 scope 컬럼으로 고르므로 적용 전에는 오류로 끝난다(fail closed).
+   */
+  function selectScoped(columns: string, userId: string, scope: GuardianConsentScope) {
+    const query = getClient().from("guardian_consents").select(columns).eq("user_id", userId);
+    return scope === "subscription" ? query.not("shown_plan_id", "is", null) : query.eq("scope", scope);
+  }
+
   return {
-    async getLatest(userId) {
+    async getLatest(userId, scope = "subscription") {
       const { data, error } = await withColumns((columns) =>
-        getClient().from("guardian_consents").select(columns).eq("user_id", userId).order("created_at", { ascending: false }).limit(1),
+        selectScoped(columns, userId, scope).order("created_at", { ascending: false }).limit(1),
       );
       if (error) throw error;
       const row = firstRow(data);
       return row ? mapConsent(row) : null;
     },
 
-    async findPending(userId) {
-      const { data, error } = await withColumns((columns) =>
-        getClient().from("guardian_consents").select(columns).eq("user_id", userId).eq("status", "pending").limit(1),
-      );
+    async findPending(userId, scope = "subscription") {
+      const { data, error } = await withColumns((columns) => selectScoped(columns, userId, scope).eq("status", "pending").limit(1));
       if (error) throw error;
       const row = firstRow(data);
       return row ? mapConsent(row) : null;
@@ -294,6 +386,22 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
       if (error) throw error;
       const row = firstRow(data);
       return row ? mapConsent(row) : null;
+    },
+
+    async listUnusedCreditApprovals(userId, decidedAfter) {
+      const { data, error } = await getClient()
+        .from("guardian_consents")
+        .select(CONSENT_COLUMNS)
+        .eq("user_id", userId)
+        .eq("scope", "credit_packs")
+        .eq("status", "approved")
+        .not("identity_verified_at", "is", null)
+        .is("consumed_order_id", null)
+        .gt("decided_at", decidedAfter.toISOString())
+        .order("decided_at", { ascending: false })
+        .limit(20);
+      if (error) throw error;
+      return (Array.isArray(data) ? (data as unknown[]) : []).map((row) => mapConsent(asRow(row)));
     },
 
     async insertPending(input) {
@@ -423,6 +531,7 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
             ? (subscriptionStatus as SubscriptionStatus)
             : null,
         currentPeriodEnd: toDate(row["current_period_end"]),
+        ...(typeof row["credit_order_paid"] === "boolean" ? { creditOrderPaid: row["credit_order_paid"] } : {}),
       };
     },
 

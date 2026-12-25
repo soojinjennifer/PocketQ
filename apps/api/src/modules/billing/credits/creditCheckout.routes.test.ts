@@ -344,7 +344,7 @@ describe("checkout/start", () => {
     const minor = await start("tok-minor");
     expect(minor.status).toBe(403);
     expect(minor.body.error).toMatchObject({ code: "guardian_consent_required", details: { reason: "guardian_verification_unavailable" } });
-    // 정책이 열려도 충전권 보호자 동의(scope)가 아직 없으므로 미성년 충전은 계속 403이다.
+    // 정책이 열려도 이 충전권의 보호자 동의가 없으면 403이다(전체 흐름은 creditGuardianConsent.routes.test.ts).
     h.setMinorPaymentOpen(true);
     const stillBlocked = await start("tok-minor");
     expect(stillBlocked.status).toBe(403);

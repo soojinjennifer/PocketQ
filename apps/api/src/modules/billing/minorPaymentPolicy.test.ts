@@ -31,15 +31,18 @@ describe("minorPaymentPolicy", () => {
     expect(createMinorPaymentPolicy({ available: false }, true).isMinorPaymentOpen()).toBe(false);
   });
 
-  it("범위별: Basic만 열리고 Apple 구매·선불 충전은 env와 무관하게 닫힌다(2026-12-24 D6)", () => {
-    const open = createMinorPaymentPolicies({ available: true }, true);
+  it("범위별: Basic과 충전은 각자 env로 열리고 Apple 구매는 항상 닫힌다", () => {
+    const open = createMinorPaymentPolicies({ available: true }, { basic: true, credits: false });
     expect(open.basic.isMinorPaymentOpen()).toBe(true);
     expect(open.apple.isMinorPaymentOpen()).toBe(false);
     expect(open.credits.isMinorPaymentOpen()).toBe(false);
     expect(thrown(() => open.apple.assertMinorPaymentOpen("minor_under_19")).details).toEqual({ reason: "guardian_verification_unavailable" });
     expect(thrown(() => open.credits.assertMinorPaymentOpen("minor_under_19")).details).toEqual({ reason: "guardian_verification_unavailable" });
-    const closed = createMinorPaymentPolicies({ available: true }, false);
+    const closed = createMinorPaymentPolicies({ available: true }, { basic: false, credits: true });
     expect(closed.basic.isMinorPaymentOpen()).toBe(false);
+    expect(closed.credits.isMinorPaymentOpen()).toBe(true);
+    expect(closed.credits.requiresGuardianIdentity()).toBe(true);
+    expect(createMinorPaymentPolicies({ available: false }, { basic: true, credits: true }).credits.isMinorPaymentOpen()).toBe(false);
   });
 
   it("닫혀 있으면 미성년에게 403 guardian_consent_required + reason을 던진다", () => {

@@ -285,11 +285,11 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 
 ### 보호자 공개 API (로그인 없음)
 
-체인: `Cache-Control: no-store`·`Referrer-Policy: no-referrer` → IP rate limit(20회/10분, 초과 429) → 결제 열림(닫힘 404) → validate. **예외: `revoke`는 결제 열림 게이트를 타지 않는다**(최종 QA M-1, 2026-12-09 오너 승인) — 정기결제는 `checkout_opens_at`과 무관하게 돌아가므로 긴급 닫기 중에도 보호자는 철회할 수 있어야 한다(구독 해지 API와 같은 원칙). 조회·결정은 그대로 닫힘 404. 토큰은 32바이트 base64url(43자), DB에는 sha256만. 응답에 보호자·학생 전체 이메일, 토큰 원문을 넣지 않는다(예외: 승인 응답의 `revokeToken` 1회 — Q-16 A안). **토큰이 두 종류다** — 동의 토큰(동의 요청 메일)과 철회 토큰(동의 완료 메일).
+체인: `Cache-Control: no-store`·`Referrer-Policy: no-referrer` → IP rate limit(20회/10분, 초과 429) → 결제 열림(닫힘 404) → validate. (2026-12-25) 열림은 동의 범위마다 본다 — 구독 동의는 Basic 결제 열림, 충전 동의는 충전 열림(`guardianLinkGate`). **예외: `revoke`는 결제 열림 게이트를 타지 않는다**(최종 QA M-1, 2026-12-09 오너 승인) — 정기결제는 `checkout_opens_at`과 무관하게 돌아가므로 긴급 닫기 중에도 보호자는 철회할 수 있어야 한다(구독 해지 API와 같은 원칙). 조회·결정은 그대로 닫힘 404. 토큰은 32바이트 base64url(43자), DB에는 sha256만. 응답에 보호자·학생 전체 이메일, 토큰 원문을 넣지 않는다(예외: 승인 응답의 `revokeToken` 1회 — Q-16 A안). **토큰이 두 종류다** — 동의 토큰(동의 요청 메일)과 철회 토큰(동의 완료 메일).
 
 | 경로 | :token | 설명 |
 |---|---|---|
-| `GET /api/guardian-consents/:token` | 동의 토큰 | `200 GuardianConsentView { state, service, studentNickname, studentEmailMasked, plan{name,amount,interval}, paymentMethods:["card","app_store"], cancelGuide, refundNotice, refundPolicyUrl, termsVersion, minorContractNotice, guardianNameMasked, decidedAt?(approved·declined·revoked), revokedAt?(revoked), identity }`. `identity = { required, verified, storeId?, channelKey? }`(2026-12-24) — `required`면 승인 전에 보호자 본인확인이 필요하고 그때만 포트원 공개값 `storeId`·`channelKey`를 싣는다(웹 VITE env 없음). 없음 404, 만료 410 |
+| `GET /api/guardian-consents/:token` | 동의 토큰 | `200 GuardianConsentView { state, scope, service, studentNickname, studentEmailMasked, plan{name,amount,interval}(충전 동의면 null), credit?(충전 동의일 때 — 아래 "만 19세 미만 충전 동의"), paymentMethods:["card","app_store"], cancelGuide, refundNotice, refundPolicyUrl, termsVersion, minorContractNotice, guardianNameMasked, decidedAt?(approved·declined·revoked), revokedAt?(revoked), identity }`. `identity = { required, verified, storeId?, channelKey? }`(2026-12-24) — `required`면 승인 전에 보호자 본인확인이 필요하고 그때만 포트원 공개값 `storeId`·`channelKey`를 싣는다(웹 VITE env 없음). 없음 404, 만료 410 |
 | `POST /api/guardian-consents/:token/identity-verification` | 동의 토큰 | 보호자 본인인증 시작(아래 "보호자 본인확인"). `200 { identityVerificationId, storeId, channelKey }` |
 | `POST /api/guardian-identity-verifications/:identityVerificationId/complete` | (본인인증 id) | 보호자 본인인증 완료. `200 { verified: true, verifiedAt }` |
 | `POST /api/guardian-consents/:token/decision` | 동의 토큰 | 본문 `{ decision: approve|decline, guardianNameConfirm, guardianRelationshipConfirmed? }`. pending 아니면 `409 conflict`(`details.state`). **본인확인이 필요한 승인**(`identity.required`)은 이름 대조보다 먼저 `403 guardian_identity_required`(`details.reason`: 본인확인 전 `identity_not_verified`, `guardianRelationshipConfirmed: true` 없음 `relationship_not_confirmed` — 이름 시도 횟수를 쓰지 않는다). 거절은 본인확인 없이 된다(D9). 본인확인을 거친 승인은 `consent_events`에 `verification_method = "portone_kg_inicis_unified"`·`verification_reference = 본인인증 id`를 남긴다. 이름 불일치(공백 정규화) `400 validation_error`(`details.remainingAttempts`), 5회째 링크 만료 `410`. 성공 `200 { state: approved|declined, revokeAvailable, decidedAt, revokeToken? }` — 철회 링크는 동의 완료 메일로 보내고, **승인 응답에만** 같은 철회 토큰을 `revokeToken`으로 한 번 돌려준다(Q-16 A안, 메일 발송 실패여도 포함). 거절·재조회(409)·조회 응답에는 없다. 토큰은 서버 로그·알림에 남기지 않고 저장소엔 해시만 둔다 |
@@ -297,10 +297,10 @@ incomplete 구독 + active 카드로 재결제(아니면 `409 conflict`). start�
 
 #### 보호자 본인확인 (2026-12-24, L1 §4.5 D1~D11)
 
-포트원(PortOne) V2 본인인증, 채널 **KG이니시스 통합인증**(휴대폰 본인확인·간편인증, D1). 미성년 Basic이 열려 있을 때(`IDENTITY_VERIFICATION_ENABLED` + `PORTONE_*` + `MINOR_BASIC_PURCHASE_ENABLED`)만 쓴다. 웹은 포트원 브라우저 SDK를 CDN으로 불러 쓰고(npm 의존성 없음, D2), `storeId`·`channelKey`는 서버 응답으로만 받는다. API Secret(`PORTONE_API_SECRET`)은 서버(Render env)에만 있다. 체인은 조회·결정과 같다(no-store·no-referrer → IP 20회/10분 → 결제 열림 게이트(닫힘 404), D8). 저장하는 것은 본인인증 id·확인 시각·방법뿐이다 — 이름·전화번호·생년월일·CI·DI는 읽거나 저장하지 않고(성년 여부만 계산), 보호자 이름과 본인인증 이름을 대조하지 않는다(D4).
+포트원(PortOne) V2 본인인증, 채널 **KG이니시스 통합인증**(휴대폰 본인확인·간편인증, D1). 미성년 Basic이 열려 있을 때(`IDENTITY_VERIFICATION_ENABLED` + `PORTONE_*` + `MINOR_BASIC_PURCHASE_ENABLED`)만 쓴다(충전 동의는 마지막 env 대신 `MINOR_CREDIT_PURCHASE_ENABLED`, 2026-12-25). 웹은 포트원 브라우저 SDK를 CDN으로 불러 쓰고(npm 의존성 없음, D2), `storeId`·`channelKey`는 서버 응답으로만 받는다. API Secret(`PORTONE_API_SECRET`)은 서버(Render env)에만 있다. 체인은 조회·결정과 같다(no-store·no-referrer → IP 20회/10분 → 결제 열림 게이트(닫힘 404), D8). 저장하는 것은 본인인증 id·확인 시각·방법뿐이다 — 이름·전화번호·생년월일·CI·DI는 읽거나 저장하지 않고(성년 여부만 계산), 보호자 이름과 본인인증 이름을 대조하지 않는다(D4).
 
 1. **시작** `POST /api/guardian-consents/:token/identity-verification` → `200 GuardianIdentityStartResponse { identityVerificationId, storeId, channelKey }`. 서버가 id를 만든다: `gv_` + 128비트 난수 hex(32자). 유효 30분, 다시 시작하면 이전 id는 무효(D7). 동의 1건당 **한국 시간 하루 5회**(재발송해도 횟수 유지), 초과 `429 rate_limited`. pending 아님 `409 conflict`(`details.state`), 이미 확인함 `409 conflict`(`details.reason: "identity_already_verified"`), 본인확인이 필요 없음(미성년 Basic 닫힘)·설정 없음 `503 identity_verification_unavailable`, 링크 없음 404·만료 410.
-2. 웹이 SDK `requestIdentityVerification({ storeId, identityVerificationId, channelKey, redirectUrl })`를 부른다. 모바일 리다이렉트는 전용 복귀 라우트로 돌아온다(D3, 웹 범위 — 라우트 이름은 Figma 단계에서 정한다).
+2. 웹이 SDK `requestIdentityVerification({ storeId, identityVerificationId, channelKey, redirectUrl })`를 부른다. 모바일 리다이렉트는 전용 복귀 라우트 `/guardian-consent/verify-return`으로 돌아온다(D3, 2026-12-25 구현. SDK가 `identityVerificationId`와 실패 때 `code`를 쿼리로 붙인다 — 실제 창에서 아직 확인하지 않음).
 3. **완료** `POST /api/guardian-identity-verifications/:identityVerificationId/complete` → `200 GuardianIdentityCompleteResponse { verified: true, verifiedAt }`. 동의 토큰이 필요 없다(D3 — id가 권한). id 모양(`^gv_[0-9a-f]{32}$`)이 아니면 업체 조회 없이 `400 validation_error`. 서버가 포트원 `GET /identity-verifications/{id}`를 다시 조회해 `status = VERIFIED`·id 일치·채널 키 일치·**만 19세 이상**을 확인하고 CAS(같은 id·미확인·pending)로 기록한다.
    - 없는 id·이전 id `404 guardian_token_invalid` / 동의가 pending 아님 `409 conflict`(`details.state`), 링크 만료 `410 guardian_token_expired` / 이미 확인 `409 conflict`(`details.reason: "identity_already_verified"` — 웹은 확인된 것으로 다시 조회하면 된다)
    - 발급 30분 초과 `410 identity_verification_expired`(업체 조회 없음 — 다시 시작)
@@ -772,7 +772,7 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 > **2026-12-20 서버 구현(테스트 키·메모리 저장소로만 검증).** 코드 `apps/api/src/modules/billing/credits/`(creditCheckoutService·creditAdminService·creditOpsService·creditWebhookService·creditSettlement·creditRefundRules·creditPaymentConfig·credits.router), 저장소 `infrastructure/persistence/creditOrderRepository.ts`, 토스 일반결제 `infrastructure/payments/toss/tossPaymentClient.ts`, SQL `supabase/migrations/20270206000000_billing_credits_c2.sql`(검증 `supabase/checks/billing_credits_c2_verify.sql`), 타입 `packages/shared-types`(`CreditCheckout*`·`CreditRefund*`·`CreditOpsTickResult`). 운영은 SQL 미적용·일반결제 키 없음·`credits_enabled = false`라 닫혀 있다. 웹(C4)은 2026-12-20 구현(12B `/billing/credits`, 12C `/billing/credits/success`·`/fail`, 계획 `.omc/plans/c4_credit_web_plan.md`) — 스위치가 닫혀 있으면 진입점이 보이지 않는다. **guardian scope 마이그레이션(`guardian_consents.scope`·`consumed_order_id`·`(user_id, scope)` 인덱스·revoke 분기)은 만들지 않았다** — 별도 파일로 나중에 하며, 그 전까지 미성년 충전은 항상 403이다(아래 "구현과 초안의 차이" 1).
 >
 > **구현과 초안의 차이(이 절 본문보다 우선):**
-> 1. 미성년: `MINOR_CREDIT_PURCHASE_ENABLED` env를 만들지 않았다. 충전권 보호자 동의(scope)가 아직 없으므로 `minor_under_19`는 **항상** `403 guardian_consent_required`(본인확인 절차 전이면 기존 `minorPaymentPolicy`와 같은 `details.reason: "guardian_verification_unavailable"`). preview `blocker`는 정책이 닫혀 있으면 `guardian_verification_unavailable`, 열려 있으면 `guardian_consent_required`(`guardian_pending`은 아직 내지 않는다). `apply_paid`는 동의를 소비하지 않는다(`consumed_order_id` 없음).
+> 1. **(2026-12-25 대체 — 아래 "만 19세 미만 충전 동의"가 기준)** 미성년: `MINOR_CREDIT_PURCHASE_ENABLED` env를 만들지 않았다. 충전권 보호자 동의(scope)가 아직 없으므로 `minor_under_19`는 **항상** `403 guardian_consent_required`(본인확인 절차 전이면 기존 `minorPaymentPolicy`와 같은 `details.reason: "guardian_verification_unavailable"`). preview `blocker`는 정책이 닫혀 있으면 `guardian_verification_unavailable`, 열려 있으면 `guardian_consent_required`(`guardian_pending`은 아직 내지 않는다). `apply_paid`는 동의를 소비하지 않는다(`consumed_order_id` 없음).
 > 2. 키 모드: 빌링 키(`TOSS_SECRET_KEY`)가 **설정돼 있을 때만** test/live를 비교한다. 두 키 값이 같아도 거부하지 않는다(MID가 같으면 같은 값을 넣는다 — Q39). `BILLING_WEB_ORIGIN`이 origin 형식이 아니면 닫힘. live는 `TOSS_LIVE_KEYS_ALLOWED`일 때만.
 > 3. `pricingVersion` = `cpp{creditsPerProblem}-wpc{wonPerCredit}`(설정에서 만든다 — 전용 열 없음). `shownCredits`는 **총 크레딧(유상 + 보너스)**이다.
 > 4. start: 승인 중(`confirming`·`unknown`) 주문이 있으면 `409 conflict` + `details.reason: "credit_payment_in_progress"`(새 코드 없음). 이전 `pending`은 `expired`(`failure_code = 'SUPERSEDED'`).
@@ -820,7 +820,7 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 
 - 사용자 API 체인: `authenticate → rateLimiter → requireCreditsOpen → validate → handler`. `requireEntitlement`는 붙이지 않는다(잔액이 없는 사용자가 충전해야 하므로).
 - 요청 본문의 금액·크레딧 값은 청구·지급에 쓰지 않고, 화면에 보여 준 값 비교(`shown*`)에만 쓴다. 금액·지급 크레딧은 항상 `credit_packs`.
-- 만 19세 미만(`minor_under_19`): env `IDENTITY_VERIFICATION_ENABLED`와 `MINOR_CREDIT_PURCHASE_ENABLED`(기본 off)가 **둘 다 true일 때만** 열린다. 하나라도 꺼져 있으면 동의 여부와 상관없이 `403 guardian_consent_required` + `details.reason: "guardian_verification_unavailable"`(D-7, 코드 초안). 켜져 있으면 그 충전권의 **쓰지 않은** `scope = 'credit_packs'` 승인 동의가 있어야 한다(주문별 동의, 동의 1건 = 주문 1건).
+- 만 19세 미만(`minor_under_19`): env `IDENTITY_VERIFICATION_ENABLED`와 `MINOR_CREDIT_PURCHASE_ENABLED`(기본 off)가 **둘 다 true일 때만** 열린다(2026-12-25 구현). 하나라도 꺼져 있으면 동의 여부와 상관없이 `403 guardian_consent_required` + `details.reason: "guardian_verification_unavailable"`(D-7). 켜져 있으면 그 충전권의 **쓰지 않은** `scope = 'credit_packs'` 승인 동의가 있어야 한다(주문별 동의, 동의 1건 = 주문 1건).
 
 ### 차감 순서(C1 `credit_hold` 재정의)
 
@@ -856,6 +856,8 @@ otid는 앞 6자만, 사용자·구독 id는 앞 4자만 남긴다. 서명 paylo
 | 필드 | 설명 |
 |---|---|
 | `blocker` | `null`(충전 가능) \| `age_declaration_required` \| `guardian_verification_unavailable`(본인확인 전 미성년, D-7) \| `guardian_consent_required` \| `guardian_pending` \| `credit_payment_in_progress`(승인 중 주문 있음) — 값 목록은 초안 |
+| `guardian` | (2026-12-25) 만 19세 미만이고 미성년 충전이 열려 있을 때만 `CreditGuardianConsentCurrentResponse`(아래 `…/guardian-consents/current`와 같음). 그 밖은 `null` |
+| `minorPurchaseOpen` | (2026-12-25) 만 19세 미만 충전이 열려 있는지. 연령 확인 화면 문구를 고른다. 없으면 닫힘으로 본다 |
 | `balance.problems` | `floor(balance / creditsPerProblem)` — 서버 값(D-W2, 2026-12-20). 12B 잔액 줄에 그대로 표시 |
 | `packs[].problems` | `floor(totalCredits / creditsPerProblem)` — 서버 값, 화면이 계산하지 않는다 |
 | `notices` | 결제 전 필수 고지 줄(서버 문구, 순서 그대로 표시). 보호자 문장은 동의 항목이 아니라 고지 줄이다(D-C1). 문구는 위 예시처럼 생략 표기 — 구현 때 확정 |
@@ -942,13 +944,25 @@ failUrl에서 부른다. 본문 `{ creditOrderId, code?, message? }` — `credit
 
 `kind`: `charge`(grant "충전") · `use`(hold "문제 풀이") · `use_cancel`(release "풀이 취소로 돌려받음") · `refund`(refund_hold "환불") · `refund_cancel`(refund_release "환불 취소로 돌려받음") · `adjust`(admin_grant "지급"·admin_revoke "회수") · `expire`("이용 기간 만료"). 잘못된 커서 `400 validation_error`.
 
-### 보호자 동의 API 확장
+### 만 19세 미만 충전 동의 (2026-12-25 구현, 운영 닫힘 — L1 §6B.8 CM1~CM7)
 
-- `POST /api/billing/guardian-consents` 본문에 `scope`(`"subscription"` 기본 \| `"credit_packs"`)와 `credit_packs`면 `packId`. 보호자 화면에는 그 주문의 충전권·금액·지급 크레딧·차감 기준·유효기간 없음·환불 기준을 보여 준다. 본인확인 전(D-7)에는 `credit_packs` 요청도 `403 guardian_consent_required`(`details.reason: "guardian_verification_unavailable"`).
-- `GET /api/billing/guardian-consents/current?scope=credit_packs`(기본 `subscription`).
-- `(user_id, scope)`별 `pending` 1건. `credit_packs` 승인은 재사용하지 않는다(주문 1건에 소비).
-- `POST /api/guardian-consents/:token/revoke`: RPC `billing_guardian_revoke`가 scope로 나뉜다 — `subscription`만 구독 해지 예약, `credit_packs`는 구독 불변(미결제 주문만 막음). 응답 형식은 기존과 같고 `credit_packs`면 `provider: null`.
-- 보호자 결정·철회 이력은 기존 `guardian_payment`.
+> 2026-12-20 초안(`POST /api/billing/guardian-consents`에 `scope`를 넣는 방식)을 대체한다. 구독용 API는 그대로이고 충전용 경로를 따로 둔다. SQL `supabase/migrations/20270211000000_guardian_credit_consent.sql`, 검증 `supabase/checks/guardian_credit_consent_verify.sql`.
+
+**열림:** 충전 열림 + 본인확인 사용 가능 + `MINOR_CREDIT_PURCHASE_ENABLED=true` + `BILLING_ENCRYPTION_KEY`. 닫혀 있으면 요청은 `403 guardian_consent_required`(`details.reason: "guardian_verification_unavailable"`), 메일 발송 없음.
+
+| 경로 | 설명 |
+|---|---|
+| `POST /api/billing/credits/guardian-consents` | 로그인 + 충전 열림. 본문 `{ packId, guardianName, relation, email }` — 금액은 받지 않는다(서버가 충전권에서 읽는다). `201 GuardianConsentRequestResponse`(새 요청·재발송), 같은 충전권에 쓸 수 있는 동의가 이미 있으면 `200 status: "approved"`(발송 없음). 재발송 60초·하루 발송 상한·토큰 7일은 구독 동의와 같다. 없는·판매 중지 충전권 `404 credit_pack_not_found`, 만 19세 미만 신고가 아니면 `409 age_declaration_required` |
+| `GET /api/billing/credits/guardian-consents/current` | `200 CreditGuardianConsentCurrentResponse` = 구독용 `current` 필드 + `packId?`(가장 최근 요청의 충전권) + `approvals[]`(`{ packId, guardianNameMasked, decidedAt, usableUntil }` — 지금 결제에 쓸 수 있는 동의). 이미 결제에 쓴 요청은 `status: "none"`, 승인됐지만 기간이 지났거나 충전 조건이 바뀐 요청은 `"expired"` |
+
+**preview `blocker`:** 닫힘 `guardian_verification_unavailable` → 답을 기다리는 중 `guardian_pending` → 쓸 수 있는 동의 없음 `guardian_consent_required` → 하나라도 있으면 `null`(다른 충전권을 고르면 화면이 새로 요청하게 한다).
+
+**보호자 공개 API(구독과 같은 경로):**
+- 조회: `scope: "credit_packs"`, `plan: null`, `credit = { packId, amount, credits, bonusCredits, totalCredits, creditsPerProblem, wonPerProblem }`(요청할 때 저장한 값), `paymentMethods: ["card"]`. `scope`가 없으면 구독으로 본다. `identity.required`는 항상 `true`.
+- 결정: 본인확인·관계 확인·이름 대조 규칙은 구독과 같다. 동의 완료 메일의 철회 링크에는 문구를 고르기 위한 `?for=credit`이 붙는다(권한은 토큰뿐).
+- 철회: `200 { state: "revoked", scope: "credit_packs", provider: null, creditOrderPaid, revokedAt }`. `creditOrderPaid`가 `true`면 이미 결제한 뒤의 철회다 — 크레딧은 그대로다. 결제가 닫혀 있어도 받는다.
+
+**주문:** `checkout/start`는 조건이 같은 동의를 찾아 `credit_orders.guardian_consent_id`에 묶고, 없으면 `403 guardian_consent_required`(`details.reason` 없음). `confirm`은 토스를 부르기 전에 RPC `credit_order_begin_confirm`이 동의를 다시 확인하고 `guardian_consents.consumed_order_id`에 기록한다. 그사이 철회·만료됐으면 주문을 닫고 403(토스 호출 없음). 승인을 시작한 주문이 `failed`로 끝나면 트리거 `credit_orders_guardian_consent_sync`가 동의를 되돌린다.
 
 ### 관리자 — `POST /admin/billing/credits/adjust`·`refund-quote`·`refund`
 

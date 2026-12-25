@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import type { GuardianConsentRequest } from "shared-types";
+import type { GuardianConsentCurrentResponse, GuardianConsentRequest } from "shared-types";
 import { Button } from "../../shared/ui/button/Button";
 import { InfoRows } from "../../shared/ui/info-row/InfoRows";
 import { InlineAlert } from "../../shared/ui/inline-alert/InlineAlert";
@@ -17,7 +17,14 @@ interface GuardianWaitingDialogProps {
   onEdit: () => void;
   /** 보호자가 동의·거절했거나 링크가 만료됐다 → 미리보기 다시 조회. */
   onSettled: () => void;
+  /** 설명 문단. 기본은 구독 신청(5B), 충전은 `CREDIT_GUARDIAN_COPY.waiting`. */
+  description?: string;
+  /** 상태 조회. 기본은 구독 동의 — 충전은 충전 동의 조회(모듈 함수처럼 바뀌지 않는 값). */
+  fetchCurrent?: () => Promise<GuardianConsentCurrentResponse>;
 }
+
+const SUBSCRIPTION_WAITING_DESCRIPTION =
+  "보호자가 이메일의 링크에서 동의하면 바로 구독 신청을 이어갈 수 있어요. 링크는 7일 동안 유효해요.";
 
 /** 두 버튼을 같은 폭으로 한 줄에(Figma `Button/Login` 2개 가운데, 정확한 201px은 옮기지 않는다). */
 const DIALOG_ACTION = "flex-1";
@@ -32,10 +39,12 @@ export function GuardianWaitingDialog({
   onResend,
   onEdit,
   onSettled,
+  description = SUBSCRIPTION_WAITING_DESCRIPTION,
+  fetchCurrent,
 }: GuardianWaitingDialogProps) {
   const descriptionId = useId();
   const editButtonRef = useRef<HTMLButtonElement>(null);
-  const { current, refresh } = useGuardianWaiting(onSettled);
+  const { current, refresh } = useGuardianWaiting(onSettled, fetchCurrent);
   const resendReady = useResendReady(current?.resendAvailableAt);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -68,7 +77,7 @@ export function GuardianWaitingDialog({
   return (
     <PanelDialog title="보호자 동의를 기다리고 있어요" describedBy={descriptionId}>
       <p id={descriptionId} className={`${SCREEN_DESCRIPTION_STYLE} break-keep`}>
-        보호자가 이메일의 링크에서 동의하면 바로 구독 신청을 이어갈 수 있어요. 링크는 7일 동안 유효해요.
+        {description}
       </p>
       {rows.length > 0 ? <InfoRows rows={rows} /> : null}
       <InlineAlert message={message} />

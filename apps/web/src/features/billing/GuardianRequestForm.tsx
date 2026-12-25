@@ -21,14 +21,19 @@ interface GuardianRequestFormProps {
   onSubmit: (request: GuardianConsentRequest) => Promise<void>;
   /** 대기 화면에서 "정보 수정"으로 들어왔으면 돌아가기. */
   onCancel?: () => void;
+  /** 제목 아래 설명. 기본은 구독 결제(5A), 충전은 `CREDIT_GUARDIAN_COPY.form`. */
+  description?: string;
 }
+
+const SUBSCRIPTION_FORM_DESCRIPTION =
+  "만 19세 미만은 결제 전에 보호자(법정대리인)의 동의가 필요해요. 입력한 이메일로 동의 링크를 보내요.";
 
 /**
  * 보호자 정보 입력(Figma `507:3062` BILL-5A `Guardian Form` `507:3071`, L1 §4.5 2단계). 카드 하나 안에 모든 요소. 연락처는 이메일(Q19),
  * 형식 오류는 칸을 떠난 뒤에. 페이지 틀(`TitledPage` "보호자 동의" > "보호자 동의 요청")이 폭(560)을 정하고 카드는 `w-full`,
  * 배경은 연녹 `light green` 토큰, 카드 제목은 `<h3>`.
  */
-export function GuardianRequestForm({ onSubmit, onCancel }: GuardianRequestFormProps) {
+export function GuardianRequestForm({ onSubmit, onCancel, description = SUBSCRIPTION_FORM_DESCRIPTION }: GuardianRequestFormProps) {
   const titleId = useId();
   const relationLabelId = useId();
   const hintId = useId();
@@ -68,7 +73,7 @@ export function GuardianRequestForm({ onSubmit, onCancel }: GuardianRequestFormP
           id={titleId}
           as="h3"
           title="보호자 동의를 요청해 주세요"
-          description="만 19세 미만은 결제 전에 보호자(법정대리인)의 동의가 필요해요. 입력한 이메일로 동의 링크를 보내요."
+          description={description}
         />
         <TextField
           label="보호자 이름"

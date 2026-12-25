@@ -9,11 +9,15 @@ import type {
   CreditCheckoutStartRequest,
   CreditCheckoutStartResponse,
   CreditConditionsChangedDetails,
+  CreditGuardianConsentCurrentResponse,
+  CreditGuardianConsentRequest,
   CreditHistoryItem,
   CreditHistoryKind,
   CreditHistoryResponse,
   CreditOrderStatus,
   CreditOrderStatusResponse,
+  GuardianConsentRequestResponse,
+  GuardianConsentStatus,
 } from "shared-types";
 import { ApiError } from "./ApiError";
 import { BILLING_CHARGE_TIMEOUT_MS, isRecord, requestBillingJson } from "./billingRequest";
@@ -61,6 +65,30 @@ function isPack(value: unknown): boolean {
   );
 }
 
+const GUARDIAN_STATUSES: readonly GuardianConsentStatus[] = ["none", "pending", "approved", "declined", "expired", "revoked"];
+
+function isGuardianApproval(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value["packId"] === "string" &&
+    typeof value["guardianNameMasked"] === "string" &&
+    typeof value["decidedAt"] === "string"
+  );
+}
+
+function isGuardianCurrent(value: unknown): value is CreditGuardianConsentCurrentResponse {
+  return (
+    isRecord(value) &&
+    includes(GUARDIAN_STATUSES, value["status"]) &&
+    Array.isArray(value["approvals"]) &&
+    value["approvals"].every(isGuardianApproval)
+  );
+}
+
+function isGuardianRequestResponse(value: unknown): value is GuardianConsentRequestResponse {
+  return isRecord(value) && (value["status"] === "pending" || value["status"] === "approved");
+}
+
 function isPreview(value: unknown): value is CreditCheckoutPreviewResponse {
   if (!isRecord(value)) return false;
   if (value["available"] === false) return true;
@@ -82,7 +110,8 @@ function isPreview(value: unknown): value is CreditCheckoutPreviewResponse {
     typeof value["refundPolicyUrl"] === "string" &&
     (value["noChargeNotice"] === null || typeof value["noChargeNotice"] === "string") &&
     typeof value["termsVersion"] === "string" &&
-    typeof value["pricingVersion"] === "string"
+    typeof value["pricingVersion"] === "string" &&
+    (value["guardian"] === undefined || value["guardian"] === null || isGuardianCurrent(value["guardian"]))
   );
 }
 
@@ -167,6 +196,31 @@ export async function fetchCreditCheckoutPreview(): Promise<CreditCheckoutPrevie
     auth: true,
     fallbackMessage: "충전 정보를 불러오지 못했어요.",
     isValid: isPreview,
+  });
+  return data;
+}
+
+/** `POST /api/billing/credits/guardian-consents` — 고른 충전권 1건의 보호자 동의 요청(만 19세 미만). 금액은 보내지 않는다. */
+export async function requestCreditGuardianConsent(body: CreditGuardianConsentRequest): Promise<GuardianConsentRequestResponse> {
+  const { data } = await requestBillingJson({
+    path: "/api/billing/credits/guardian-consents",
+    method: "POST",
+    body,
+    auth: true,
+    fallbackMessage: "보호자 동의 요청을 보내지 못했어요.",
+    isValid: isGuardianRequestResponse,
+  });
+  return data;
+}
+
+/** `GET /api/billing/credits/guardian-consents/current` — 가장 최근 요청 상태와 충전권별로 쓸 수 있는 동의. */
+export async function fetchCreditGuardianCurrent(): Promise<CreditGuardianConsentCurrentResponse> {
+  const { data } = await requestBillingJson({
+    path: "/api/billing/credits/guardian-consents/current",
+    method: "GET",
+    auth: true,
+    fallbackMessage: "보호자 동의 상태를 불러오지 못했어요.",
+    isValid: isGuardianCurrent,
   });
   return data;
 }

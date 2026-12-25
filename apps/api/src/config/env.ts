@@ -217,10 +217,16 @@ export const env = {
   portoneIdentityChannelKey: process.env["PORTONE_IDENTITY_CHANNEL_KEY"] ?? "",
   /**
    * 만 19세 미만 Basic(토스) 결제 열림 스위치(2026-12-24 D6). 정확히 "true"이고 본인확인이 켜져 있을 때만 열린다(기본 off).
-   * 열리면 보호자 동의 승인에 보호자 본인확인이 필요하다. Apple 구매·선불 충전은 이 값과 무관하게 닫혀 있다.
+   * 열리면 보호자 동의 승인에 보호자 본인확인이 필요하다. Apple 구매는 이 값과 무관하게 닫혀 있고, 선불 충전은 아래 값으로 따로 연다.
    * **처리방침 v1.2(본인확인 위탁 추가) 7일 고지가 끝난 뒤에만 켠다**(docs/DEPLOYMENT.md). 롤백 = 끈다.
    */
   minorBasicPurchaseEnabled: process.env["MINOR_BASIC_PURCHASE_ENABLED"] === "true",
+  /**
+   * 만 19세 미만 크레딧 충전 열림 스위치(2026-12-25 오너 결정). 정확히 "true"이고 본인확인·`BILLING_ENCRYPTION_KEY`가 준비됐을 때만 열린다(기본 off).
+   * 충전 1건마다 본인확인을 거친 보호자 동의가 필요하다. SQL `20270211000000_guardian_credit_consent.sql` 적용과
+   * **처리방침(본인확인 위탁) 고지가 끝난 뒤에만 켠다**(docs/DEPLOYMENT.md). 롤백 = 끈다.
+   */
+  minorCreditPurchaseEnabled: process.env["MINOR_CREDIT_PURCHASE_ENABLED"] === "true",
   rateLimitMax: readNumber(process.env["RATE_LIMIT_MAX"], 30),
   rateLimitWindowMs: readNumber(process.env["RATE_LIMIT_WINDOW_MS"], 60_000),
 } as const;

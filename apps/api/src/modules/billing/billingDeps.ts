@@ -1,4 +1,6 @@
-import type { ReconcileReportResponse } from "shared-types";
+import type { CreditGuardianConsentCurrentResponse, GuardianConsentRequestResponse, ReconcileReportResponse } from "shared-types";
+import type { AuthenticatedUser } from "../../shared/types/auth-user";
+import { AppError } from "../../shared/errors/AppError";
 import { env } from "../../config/env";
 import {
   getDefaultBillingCheckoutRepository,
@@ -35,7 +37,8 @@ import { creditRepository, type CreditRepository } from "../../infrastructure/pe
 import { createLazyTossPaymentClientFactory, type TossPaymentClientFactory } from "../../infrastructure/payments/toss/tossPaymentClient";
 import { createCreditAdminService, type CreditAdminService } from "./credits/creditAdminService";
 import { createCreditAutoRemainder } from "./credits/creditAutoRemainder";
-import { createCreditCheckoutService, createCreditGate, type CreditCheckoutService, type CreditGateService } from "./credits/creditCheckoutService";
+import { createCreditCheckoutService, createCreditGate, creditsDisabledError, type CreditCheckoutService, type CreditGateService, type OpenCreditGate } from "./credits/creditCheckoutService";
+import { createCreditGuardianConsents } from "./credits/creditGuardianConsents";
 import { createCreditOpsService } from "./credits/creditOpsService";
 import { createCreditHistoryService, type CreditHistoryService } from "./credits/creditHistory";
 import { CREDIT_PAYMENT_CLOSED, creditPaymentConfigFromEnv, type CreditPaymentConfigResult } from "./credits/creditPaymentConfig";
@@ -59,7 +62,9 @@ import {
 } from "./checkoutAvailability";
 import { createCheckoutService, type CheckoutService } from "./checkoutService";
 import { entitlementService, type EntitlementService } from "./getEntitlement";
-import { createGuardianConsentService, type GuardianConsentService } from "./guardianConsentService";
+import { createGuardianConsentService, type GuardianConsentService, type GuardianRequestInput } from "./guardianConsentService";
+import { createGuardianLinkGate, creditGuardianGate, type GuardianLinkGate } from "./guardianLinkGate";
+import { parseEncryptionKey } from "./secretBox";
 import { CLOSED_MINOR_PAYMENT_POLICY, createMinorPaymentPolicies, type MinorPaymentPolicy } from "./minorPaymentPolicy";
 import {
   createIdentityVerificationService,
@@ -101,6 +106,8 @@ export interface BillingPhase2Deps {
   checkout: CheckoutService;
   ageDeclaration: AgeDeclarationService;
   guardian: GuardianConsentService;
+  /** 보호자 공개 링크의 열림 판정(구독·충전 동의마다 게이트가 다르다). */
+  guardianLinkGate: GuardianLinkGate;
   /** 3단계: 구독 관리·해지·해지 취소. */
   management: SubscriptionManagementService;
   cardChange: CardChangeService;
@@ -127,15 +134,24 @@ export interface BillingCreditDeps {
   /** 충전 화면의 나이 신고(구독 판매가 닫혀 있어도 충전이 열려 있으면 받는다). 구독과 같은 서비스를 쓴다. */
   ageDeclaration: AgeDeclarationService;
   checkout: CreditCheckoutService;
+  /** 만 19세 미만 충전 1건의 보호자 동의(학생 쪽). */
+  guardian: CreditGuardianService;
   admin: CreditAdminService;
   webhook: CreditWebhookService;
   /** 크레딧 사용 내역(원장). */
   history: CreditHistoryService;
 }
 
+export interface CreditGuardianService {
+  request(user: AuthenticatedUser, gate: OpenCreditGate, packId: string, input: GuardianRequestInput): Promise<{ created: boolean; body: GuardianConsentRequestResponse }>;
+  current(user: AuthenticatedUser, gate: OpenCreditGate): Promise<CreditGuardianConsentCurrentResponse>;
+}
+
 /** 선불 크레딧 C2 구성. 생략하면 일반결제 키 없음(충전 결제 닫힘, tick 단계 없음, 웹훅 503). */
 export interface BillingCreditParts {
   paymentConfig: CreditPaymentConfigResult;
+  /** 보호자 연락처 암호화 키(`BILLING_ENCRYPTION_KEY`). 구독 결제 스위치와 무관하게 읽는다. 없으면 충전 보호자 동의는 닫힘. */
+  encryptionKey?: Buffer | null;
   credits?: CreditRepository;
   orders?: CreditOrderRepository;
   paymentFactory?: TossPaymentClientFactory;
@@ -184,7 +200,7 @@ export interface BillingPhase2Parts {
   minorPayment?: MinorPaymentPolicy;
   /** 만 19세 미만 Apple 구매 자격 정책. 생략하면 닫힘(운영은 항상 닫힘, 2026-12-24 D6). */
   minorApplePayment?: MinorPaymentPolicy;
-  /** 만 19세 미만 선불 충전 정책. 생략하면 닫힘(운영은 항상 닫힘, L1 §6B.8). */
+  /** 만 19세 미만 선불 충전 정책. 생략하면 닫힘(운영은 env MINOR_CREDIT_PURCHASE_ENABLED, L1 §6B.8). */
   minorCreditPayment?: MinorPaymentPolicy;
   /** 보호자 본인확인(포트원). 생략하면 닫힘. */
   identity?: IdentityVerificationService;
@@ -291,10 +307,32 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
   const creditSettlement = createCreditSettlement({ orders: creditOrders, clock, mode: creditMode, autoRemainder: creditAutoRemainder });
   const creditAdmin = createCreditAdminService({ credits: creditRepo, orders: creditOrders, paymentConfig: creditParts.paymentConfig, paymentFactory, clock, autoRemainder: creditAutoRemainder });
   const ageDeclaration = createAgeDeclarationService({ repo, clock });
+  const creditGate = createCreditGate({ paymentConfig: creditParts.paymentConfig, credits: creditRepo, orders: creditOrders, loadCheckoutSettings: loadSettings, clock, reviewUserIds: creditParts.reviewUserIds ?? [] });
+  const creditEncryptionKey = creditParts.paymentConfig.ok ? (creditParts.encryptionKey ?? null) : null;
+  const creditConsents = createCreditGuardianConsents({ guardianRepo, clock });
+  const guardian = createGuardianConsentService({ repo, guardianRepo, notifier, clock, consentEvents, minorPayment, minorCreditPayment, creditConsents, identity });
+  const creditGuardian: CreditGuardianService = {
+    async request(user, gate, packId, input) {
+      if (!creditEncryptionKey) throw creditsDisabledError();
+      const pack = (await creditRepo.listActivePacks()).find((candidate) => candidate.id === packId);
+      if (!pack) throw new AppError("credit_pack_not_found", "충전권을 찾지 못했어요.", 404);
+      const { creditsPerProblem, wonPerCredit } = gate.settings;
+      return guardian.requestCredit(
+        user,
+        creditGuardianGate(gate, creditEncryptionKey),
+        { pack, creditsPerProblem, wonPerCredit, pricingVersion: gate.pricingVersion },
+        input,
+      );
+    },
+    async current(user, gate) {
+      return creditConsents.current(user.id, await creditRepo.listActivePacks(), gate.pricingVersion);
+    },
+  };
   const credits: BillingCreditDeps = {
+    guardian: creditGuardian,
     ageDeclaration,
     history: createCreditHistoryService(creditRepo),
-    gate: createCreditGate({ paymentConfig: creditParts.paymentConfig, credits: creditRepo, orders: creditOrders, loadCheckoutSettings: loadSettings, clock, reviewUserIds: creditParts.reviewUserIds ?? [] }),
+    gate: creditGate,
     checkout: createCreditCheckoutService({
       credits: creditRepo,
       orders: creditOrders,
@@ -303,6 +341,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
       paymentFactory,
       settlement: creditSettlement,
       minorPayment: minorCreditPayment,
+      guardianConsents: creditConsents,
       consentEvents,
       clock,
       ...(parts.sleep ? { sleep: parts.sleep } : {}),
@@ -395,7 +434,8 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
       ...(parts.confirmPollMs !== undefined ? { confirmPollMs: parts.confirmPollMs } : {}),
     }),
     ageDeclaration,
-    guardian: createGuardianConsentService({ repo, guardianRepo, notifier, clock, consentEvents, minorPayment, identity }),
+    guardian,
+    guardianLinkGate: createGuardianLinkGate({ availability, creditGate, creditEncryptionKey, guardianRepo }),
   };
 }
 
@@ -454,14 +494,24 @@ export function createDefaultBillingDeps(): BillingPhase2Deps {
   const appleRepo = getDefaultAppleBillingRepository();
   // 선불 크레딧 C2 일반결제 키. 비어 있으면(기본) 조용히 닫힘, 값이 있는데 틀리면 이유 코드만 경고(키 값 없음).
   const creditPaymentConfig = creditPaymentConfigFromEnv();
-  // 약관 v1.2 제6조의8 제2항·2026-12-24 D6: 미성년 Basic(토스)은 본인확인 + MINOR_BASIC_PURCHASE_ENABLED일 때만, Apple 구매·충전은 닫힘.
+  // 약관 v1.2 제6조의8 제2항: 미성년 결제는 본인확인 + 범위별 env(Basic MINOR_BASIC_PURCHASE_ENABLED, 충전 MINOR_CREDIT_PURCHASE_ENABLED)일 때만.
+  // Apple 구매는 닫힘(2026-12-24 D6).
   const identity = createIdentityVerificationService();
-  const minorPolicies = createMinorPaymentPolicies(identity, env.minorBasicPurchaseEnabled);
+  const creditEncryptionKey = parseEncryptionKey(env.billingEncryptionKey);
+  if (env.minorCreditPurchaseEnabled && (!identity.available || !creditEncryptionKey)) {
+    console.warn(
+      `[billing] MINOR_CREDIT_PURCHASE_ENABLED=true이지만 ${!identity.available ? "본인확인" : "BILLING_ENCRYPTION_KEY"} 설정이 없어 만 19세 미만 충전을 닫습니다.`,
+    );
+  }
+  const minorPolicies = createMinorPaymentPolicies(identity, {
+    basic: env.minorBasicPurchaseEnabled,
+    credits: env.minorCreditPurchaseEnabled && creditEncryptionKey !== null,
+  });
   if (!creditPaymentConfig.ok && creditPaymentConfig.reason !== "payment_keys_missing") {
     console.warn(`[billing] 크레딧 충전 일반결제 설정이 올바르지 않아 충전 결제를 닫습니다(이유: ${creditPaymentConfig.reason}).`);
   }
   return createBillingPhase2Deps({
-    credits: { paymentConfig: creditPaymentConfig, reviewUserIds: env.creditsReviewUserIds, webhook: { secret: env.tossPaymentWebhookSecret, keyFormat: env.tossWebhookKeyFormat } },
+    credits: { paymentConfig: creditPaymentConfig, encryptionKey: creditEncryptionKey, reviewUserIds: env.creditsReviewUserIds, webhook: { secret: env.tossPaymentWebhookSecret, keyFormat: env.tossWebhookKeyFormat } },
     config,
     repo,
     ops: getDefaultBillingOpsRepository(),

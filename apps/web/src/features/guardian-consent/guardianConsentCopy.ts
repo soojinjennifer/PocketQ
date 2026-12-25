@@ -28,3 +28,15 @@ export const APPROVED_REVOKE_CONTACT_COPY =
 
 /** 철회 버튼 — 6B·철회 링크 화면 공통 "동의 철회하기"(붙여 씀, 오너 확정·Figma 6B 반영 2026-12-09). */
 export const REVOKE_HERE_BUTTON_LABEL = "동의 철회하기";
+
+/** 충전 1건 동의(Figma L4-9 `648:1635`·L4-B9 `648:1718`, 오너 승인 2026-12-25). 철회 링크 화면·철회 결과 문구는 Figma가 없어 임시. */
+export const CREDIT_CONSENT_COPY = {
+  approvedRevokeHere: "결제 전까지 이 화면이나 동의 완료 메일의 링크에서 철회할 수 있어요.",
+  approvedRevokeByMail: "결제 전까지 동의 완료 메일의 링크에서 철회할 수 있어요.",
+  declined: "이번 충전은 결제할 수 없어요. 필요하면 학생이 동의를 다시 요청할 수 있어요.",
+  revokeIntro: "철회하면 이 동의로 크레딧을 충전할 수 없어요. 이미 결제한 크레딧은 그대로 쓸 수 있어요.",
+  revokeConfirm: "철회하면 다시 동의하기 전까지 학생은 이번 충전을 결제할 수 없어요.",
+  revoked: "이 동의로는 더 이상 충전할 수 없어요. 이미 결제한 크레딧은 그대로 쓸 수 있어요.",
+  revokedBeforePayment: "학생은 이번 충전을 결제할 수 없어요. 필요하면 학생이 동의를 다시 요청할 수 있어요.",
+  revokedAfterPayment: "이미 결제한 충전이라 크레딧은 그대로 쓸 수 있어요. 다음 충전은 다시 동의가 필요해요.",
+} as const;

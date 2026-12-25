@@ -23,6 +23,11 @@ export const guardianConsentRequestSchema = z.object({
   email: z.email().max(254),
 });
 
+/** 충전 1건 보호자 동의 요청(`POST /api/billing/credits/guardian-consents`). 금액은 받지 않는다. */
+export const creditGuardianConsentRequestSchema = guardianConsentRequestSchema.extend({
+  packId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+});
+
 export const checkoutStartSchema = z.object({
   planId: z.literal("basic_monthly"),
   agreeRecurring: z.literal(true),

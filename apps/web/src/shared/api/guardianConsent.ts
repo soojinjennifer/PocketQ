@@ -2,6 +2,8 @@ import type {
   GuardianConsentView,
   GuardianDecisionRequest,
   GuardianDecisionResponse,
+  GuardianIdentityCompleteResponse,
+  GuardianIdentityStartResponse,
   GuardianLinkState,
   GuardianRevokeResponse,
 } from "shared-types";
@@ -15,11 +17,21 @@ const LINK_STATES: readonly GuardianLinkState[] = [
   "revoked",
 ];
 
+/** 구독 동의는 `plan`, 충전 동의(scope "credit_packs")는 `credit`이 있어야 화면을 그릴 수 있다. */
+function hasTerms(value: Record<string, unknown>): boolean {
+  if (value["scope"] !== "credit_packs") return isRecord(value["plan"]);
+  const credit = value["credit"];
+  return (
+    isRecord(credit) &&
+    ["amount", "totalCredits", "bonusCredits", "creditsPerProblem", "wonPerProblem"].every((key) => typeof credit[key] === "number")
+  );
+}
+
 function isView(value: unknown): value is GuardianConsentView {
   return (
     isRecord(value) &&
     (LINK_STATES as readonly unknown[]).includes(value["state"]) &&
-    isRecord(value["plan"]) &&
+    hasTerms(value) &&
     typeof value["refundNotice"] === "string" &&
     typeof value["minorContractNotice"] === "string"
   );
@@ -31,6 +43,19 @@ function isDecision(value: unknown): value is GuardianDecisionResponse {
 
 function isRevoke(value: unknown): value is GuardianRevokeResponse {
   return isRecord(value) && value["state"] === "revoked";
+}
+
+function isIdentityStart(value: unknown): value is GuardianIdentityStartResponse {
+  return (
+    isRecord(value) &&
+    typeof value["identityVerificationId"] === "string" &&
+    typeof value["storeId"] === "string" &&
+    typeof value["channelKey"] === "string"
+  );
+}
+
+function isIdentityComplete(value: unknown): value is GuardianIdentityCompleteResponse {
+  return isRecord(value) && value["verified"] === true;
 }
 
 function tokenPath(token: string, suffix = ""): string {
@@ -76,6 +101,30 @@ export async function revokeGuardianConsent(revokeToken: string): Promise<Guardi
     auth: false,
     fallbackMessage: "동의를 철회하지 못했어요.",
     isValid: isRevoke,
+  });
+  return data;
+}
+
+/** 보호자 본인인증 시작 — 서버가 id를 만든다. 하루 5회 초과 429, 이미 확인 409(`details.reason: "identity_already_verified"`), 닫힘 503. */
+export async function startGuardianIdentity(token: string): Promise<GuardianIdentityStartResponse> {
+  const { data } = await requestBillingJson({
+    path: tokenPath(token, "/identity-verification"),
+    method: "POST",
+    auth: false,
+    fallbackMessage: "본인확인을 시작하지 못했어요.",
+    isValid: isIdentityStart,
+  });
+  return data;
+}
+
+/** 보호자 본인인증 결과 확인(서버가 포트원에 다시 조회). 동의 토큰 없이 id만 쓴다 — 휴대폰은 다른 주소로 돌아온다. */
+export async function completeGuardianIdentity(identityVerificationId: string): Promise<GuardianIdentityCompleteResponse> {
+  const { data } = await requestBillingJson({
+    path: `/api/guardian-identity-verifications/${encodeURIComponent(identityVerificationId)}/complete`,
+    method: "POST",
+    auth: false,
+    fallbackMessage: "본인확인 결과를 확인하지 못했어요.",
+    isValid: isIdentityComplete,
   });
   return data;
 }

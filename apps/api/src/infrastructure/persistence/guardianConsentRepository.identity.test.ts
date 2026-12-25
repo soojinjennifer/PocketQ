@@ -119,6 +119,7 @@ describe("guardianConsentRepository 본인확인", () => {
       guardianContactMasked: "m",
       tokenHash: "h2",
       tokenExpiresAt: new Date("2027-01-22T00:00:00Z"),
+      scope: "subscription",
       shownPlanId: "basic_monthly",
       shownAmount: 27000,
       shownInterval: "month",
@@ -169,5 +170,43 @@ describe("guardianConsentRepository 본인확인", () => {
       new Date("2027-01-15T05:01:00Z"),
     );
     expect(marked.rpc).toHaveBeenLastCalledWith("billing_guardian_identity_mark_verified", { p_id: "g1", p_verification_id: "gv_x", p_method: "m" });
+  });
+});
+
+describe("충전 동의(scope credit_packs) 저장소 호환", () => {
+  it("SQL 적용 전 구독 조회는 예전 컬럼으로 동작하고 scope는 subscription이다", async () => {
+    const missing = { data: null, error: { code: "42703", message: "column guardian_consents.scope does not exist" } };
+    const stub = stubClient([missing, { data: ROW, error: null }]);
+    const record = await createGuardianConsentRepository(() => stub.client).findByTokenHash("h");
+    expect(record).toMatchObject({ id: "g1", scope: "subscription", credit: null, consumedOrderId: null });
+  });
+
+  it("구독 조회는 충전 행을 섞지 않는다", async () => {
+    const stub = stubClient([{ data: [], error: null }]);
+    await createGuardianConsentRepository(() => stub.client).findPending("u1");
+    expect(stub.calls[0]?.ops).toContainEqual(["not", ["shown_plan_id", "is", null]]);
+  });
+
+  it("충전 행의 조건을 읽는다", async () => {
+    const creditRow = {
+      ...ROW,
+      scope: "credit_packs",
+      shown_plan_id: null,
+      shown_amount: 30000,
+      shown_interval: null,
+      shown_pack_id: "credit_30000",
+      shown_credits: 300,
+      shown_bonus_credits: 20,
+      shown_credits_per_problem: 10,
+      shown_won_per_credit: 100,
+      shown_pricing_version: "cpp10-wpc100",
+      consumed_order_id: null,
+    };
+    const stub = stubClient([{ data: creditRow, error: null }]);
+    const record = await createGuardianConsentRepository(() => stub.client).findByTokenHash("h");
+    expect(record).toMatchObject({
+      scope: "credit_packs",
+      credit: { packId: "credit_30000", amount: 30000, credits: 300, bonusCredits: 20, creditsPerProblem: 10, wonPerCredit: 100, pricingVersion: "cpp10-wpc100" },
+    });
   });
 });

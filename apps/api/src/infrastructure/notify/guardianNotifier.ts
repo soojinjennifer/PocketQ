@@ -1,3 +1,4 @@
+import type { GuardianConsentScope } from "shared-types";
 import { appendFile, chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,8 @@ import { evaluateNcpMailerConfig, type NcpMailerConfigInput, type NcpMailerConfi
 
 export interface ConsentRequestMessage {
   to: string;
+  /** 무엇에 대한 동의인지(메일 제목·본문). */
+  scope: GuardianConsentScope;
   studentNickname: string | null;
   /** 보호자 동의 링크 원문(토큰 포함). 로그 금지. */
   link: string;
@@ -26,6 +29,7 @@ export interface ConsentRequestMessage {
 
 export interface DecisionReceiptMessage {
   to: string;
+  scope: GuardianConsentScope;
   decision: "approved" | "declined";
   /** 승인 시 철회 링크 원문(토큰 포함). 로그 금지. */
   revokeLink?: string;
@@ -82,13 +86,13 @@ export class DevOutboxGuardianNotifier implements GuardianNotifier {
     await chmod(file, 0o600);
   }
 
-  async sendConsentRequest({ to, studentNickname, link, expiresAt }: ConsentRequestMessage): Promise<void> {
-    await this.append({ type: "consent_request", at: new Date().toISOString(), to, studentNickname, link, expiresAt: expiresAt.toISOString() });
+  async sendConsentRequest({ to, scope, studentNickname, link, expiresAt }: ConsentRequestMessage): Promise<void> {
+    await this.append({ type: "consent_request", scope, at: new Date().toISOString(), to, studentNickname, link, expiresAt: expiresAt.toISOString() });
     console.info(`[guardianNotifier] dev-outbox에 동의 요청을 기록했습니다(수신 ${maskEmail(to)}).`);
   }
 
-  async sendDecisionReceipt({ to, decision, revokeLink }: DecisionReceiptMessage): Promise<void> {
-    await this.append({ type: "decision_receipt", at: new Date().toISOString(), to, decision, ...(revokeLink ? { revokeLink } : {}) });
+  async sendDecisionReceipt({ to, scope, decision, revokeLink }: DecisionReceiptMessage): Promise<void> {
+    await this.append({ type: "decision_receipt", scope, at: new Date().toISOString(), to, decision, ...(revokeLink ? { revokeLink } : {}) });
     console.info(`[guardianNotifier] dev-outbox에 ${decision} 안내를 기록했습니다(수신 ${maskEmail(to)}).`);
   }
 }
@@ -108,12 +112,12 @@ export class NcpOutboundMailerGuardianNotifier implements GuardianNotifier {
     console.info(`[guardianNotifier] NCP에 ${label} 메일 발송을 요청했습니다(수신 ${maskEmail(to)}, requestId ${requestId.slice(0, 40)}).`);
   }
 
-  sendConsentRequest({ to, studentNickname, link, expiresAt }: ConsentRequestMessage): Promise<void> {
-    return this.deliver(to, consentRequestMail({ studentNickname, link, expiresAt }), "동의 요청");
+  sendConsentRequest({ to, scope, studentNickname, link, expiresAt }: ConsentRequestMessage): Promise<void> {
+    return this.deliver(to, consentRequestMail({ scope, studentNickname, link, expiresAt }), "동의 요청");
   }
 
-  sendDecisionReceipt({ to, decision, revokeLink }: DecisionReceiptMessage): Promise<void> {
-    return this.deliver(to, decisionReceiptMail({ decision, ...(revokeLink ? { revokeLink } : {}) }), decision === "approved" ? "동의 완료" : "거절");
+  sendDecisionReceipt({ to, scope, decision, revokeLink }: DecisionReceiptMessage): Promise<void> {
+    return this.deliver(to, decisionReceiptMail({ scope, decision, ...(revokeLink ? { revokeLink } : {}) }), decision === "approved" ? "동의 완료" : "거절");
   }
 }
 

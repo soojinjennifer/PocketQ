@@ -5,10 +5,13 @@ import { fetchGuardianConsentCurrent } from "../../shared/api/billingCheckout";
 export const GUARDIAN_POLL_INTERVAL_MS = 30_000;
 
 /**
- * 보호자 동의 대기 상태(`GET /api/billing/guardian-consents/current`). 마운트 시·30초마다·탭이 다시 보일 때 조회하고,
+ * 보호자 동의 대기 상태(기본은 구독 `GET /api/billing/guardian-consents/current`, 충전은 `fetchCurrent`로 바꾼다 — 렌더마다 같은 함수여야 한다). 마운트 시·30초마다·탭이 다시 보일 때 조회하고,
  * pending이 아니게 되면(승인·거절·만료) `onSettled`로 알린다 — 화면은 미리보기를 다시 불러 단계를 바꾼다.
  */
-export function useGuardianWaiting(onSettled: () => void): {
+export function useGuardianWaiting(
+  onSettled: () => void,
+  fetchCurrent: () => Promise<GuardianConsentCurrentResponse> = fetchGuardianConsentCurrent,
+): {
   current: GuardianConsentCurrentResponse | null;
   refresh: () => Promise<void>;
 } {
@@ -21,14 +24,14 @@ export function useGuardianWaiting(onSettled: () => void): {
 
   const load = useCallback(async (requestId: number) => {
     try {
-      const next = await fetchGuardianConsentCurrent();
+      const next = await fetchCurrent();
       if (requestIdRef.current !== requestId) return;
       setCurrent(next);
       if (next.status !== "pending") onSettledRef.current();
     } catch {
       // 조회 실패는 조용히 넘기고 다음 주기에 다시 본다(대기 화면은 그대로).
     }
-  }, []);
+  }, [fetchCurrent]);
 
   useEffect(() => {
     void load(++requestIdRef.current);

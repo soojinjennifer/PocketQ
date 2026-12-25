@@ -28,15 +28,17 @@ describe("deriveCreditChargeView", () => {
     [{ preview: { ...OPEN, packs: [] }, failed: false }, "empty"],
     [{ preview: { ...OPEN, blocker: "age_declaration_required" as const }, failed: false }, "age"],
     [{ preview: { ...OPEN, blocker: "guardian_verification_unavailable" as const }, failed: false }, "minorUnavailable"],
-    [{ preview: { ...OPEN, blocker: "guardian_consent_required" as const }, failed: false }, "minorUnavailable"],
-    [{ preview: { ...OPEN, blocker: "guardian_pending" as const }, failed: false }, "minorUnavailable"],
+    [{ preview: { ...OPEN, blocker: "guardian_consent_required" as const }, failed: false }, "checkout"],
+    [{ preview: { ...OPEN, blocker: "guardian_pending" as const }, failed: false }, "guardianWaiting"],
     [{ preview: { ...OPEN, blocker: "credit_payment_in_progress" as const }, failed: false }, "inProgress"],
   ])("%o → %s", (input, view) => {
     expect(deriveCreditChargeView(input)).toBe(view);
   });
 
-  it("충전 화면만 위쪽 정렬", () => {
+  it("충전·보호자 정보·대기 화면만 위쪽 정렬", () => {
     expect(isCenteredCreditView("checkout")).toBe(false);
+    expect(isCenteredCreditView("guardianForm")).toBe(false);
+    expect(isCenteredCreditView("guardianWaiting")).toBe(false);
     expect(isCenteredCreditView("minorUnavailable")).toBe(true);
   });
 });

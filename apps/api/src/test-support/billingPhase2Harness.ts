@@ -91,7 +91,7 @@ export class RecordingNotifier implements GuardianNotifier {
   }
   lastRevokeToken(): string {
     const link = [...this.receipts].reverse().find((r) => r.revokeLink)?.revokeLink ?? "";
-    return link.slice(link.lastIndexOf("/") + 1);
+    return new URL(link).pathname.split("/").pop() ?? "";
   }
 }
 
@@ -212,6 +212,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   const consent = new FakeConsentRepository(clock);
   const creditStore = new FakeCreditStore();
   creditStore.nowMs = () => clock().getTime();
+  creditStore.guardianHooks = store.creditGuardianHooks;
   creditStore.settings = { ...creditStore.settings, enabled: true };
   const tossPayment = new FakeTossPaymentClient();
   tossPayment.now = clock;
@@ -277,6 +278,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
       ? {
           credits: {
             paymentConfig: options.credits.paymentConfig ?? openCreditPaymentConfig(),
+            encryptionKey: Buffer.from(TEST_ENCRYPTION_KEY, "base64"),
             credits: creditStore,
             orders: creditStore,
             paymentFactory: () => {

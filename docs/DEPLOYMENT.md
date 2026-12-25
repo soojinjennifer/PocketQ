@@ -80,7 +80,8 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 | `PORTONE_API_SECRET` | 포트원 콘솔 > 결제 연동 > 연동 정보 > V2 API Secret | **비밀** — 이 대시보드에만 넣는다(저장소·채팅·웹 env 금지). 서버가 본인인증 결과를 다시 조회할 때만 쓴다 |
 | `PORTONE_STORE_ID` | `store-1b8396e2-5daa-4366-9051-4a049d0ff210` | 공개값. 웹은 서버 응답(`identity.storeId`)으로만 받는다(VITE env 없음) |
 | `PORTONE_IDENTITY_CHANNEL_KEY` | `channel-key-d5c38512-8276-4859-9233-1734487d40be`(KG이니시스 통합인증 채널, 지금은 **테스트 모드**) | 공개값. 운영 채널로 바꾸면 이 값을 바꾼다. 서버는 본인인증 결과의 채널 키가 이 값과 다르면 미확인으로 본다 |
-| `MINOR_BASIC_PURCHASE_ENABLED` | **설정하지 않음**(처리방침 v1.2 7일 고지가 끝난 뒤 `true`) | 만 19세 미만 Basic(토스) 결제 스위치. 정확히 `true` + 본인확인 켜짐일 때만 열리고, 열리면 보호자 승인에 본인확인이 필요하다. Apple 구매·충전은 이 값과 무관하게 닫힘. 롤백 = 지운다 |
+| `MINOR_BASIC_PURCHASE_ENABLED` | **설정하지 않음**(처리방침 v1.2 7일 고지가 끝난 뒤 `true`) | 만 19세 미만 Basic(토스) 결제 스위치. 정확히 `true` + 본인확인 켜짐일 때만 열리고, 열리면 보호자 승인에 본인확인이 필요하다. Apple 구매는 이 값과 무관하게 닫힘, 충전은 아래 값으로 따로 연다. 롤백 = 지운다 |
+| `MINOR_CREDIT_PURCHASE_ENABLED` | **설정하지 않음**(아래 "만 19세 미만 크레딧 충전 적용" 조건을 모두 마친 뒤 `true`) | 만 19세 미만 크레딧 충전 스위치. 정확히 `true` + 본인확인 켜짐 + `BILLING_ENCRYPTION_KEY`일 때만 열린다. 충전 1건마다 본인확인을 거친 보호자 동의가 필요하다. 롤백 = 지운다 |
 | `TRUST_PROXY_HOPS` | **결제를 열기 전 필수** — Render 홉 수 확인 후 정수(아래 "결제 열기" 2단계) | 비우면 기존 동작(trust proxy 미설정): `req.ip`가 Render 프록시 IP가 되어 ① 정기결제·보호자 동의 증빙 IP가 프록시 IP로 기록되고 ② 보호자 공개 링크 IP 제한(20회/10분)을 모든 이용자가 함께 써 한 사람의 시도로 다른 보호자가 429를 받는다. 결제 env가 유효한데 비어 있으면 서버가 기동 시 경고 1회(`[billing] … TRUST_PROXY_HOPS가 없습니다`) |
 | `CRON_SECRET` | **결제 3단계 적용 시 설정**(아래 "결제·구독 Phase 3-1 적용") | `/internal/billing/*` 호출 시크릿(Bearer). 비우면 내부 작업 엔드포인트는 503. Cron Job에도 같은 값 |
 | `BILLING_ADMIN_TOKEN` / `BILLING_ADMIN_USER_IDS` | **설정하지 않음(= 관리자 환불 닫힘)** | 관리자 수동 환불용 `X-Admin-Token` 값 / 관리자 사용자 id 허용 목록(쉼표 구분). 둘 다 있어야 열린다 |
@@ -1052,7 +1053,7 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 
 ## 보호자 본인확인 적용 (포트원 V2 본인인증 + KG이니시스 통합인증, 서버 구현 2026-12-24)
 
-미성년 Basic 결제 동의에 보호자 본인확인을 붙인다(L1_BILLING §4.5 D1~D11, API `docs/API_SPEC.md` "보호자 본인확인"). 서버는 본인인증 id·확인 시각·방법만 저장한다. 웹 화면(포트원 SDK CDN·복귀 라우트·관계 확인 문구)은 Figma 다음 단계라 **아직 없다** — 웹이 배포되기 전에는 `MINOR_BASIC_PURCHASE_ENABLED`를 켜지 않는다.
+미성년 Basic 결제 동의에 보호자 본인확인을 붙인다(L1_BILLING §4.5 D1~D11, API `docs/API_SPEC.md` "보호자 본인확인"). 서버는 본인인증 id·확인 시각·방법만 저장한다. 웹 화면(포트원 SDK CDN·복귀 라우트 `/guardian-consent/verify-return`·관계 확인)은 2026-12-25 충전 동의와 함께 구현했다 — 그 웹이 배포되기 전에는 `MINOR_BASIC_PURCHASE_ENABLED`·`MINOR_CREDIT_PURCHASE_ENABLED`를 켜지 않는다.
 
 ### 적용 순서 (오너)
 
@@ -1074,6 +1075,26 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 
 - 운영 영향 차단: `MINOR_BASIC_PURCHASE_ENABLED`(또는 `IDENTITY_VERIFICATION_ENABLED`)를 지우고 재배포 → 미성년 결제는 다시 `403 guardian_verification_unavailable`, 시작·완료는 503. 이미 본인확인을 거쳐 승인된 동의와 구독은 그대로다(정기 갱신은 승인 동의 기준).
 - SQL은 되돌리지 않아도 된다(새 컬럼·함수는 off일 때 쓰이지 않고, `billing_guardian_decide`는 기본값 false로 예전과 같다).
+
+## 만 19세 미만 크레딧 충전 적용 (2026-12-25)
+
+만 19세 미만 회원이 충전 1건마다 보호자 동의를 받아 크레딧을 충전한다(L1_BILLING §6B.8, API `docs/API_SPEC.md` "만 19세 미만 충전 동의"). 배포만 해서는 아무것도 열리지 않는다.
+
+### 적용 순서 (오너)
+
+1. **SQL**: 선행 `20270206000000_billing_credits_c2.sql`·`20270208000000_credit_expiry_1y.sql`·`20270209000000_guardian_identity.sql`이 적용돼 있어야 한다. Supabase SQL Editor에서 `supabase/migrations/20270211000000_guardian_credit_consent.sql`을 실행한다(한 트랜잭션, 재실행 안전). 이어서 `supabase/checks/guardian_credit_consent_verify.sql`을 실행해 오류가 없는지 본다.
+2. **API 배포 → 웹 배포.** env를 넣지 않으면 만 19세 미만 충전은 지금처럼 403이다. SQL 없이 새 API가 떠도 구독 동의는 예전 컬럼으로 읽는다.
+3. **테스트 채널 확인**(스테이징·로컬): `IDENTITY_VERIFICATION_ENABLED=true`·`MINOR_CREDIT_PURCHASE_ENABLED=true`와 토스 테스트 키로 요청 → 메일 링크 → 본인인증 → 동의 → 학생 충전까지 한 번 끝낸다. **PC와 휴대폰 둘 다** 본다 — 휴대폰은 페이지를 떠났다가 `/guardian-consent/verify-return`으로 돌아온다(쿼리 이름을 실제 창에서 아직 확인하지 않았다).
+4. **운영을 열기 전 조건**(모두 필요):
+   - KG이니시스 통합인증 운영 계약과 운영 채널 키(`PORTONE_IDENTITY_CHANNEL_KEY` 교체)
+   - 처리방침에 본인확인 위탁(포트원·KG이니시스)을 넣고 **시행 7일 전 고지**
+   - `GUARDIAN_NOTIFIER=ncp` 메일 발송
+   - 크레딧 충전 자체의 열림(약관·라이브 결제 키·`credits_enabled`)
+5. 시행일에 운영 `IDENTITY_VERIFICATION_ENABLED=true`·`MINOR_CREDIT_PURCHASE_ENABLED=true`. 만 19세 이상 충전은 이 단계와 상관없이 먼저 열 수 있다.
+
+### 롤백
+
+`MINOR_CREDIT_PURCHASE_ENABLED`를 지우고 재배포하면 새 요청·결제가 403으로 닫힌다. 보호자의 철회는 계속 받고, 이미 충전한 크레딧은 그대로다. SQL은 되돌리지 않는다.
 
 ## 결제 카드사 이름 백필 (2026-12-09)
 

@@ -11,7 +11,8 @@ import type { IdentityVerificationService } from "../../infrastructure/identity/
  * - Basic(토스) = `identity.available && MINOR_BASIC_PURCHASE_ENABLED`(env, 정확히 "true", 기본 off). 열리면 새 승인·새 결제에
  *   보호자 본인확인이 필요하다(`requiresGuardianIdentity`).
  * - Apple 구매 자격 = 항상 닫힘(미성년 Apple 구매는 열지 않는다 — D6).
- * - 선불 충전 = 항상 닫힘(충전권 보호자 동의 scope가 아직 없다, L1 §6B.8).
+ * - 선불 충전 = `identity.available && MINOR_CREDIT_PURCHASE_ENABLED`(기본 off, 2026-12-25). 충전 1건마다 본인확인을 거친 보호자 동의가 필요하다
+ *   (L1 §6B.8, `credits/creditGuardianConsents.ts`).
  */
 
 export const MINOR_PAYMENT_UNAVAILABLE_REASON = "guardian_verification_unavailable" as const;
@@ -50,12 +51,19 @@ export function fixedMinorPaymentPolicy(open: boolean, identityRequired: boolean
 /** 운영 기본과 같은 닫힘. `createBillingPhase2Deps`에 정책을 주지 않으면 이 값이다. */
 export const CLOSED_MINOR_PAYMENT_POLICY: MinorPaymentPolicy = fixedMinorPaymentPolicy(false);
 
-/** Basic(토스) 미성년 결제 정책: 본인확인 서비스 사용 가능 **그리고** env `MINOR_BASIC_PURCHASE_ENABLED`. */
+/** 미성년 결제 정책: 본인확인 서비스 사용 가능 **그리고** 그 범위의 env 스위치. */
 export function createMinorPaymentPolicy(
   identity: Pick<IdentityVerificationService, "available">,
-  basicPurchaseEnabled: boolean,
+  purchaseEnabled: boolean,
 ): MinorPaymentPolicy {
-  return fixedMinorPaymentPolicy(identity.available && basicPurchaseEnabled);
+  return fixedMinorPaymentPolicy(identity.available && purchaseEnabled);
+}
+
+export interface MinorPurchaseSwitches {
+  /** env MINOR_BASIC_PURCHASE_ENABLED. */
+  basic: boolean;
+  /** env MINOR_CREDIT_PURCHASE_ENABLED(보호자 연락처 암호화 키가 없으면 부르는 쪽이 false로 넘긴다). */
+  credits: boolean;
 }
 
 export interface MinorPaymentPolicies {
@@ -63,17 +71,17 @@ export interface MinorPaymentPolicies {
   basic: MinorPaymentPolicy;
   /** Apple 구매 자격(`purchase-eligibility`·`purchase-start`). 항상 닫힘(D6). */
   apple: MinorPaymentPolicy;
-  /** 선불 충전. 항상 닫힘(L1 §6B.8). */
+  /** 선불 충전과 충전 1건 보호자 동의. */
   credits: MinorPaymentPolicy;
 }
 
 export function createMinorPaymentPolicies(
   identity: Pick<IdentityVerificationService, "available">,
-  basicPurchaseEnabled: boolean,
+  switches: MinorPurchaseSwitches,
 ): MinorPaymentPolicies {
   return {
-    basic: createMinorPaymentPolicy(identity, basicPurchaseEnabled),
+    basic: createMinorPaymentPolicy(identity, switches.basic),
     apple: CLOSED_MINOR_PAYMENT_POLICY,
-    credits: CLOSED_MINOR_PAYMENT_POLICY,
+    credits: createMinorPaymentPolicy(identity, switches.credits),
   };
 }

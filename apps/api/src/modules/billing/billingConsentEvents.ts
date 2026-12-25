@@ -94,6 +94,8 @@ export function guardianPaymentConsentEvent(input: {
   decision: GuardianConsentDecision;
   verificationMethod?: string;
   verificationReference?: string;
+  /** 충전 동의면 그 충전 조건(개인정보 없음). 구독 동의는 생략. */
+  credit?: { packId: string; amount: number; credits: number; bonusCredits: number };
 }): NewConsentEvent {
   const action: ConsentAction = input.decision === "approve" ? "agree" : input.decision === "decline" ? "decline" : "withdraw";
   return {
@@ -103,7 +105,15 @@ export function guardianPaymentConsentEvent(input: {
     consentType: "guardian_payment",
     documentVersion: TERMS_V1_2_DOCUMENT_VERSION,
     documentRef: GUARDIAN_DOCUMENT?.ref ?? null,
-    scope: {},
+    scope: input.credit
+      ? {
+          purpose: "credit_packs",
+          packId: input.credit.packId,
+          amount: input.credit.amount,
+          credits: input.credit.credits,
+          bonusCredits: input.credit.bonusCredits,
+        }
+      : {},
     action,
     ...(input.verificationMethod ? { verificationMethod: input.verificationMethod } : {}),
     ...(input.verificationReference ? { verificationReference: input.verificationReference } : {}),

@@ -41,8 +41,8 @@ export function creditRateHint(preview: Pick<CreditCheckoutPreviewOpen, "credits
 }
 
 /** 비활성 결제 버튼의 sr-only 사유(design 사전 검토 — 두 가지). */
-export function creditConsentHint(packSelected: boolean): string {
+export function creditConsentHint(packSelected: boolean, action: "결제" | "요청" = "결제"): string {
   return packSelected
-    ? "두 항목에 모두 동의하면 결제할 수 있어요"
-    : "충전권을 고르고 두 항목에 모두 동의하면 결제할 수 있어요";
+    ? `두 항목에 모두 동의하면 ${action}할 수 있어요`
+    : `충전권을 고르고 두 항목에 모두 동의하면 ${action}할 수 있어요`;
 }

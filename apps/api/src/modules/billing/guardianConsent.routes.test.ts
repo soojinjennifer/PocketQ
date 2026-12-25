@@ -180,6 +180,7 @@ describe("⑫ 보호자 공개 링크", () => {
     expect(res.headers["referrer-policy"]).toBe("no-referrer");
     expect(res.body).toEqual({
       state: "pending",
+      scope: "subscription",
       service: "수풀잉",
       studentNickname: "중학생",
       studentEmailMasked: `mi${"*".repeat(11)}@example.com`,
@@ -327,7 +328,7 @@ describe("⑫ 보호자 공개 링크", () => {
 
     const revoked = await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
     expect(revoked.status).toBe(200);
-    expect(revoked.body).toEqual({ state: "revoked", provider: "toss", usableUntil: "2027-02-10T15:00:00.000Z", revokedAt: h.now().toISOString() });
+    expect(revoked.body).toEqual({ state: "revoked", scope: "subscription", provider: "toss", usableUntil: "2027-02-10T15:00:00.000Z", revokedAt: h.now().toISOString() });
     expect(JSON.stringify(revoked.body)).not.toContain(revokeToken);
     expect(h.store.subscriptions()[0]).toMatchObject({ status: "cancel_scheduled", nextBillingAt: null });
     const rerevoked = await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
@@ -354,7 +355,7 @@ describe("⑫ 보호자 공개 링크", () => {
     await request(h.app).post("/api/billing/checkout/confirm").set(auth("tok-minor")).send({ checkoutId, authKey: "auth-key-minor-2", customerKey });
     expect(h.store.subscriptions()[0]?.status).toBe("incomplete");
     const revoked = await request(h.app).post(`/api/guardian-consents/${revokeToken}/revoke`);
-    expect(revoked.body).toEqual({ state: "revoked", provider: "toss", revokedAt: h.now().toISOString() });
+    expect(revoked.body).toEqual({ state: "revoked", scope: "subscription", provider: "toss", revokedAt: h.now().toISOString() });
     expect(h.store.subscriptions()[0]?.status).toBe("expired");
   });
 
@@ -363,7 +364,7 @@ describe("⑫ 보호자 공개 링크", () => {
     const res = await decide(token, "decline", "김보호");
     expect(res.body).toEqual({ state: "declined", revokeAvailable: false, decidedAt: h.now().toISOString() });
     expect(res.body).not.toHaveProperty("revokeToken");
-    expect(h.notifier.receipts[0]).toEqual({ to: GUARDIAN_EMAIL, decision: "declined" });
+    expect(h.notifier.receipts[0]).toEqual({ to: GUARDIAN_EMAIL, scope: "subscription", decision: "declined" });
   });
 
   it("IP당 10분 20회 — 21번째 429(trust proxy 설정 시 X-Forwarded-For 기준)", async () => {

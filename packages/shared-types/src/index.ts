@@ -843,13 +843,36 @@ export type CheckoutRetryRequest = { agreeRecurring: true; agreeTermsRefund: tru
 /** 보호자 화면 상태(공개 토큰 API). */
 export type GuardianLinkState = "pending" | "approved" | "declined" | "expired" | "revoked";
 
+/** 보호자 동의 범위. 구독(매월 자동결제)과 크레딧 충전 1건은 따로 동의받는다(L1 §6B.8). */
+export type GuardianConsentScope = "subscription" | "credit_packs";
+
+/** 보호자 화면의 충전 조건(요청할 때 보여 주기로 저장한 값 — 그 뒤 충전권이 바뀌어도 그대로다). */
+export interface GuardianCreditTerms {
+  packId: string;
+  /** 결제 금액(원). */
+  amount: number;
+  /** 유상 크레딧. */
+  credits: number;
+  bonusCredits: number;
+  /** credits + bonusCredits. */
+  totalCredits: number;
+  creditsPerProblem: number;
+  /** 문제 1개 값(원) = creditsPerProblem × 1크레딧 단가. */
+  wonPerProblem: number;
+}
+
 /** `GET /api/guardian-consents/:token` — 로그인 없음. 학생 전체 이메일은 넣지 않는다. */
 export interface GuardianConsentView {
   state: GuardianLinkState;
+  /** 예전 서버 응답에는 없을 수 있다 — 없으면 "subscription"으로 본다. */
+  scope?: GuardianConsentScope;
+  /** scope가 "credit_packs"일 때만. */
+  credit?: GuardianCreditTerms;
   service: string;
   studentNickname: string | null;
   studentEmailMasked: string | null;
-  plan: { name: string; amount: number; interval: "month" };
+  /** 충전 동의(scope "credit_packs")면 null. */
+  plan: { name: string; amount: number; interval: "month" } | null;
   paymentMethods: ("card" | "app_store")[];
   cancelGuide: string;
   refundNotice: string;
@@ -919,6 +942,10 @@ export interface GuardianDecisionResponse {
 /** `POST /api/guardian-consents/:token/revoke` — 여기서 :token은 동의 토큰이 아니라 철회 토큰이다. */
 export interface GuardianRevokeResponse {
   state: "revoked";
+  /** 예전 서버 응답에는 없을 수 있다 — 없으면 "subscription"으로 본다. */
+  scope?: GuardianConsentScope;
+  /** 충전 동의일 때만: 철회 전에 이미 결제했는지(받은 크레딧은 그대로 쓴다). */
+  creditOrderPaid?: boolean;
   /** 철회 당시 진행 중이던 구독의 결제사. 없으면 null. */
   provider: BillingProvider | null;
   /** 토스 구독이 해지 예약으로 바뀌었으면 이용 가능 종료 시각. */
@@ -1355,7 +1382,7 @@ export interface CreditHistoryResponse {
 /** 충전 결제 화면(12B)에서 결제를 막는 이유. null이면 충전할 수 있다. */
 export type CreditCheckoutBlocker =
   | "age_declaration_required"
-  /** 만 19세 미만 — 보호자 본인확인 절차 전이라 충전할 수 없다(D-7). */
+  /** 만 19세 미만 충전이 닫혀 있다(본인확인 또는 env MINOR_CREDIT_PURCHASE_ENABLED 꺼짐). */
   | "guardian_verification_unavailable"
   | "guardian_consent_required"
   | "guardian_pending"
@@ -1379,10 +1406,38 @@ export interface CreditPreviewBalance extends CreditBalanceSummary {
   problems: number;
 }
 
+/** `POST /api/billing/credits/guardian-consents` — 고른 충전권 1건의 보호자 동의 요청. 금액·크레딧은 서버가 충전권에서 읽는다. */
+export interface CreditGuardianConsentRequest extends GuardianConsentRequest {
+  packId: string;
+}
+
+/** 지금 결제에 쓸 수 있는 충전 동의(아직 쓰지 않음, 조건이 지금 충전권과 같음, 승인 뒤 7일 이내). */
+export interface CreditGuardianApproval {
+  packId: string;
+  guardianNameMasked: string;
+  decidedAt: string;
+  /** 이 시각까지 결제해야 한다. */
+  usableUntil: string;
+}
+
+/** `GET /api/billing/credits/guardian-consents/current` */
+export interface CreditGuardianConsentCurrentResponse extends GuardianConsentCurrentResponse {
+  /** 가장 최근 요청의 충전권. status가 none이면 없다. */
+  packId?: string;
+  approvals: CreditGuardianApproval[];
+}
+
 export interface CreditCheckoutPreviewOpen {
   available: true;
   blocker: CreditCheckoutBlocker | null;
   ageDeclaration: "adult_19_plus" | "minor_under_19" | null;
+  /**
+   * 만 19세 미만 충전이 열려 있을 때만: 보호자 동의 상태. 동의는 충전권마다 다르다 — `approvals`에 없는 충전권은 동의를 요청해야 한다.
+   * 성인이거나 닫혀 있으면 null, 예전 서버 응답에는 없다.
+   */
+  guardian?: CreditGuardianConsentCurrentResponse | null;
+  /** 만 19세 미만도 보호자 동의를 받아 충전할 수 있는지(연령 확인 화면 문구용). 예전 서버 응답에는 없다 — 없으면 닫힘. */
+  minorPurchaseOpen?: boolean;
   balance: CreditPreviewBalance;
   creditsPerProblem: number;
   wonPerCredit: number;
