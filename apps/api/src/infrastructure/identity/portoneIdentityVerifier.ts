@@ -6,12 +6,12 @@ import {
 } from "./identityVerifier";
 
 /**
- * 포트원(PortOne) V2 본인인증 단건 조회 어댑터.
+ * 포트원(PortOne) V2 본인인증 단건 조회 어댑터(채널: KG이니시스 통합인증 — 휴대폰 본인확인·간편인증, 2026-12-24 오너 결정 D1).
  * `GET https://api.portone.io/identity-verifications/{identityVerificationId}?storeId=…`, 헤더 `Authorization: PortOne <API_SECRET>`.
  * 응답 `status`가 "VERIFIED"일 때만 확인으로 본다("READY"·"FAILED"는 미확인). `verifiedCustomer.birthDate`(YYYY-MM-DD)로 성년 여부만 계산하고
  * 이름·전화번호·CI·DI는 읽지 않는다(저장 금지).
  *
- * **계약 후 실제 응답으로 확인 필요(결정 필요)** — 아래 세 가지는 포트원 V2 API 문서만 보고 정했다. 실 계약·실 응답을 받으면 다시 맞춘다:
+ * **실제 응답으로 확인 필요(결정 필요)** — 아래 세 가지는 포트원 V2 API 문서만 보고 정했다. KG이니시스 통합인증 테스트 채널의 실 응답을 받으면 다시 맞춘다:
  *   1. 채널 키 위치 `channel.key`(본인인증 응답에 채널 정보가 이 모양으로 오는지),
  *   2. 생년월일 형식 `verifiedCustomer.birthDate` = "YYYY-MM-DD"(다른 형식이면 `isAdult`가 null — 성년 판정 불가),
  *   3. 조회 쿼리 `?storeId=…`(단건 조회에 storeId 쿼리가 필요한지/허용되는지).
@@ -33,7 +33,7 @@ export type PortoneFetch = (url: string, init: RequestInit) => Promise<Response>
 export interface PortoneIdentityVerifierOptions {
   apiSecret: string;
   storeId: string;
-  /** 다날 본인확인 채널 키. 비우면 채널 비교를 하지 않는다. */
+  /** KG이니시스 통합인증 채널 키(포트원 콘솔의 본인인증 채널). 비우면 채널 비교를 하지 않는다. */
   channelKey: string;
   fetchImpl?: PortoneFetch;
   clock?: () => Date;

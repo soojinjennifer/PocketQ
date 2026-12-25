@@ -16,6 +16,7 @@ import type { AgeDeclaration, SubscriptionStatus } from "shared-types";
 import type { BillingSettings } from "../modules/billing/billingSettings";
 import { isRevokePastPeriod, REVOKE_DOWNGRADED_CODE } from "../modules/billing/refundRules";
 import { computeCycleRefund } from "../modules/billing/basicRefundRules";
+import { kstParts } from "../modules/billing/kstTime";
 import type { BasicRefundRepository, TerminateResult } from "../infrastructure/persistence/basicRefundRepository";
 import type { CheckoutSettings } from "../modules/billing/checkoutAvailability";
 import type { BillingRepository } from "../infrastructure/persistence/billingRepository";
@@ -220,10 +221,27 @@ interface ConsentRow {
   appleProductId?: string | null;
 }
 
+/** 충전 주문 저장소가 보호자 동의를 확인·사용하는 통로(SQL에서는 같은 DB). */
+export interface CreditGuardianHooks {
+  usable(
+    consentId: string,
+    order: { userId: string | null; packId: string; amount: number; paidCredits: number; bonusCredits: number; pricingVersion: string },
+  ): boolean;
+  consume(consentId: string, orderUuid: string): void;
+  release(consentId: string, orderUuid: string): void;
+}
+
 interface GuardianRow extends GuardianConsentRecord {
   revokeTokenHash: string | null;
   decidedIp: string | null;
 }
+
+const IDENTITY_CLEARED = {
+  identityVerificationId: null,
+  identityVerificationIssuedAt: null,
+  identityVerifiedAt: null,
+  identityVerificationMethod: null,
+} as const;
 
 class UniqueViolation extends Error {
   readonly code = "23505";
@@ -708,17 +726,69 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     },
   };
 
+  /** SQL `credit_guardian_consent_usable`과 같은 조건(승인·본인확인·7일·조건 일치). */
+  function creditConsentUsable(
+    row: GuardianRow | undefined,
+    order: { userId: string | null; packId: string; amount: number; paidCredits: number; bonusCredits: number; pricingVersion: string },
+  ): row is GuardianRow {
+    return (
+      row !== undefined &&
+      row.status === "approved" &&
+      row.userId === order.userId &&
+      row.identityVerifiedAt !== null &&
+      row.decidedAt !== null &&
+      row.decidedAt.getTime() > clock().getTime() - 7 * 24 * 60 * 60 * 1000 &&
+      row.credit?.packId === order.packId &&
+      row.credit.amount === order.amount &&
+      row.credit.credits === order.paidCredits &&
+      row.credit.bonusCredits === order.bonusCredits &&
+      row.credit.pricingVersion === order.pricingVersion
+    );
+  }
+
+  /** 충전 주문 RPC·트리거가 보호자 동의를 확인하고 쓰는 부분(FakeCreditStore가 부른다). */
+  const creditGuardianHooks: CreditGuardianHooks = {
+    usable: (id, order) => {
+      const row = guardians.find((g) => g.id === id);
+      return row?.consumedOrderId === null && creditConsentUsable(row, order);
+    },
+    consume(id, orderUuid) {
+      const row = guardians.find((g) => g.id === id);
+      if (row && row.consumedOrderId === null) row.consumedOrderId = orderUuid;
+    },
+    release(id, orderUuid) {
+      const row = guardians.find((g) => g.id === id);
+      if (row?.consumedOrderId === orderUuid) row.consumedOrderId = null;
+    },
+  };
+
   const guardianRepo: GuardianConsentRepository = {
-    async getLatest(userId) {
+    async getLatest(userId, scope = "subscription") {
       await tick();
-      const rows = guardians.filter((g) => g.userId === userId);
+      const rows = guardians.filter((g) => g.userId === userId && g.scope === scope);
       const row = rows[rows.length - 1];
       return row ? clone(row) : null;
     },
-    async findPending(userId) {
+    async findPending(userId, scope = "subscription") {
       await tick();
-      const row = guardians.find((g) => g.userId === userId && g.status === "pending");
+      const row = guardians.find((g) => g.userId === userId && g.scope === scope && g.status === "pending");
       return row ? clone(row) : null;
+    },
+    async listUnusedCreditApprovals(userId, decidedAfter) {
+      await tick();
+      return guardians
+        .filter(
+          (g) =>
+            g.userId === userId &&
+            g.scope === "credit_packs" &&
+            g.status === "approved" &&
+            g.identityVerifiedAt !== null &&
+            g.consumedOrderId === null &&
+            g.decidedAt !== null &&
+            g.decidedAt.getTime() > decidedAfter.getTime(),
+        )
+        .reverse()
+        .map(clone);
     },
     async findApproved(userId, condition) {
       await tick();
@@ -730,14 +800,20 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
             g.status === "approved" &&
             g.shownPlanId === condition.planId &&
             g.shownAmount === condition.amount &&
-            g.shownInterval === condition.interval,
+            g.shownInterval === condition.interval &&
+            (condition.requireIdentity !== true || g.identityVerifiedAt !== null),
         );
       return row ? clone(row) : null;
     },
     async insertPending(input) {
       await tick();
-      if (guardians.some((g) => g.userId === input.userId && g.status === "pending")) return { conflict: true };
+      if (guardians.some((g) => g.userId === input.userId && g.scope === input.scope && g.status === "pending")) return { conflict: true };
       const row: GuardianRow = {
+        shownPlanId: null,
+        shownAmount: input.scope === "credit_packs" ? input.credit.amount : null,
+        shownInterval: null,
+        credit: null,
+        consumedOrderId: null,
         ...input,
         status: "pending",
         decidedAt: null,
@@ -746,6 +822,9 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
         nameAttempts: 0,
         revokeTokenHash: null,
         decidedIp: null,
+        ...IDENTITY_CLEARED,
+        identityVerificationStartCount: 0,
+        identityVerificationStartDay: null,
       };
       guardians.push(row);
       return { record: clone(row) };
@@ -754,7 +833,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       await tick();
       const row = guardians.find((g) => g.id === id && g.status === "pending");
       if (!row) return null;
-      Object.assign(row, { ...patch, nameAttempts: 0 });
+      // DB 트리거 guardian_consents_identity_reset과 같게: 토큰이 바뀌면 본인확인을 비운다(시작 횟수는 유지).
+      Object.assign(row, { ...patch, nameAttempts: 0, ...IDENTITY_CLEARED });
       return clone(row);
     },
     async markSent(id, sendCount, sentAt) {
@@ -768,7 +848,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     async markExpired(id) {
       await tick();
       const row = guardians.find((g) => g.id === id && g.status === "pending");
-      if (row) row.status = "expired";
+      if (row) Object.assign(row, { status: "expired", ...IDENTITY_CLEARED });
     },
     async findByTokenHash(tokenHash) {
       await tick();
@@ -786,7 +866,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       const row = guardians.find((g) => g.id === id && g.status === "pending");
       if (!row) return null;
       row.nameAttempts += 1;
-      if (row.nameAttempts >= maxAttempts) row.status = "expired";
+      if (row.nameAttempts >= maxAttempts) Object.assign(row, { status: "expired", ...IDENTITY_CLEARED });
       return row.nameAttempts;
     },
     async decide(input) {
@@ -795,11 +875,52 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       if (!row || row.status !== "pending" || row.tokenExpiresAt.getTime() <= clock().getTime()) {
         return { applied: false, status: row?.status ?? null };
       }
+      if (input.decision === "approve" && input.requireIdentity && row.identityVerifiedAt === null) {
+        return { applied: false, status: row.status, identityRequired: true };
+      }
       row.status = input.decision === "approve" ? "approved" : "declined";
       row.decidedAt = clock();
       row.decidedIp = null;
       row.revokeTokenHash = input.decision === "approve" ? input.revokeHash : null;
       return { applied: true, status: row.status };
+    },
+    async issueIdentityVerification(id, identityVerificationId, maxPerDay) {
+      await tick();
+      // RPC billing_guardian_identity_issue와 같게(읽기·쓰기 사이에 await 없음).
+      const row = guardians.find((g) => g.id === id);
+      const now = clock();
+      if (!row || row.status !== "pending" || row.tokenExpiresAt.getTime() <= now.getTime()) return { applied: false, reason: "not_pending" };
+      if (row.identityVerifiedAt !== null) return { applied: false, reason: "already_verified" };
+      const kst = kstParts(now);
+      const day = `${kst.year}-${String(kst.month).padStart(2, "0")}-${String(kst.day).padStart(2, "0")}`;
+      const sameDay = row.identityVerificationStartDay === day;
+      if (sameDay && row.identityVerificationStartCount >= maxPerDay) return { applied: false, reason: "rate_limited" };
+      if (guardians.some((g) => g.identityVerificationId === identityVerificationId)) throw new UniqueViolation("23505 guardian_consents_identity_verification_id_key");
+      row.identityVerificationId = identityVerificationId;
+      row.identityVerificationIssuedAt = now;
+      row.identityVerificationStartCount = sameDay ? row.identityVerificationStartCount + 1 : 1;
+      row.identityVerificationStartDay = day;
+      return { applied: true };
+    },
+    async findByIdentityVerificationId(identityVerificationId) {
+      await tick();
+      const row = guardians.find((g) => g.identityVerificationId === identityVerificationId && !deletedUsers.has(g.userId));
+      return row ? clone(row) : null;
+    },
+    async markIdentityVerified(input) {
+      await tick();
+      const row = guardians.find(
+        (g) =>
+          g.id === input.id &&
+          g.identityVerificationId === input.identityVerificationId &&
+          g.identityVerifiedAt === null &&
+          g.status === "pending" &&
+          g.tokenExpiresAt.getTime() > clock().getTime(),
+      );
+      if (!row) return null;
+      row.identityVerifiedAt = clock();
+      row.identityVerificationMethod = input.method;
+      return row.identityVerifiedAt;
     },
     async revoke(revokeHash) {
       await tick();
@@ -809,6 +930,9 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       }
       row.status = "revoked";
       row.revokedAt = clock();
+      if (row.scope === "credit_packs") {
+        return { applied: true, status: "revoked", provider: null, subscriptionStatus: null, currentPeriodEnd: null, creditOrderPaid: row.consumedOrderId !== null };
+      }
       const sub = openSubOf(row.userId);
       if (!sub) return { applied: true, status: "revoked", provider: null, subscriptionStatus: null, currentPeriodEnd: null };
       if (sub.provider === "toss") {
@@ -1978,6 +2102,7 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
     repo,
     opsRepo,
     guardianRepo,
+    creditGuardianHooks,
     entitlementRepo,
     appleRepo,
     basicRefundRepo,

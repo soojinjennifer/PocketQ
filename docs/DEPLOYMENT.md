@@ -76,6 +76,12 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 | `NCP_MAIL_SERVICE_ID` | SENS 콘솔 프로젝트의 메일 serviceId(`ncp:mail:kr:<숫자>:main` 형식) | `GUARDIAN_NOTIFIER=ncp`일 때 필수. 비밀 아님. 비우면 `service_id_missing`, 형식이 틀리면 `service_id_invalid`로 발송을 끈다 |
 | `NCP_MAIL_API_BASE_URL` | 비움(= `https://sens.apigw.ntruss.com`) | API **기준 주소(호스트만)**. https만, 경로·쿼리·해시·자격증명이 붙으면 `api_url_invalid`로 발송을 끈다. 운영에서는 넣지 않는다 |
 | `NCP_MAIL_API_URL` | **넣지 않는다(있으면 지운다)** | 옛 Cloud Outbound Mailer 발송 URL(폐기). 값이 남아 있으면 옛 주소로 나가지 않도록 `api_url_legacy`로 발송을 끈다 |
+| `IDENTITY_VERIFICATION_ENABLED` | **설정하지 않음**(아래 "보호자 본인확인 적용" 스테이징 확인 뒤 `true`) | 보호자 본인확인(포트원 V2 본인인증 + KG이니시스 통합인증) 스위치. 정확히 `true`이고 `PORTONE_*` 세 값이 모두 있어야 켜진다 |
+| `PORTONE_API_SECRET` | 포트원 콘솔 > 결제 연동 > 연동 정보 > V2 API Secret | **비밀** — 이 대시보드에만 넣는다(저장소·채팅·웹 env 금지). 서버가 본인인증 결과를 다시 조회할 때만 쓴다 |
+| `PORTONE_STORE_ID` | `store-1b8396e2-5daa-4366-9051-4a049d0ff210` | 공개값. 웹은 서버 응답(`identity.storeId`)으로만 받는다(VITE env 없음) |
+| `PORTONE_IDENTITY_CHANNEL_KEY` | `channel-key-d5c38512-8276-4859-9233-1734487d40be`(KG이니시스 통합인증 채널, 지금은 **테스트 모드**) | 공개값. 운영 채널로 바꾸면 이 값을 바꾼다. 서버는 본인인증 결과의 채널 키가 이 값과 다르면 미확인으로 본다 |
+| `MINOR_BASIC_PURCHASE_ENABLED` | **설정하지 않음**(처리방침 v1.2 7일 고지가 끝난 뒤 `true`) | 만 19세 미만 Basic(토스) 결제 스위치. 정확히 `true` + 본인확인 켜짐일 때만 열리고, 열리면 보호자 승인에 본인확인이 필요하다. Apple 구매는 이 값과 무관하게 닫힘, 충전은 아래 값으로 따로 연다. 롤백 = 지운다 |
+| `MINOR_CREDIT_PURCHASE_ENABLED` | **설정하지 않음**(아래 "만 19세 미만 크레딧 충전 적용" 조건을 모두 마친 뒤 `true`) | 만 19세 미만 크레딧 충전 스위치. 정확히 `true` + 본인확인 켜짐 + `BILLING_ENCRYPTION_KEY`일 때만 열린다. 충전 1건마다 본인확인을 거친 보호자 동의가 필요하다. 롤백 = 지운다 |
 | `TRUST_PROXY_HOPS` | **결제를 열기 전 필수** — Render 홉 수 확인 후 정수(아래 "결제 열기" 2단계) | 비우면 기존 동작(trust proxy 미설정): `req.ip`가 Render 프록시 IP가 되어 ① 정기결제·보호자 동의 증빙 IP가 프록시 IP로 기록되고 ② 보호자 공개 링크 IP 제한(20회/10분)을 모든 이용자가 함께 써 한 사람의 시도로 다른 보호자가 429를 받는다. 결제 env가 유효한데 비어 있으면 서버가 기동 시 경고 1회(`[billing] … TRUST_PROXY_HOPS가 없습니다`) |
 | `CRON_SECRET` | **결제 3단계 적용 시 설정**(아래 "결제·구독 Phase 3-1 적용") | `/internal/billing/*` 호출 시크릿(Bearer). 비우면 내부 작업 엔드포인트는 503. Cron Job에도 같은 값 |
 | `BILLING_ADMIN_TOKEN` / `BILLING_ADMIN_USER_IDS` | **설정하지 않음(= 관리자 환불 닫힘)** | 관리자 수동 환불용 `X-Admin-Token` 값 / 관리자 사용자 id 허용 목록(쉼표 구분). 둘 다 있어야 열린다 |
@@ -572,6 +578,8 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" "https://pocketq-api.groundmoyo
 | warn | `webhook_signature_invalid` | 서명 불일치·시각 초과(`code`) — 10분 집계. 계속되면 보안 키·`TOSS_WEBHOOK_KEY_FORMAT` 확인 |
 | warn | `duplicate_paid`·`duplicate_refund_pending`·`orphan_billing_key` | 3-1과 같음(카드 변경 뒤 이전 빌링키 삭제 실패도 `orphan_billing_key`, `detail`로 구분) |
 | warn | `apple_unbound_notification`·`apple_sandbox_not_allowed`·`apple_price_increase`·`apple_reconcile_drift` | 3A 런북 |
+| critical | `guardian_identity_config_invalid` | (2026-12-24) 보호자 본인확인 조회가 포트원 인증 오류(401·403)·설정 없음으로 실패(`code` = `auth:401` 등). 보호자는 503을 받는다 — `PORTONE_API_SECRET`·`PORTONE_STORE_ID` 확인. 아래 "보호자 본인확인 적용" |
+| warn | `guardian_identity_provider_failed` | (2026-12-24) 포트원 조회 일시 실패(`code` = `timeout`·`network`·`provider:5xx`·`invalid_response`) — 10분 집계. 보호자는 같은 본인인증으로 30분 안에 다시 시도할 수 있다. `invalid_response`가 계속되면 실 응답 모양(아래 "확인 필요" 3가지) 확인 |
 | warn | `guardian_mail_failed` | 보호자 메일 일시 실패(`code` = `timeout`·`network`·`server`(5xx·빈도 제한 `ThrottlingExceeded`)·`invalid_response`, `step` = `consent_request`·`declined_receipt`) — 10분 집계. 학생은 503을 받고 다시 시도한다. 계속되면 NCP 상태 확인 |
 
 `refund_unresolved_released`는 3-2에서 없어졌다(같은 키 재전송으로 대체).
@@ -1042,6 +1050,51 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
    ```
    링크: `https://pocketq.groundmoyo.com/guardian-consent/revoke/<token>`. 토큰은 메일 본문 외에 어디에도(채팅·티켓·로그) 남기지 않는다. 이전 철회 해시(보호자에게 가지 않은 값)는 이 update로 무효가 된다.
 5. 보호자가 바로 철회를 원하면 4의 링크를 보호자가 직접 누르게 한다(철회 시점·IP 증빙이 보호자 쪽으로 남는다).
+
+## 보호자 본인확인 적용 (포트원 V2 본인인증 + KG이니시스 통합인증, 서버 구현 2026-12-24)
+
+미성년 Basic 결제 동의에 보호자 본인확인을 붙인다(L1_BILLING §4.5 D1~D11, API `docs/API_SPEC.md` "보호자 본인확인"). 서버는 본인인증 id·확인 시각·방법만 저장한다. 웹 화면(포트원 SDK CDN·복귀 라우트 `/guardian-consent/verify-return`·관계 확인)은 2026-12-25 충전 동의와 함께 구현했다 — 그 웹이 배포되기 전에는 `MINOR_BASIC_PURCHASE_ENABLED`·`MINOR_CREDIT_PURCHASE_ENABLED`를 켜지 않는다.
+
+### 적용 순서 (오너)
+
+1. **SQL**: Supabase SQL Editor에 `supabase/migrations/20270209000000_guardian_identity.sql`을 그대로 실행한다(재실행 안전). 확인: 파일 머리의 "적용 뒤 확인" 쿼리(컬럼 6개, `billing_guardian_decide` 6인자). **API 배포보다 먼저** 적용한다(권장). 순서가 바뀌어도 새 API는 컬럼이 없으면 예전 컬럼으로 읽고(`[guardianConsentRepository] 본인확인 컬럼이 없어…` 경고 1회) 기존 보호자 흐름은 그대로지만, 본인확인 시작·완료는 SQL 적용 뒤에만 된다.
+2. **API 배포**(이 커밋). env는 아직 넣지 않아도 된다 — 지금 동작 그대로(미성년 결제 `403 guardian_verification_unavailable`, 보호자 화면 `identity.required = false`).
+3. **Render env**: `PORTONE_API_SECRET`·`PORTONE_STORE_ID`·`PORTONE_IDENTITY_CHANNEL_KEY`(위 표). 스테이징(또는 로컬)에서만 `IDENTITY_VERIFICATION_ENABLED=true`·`MINOR_BASIC_PURCHASE_ENABLED=true`로 아래 테스트를 한다.
+4. **처리방침 v1.2 고지**: 본인확인 처리 위탁(포트원·KG이니시스 — 표기는 법률 질문 B2-추가)을 넣은 처리방침 v1.2를 **시행 7일 전에 고지**한다(D10). 고지·시행 전에는 운영에서 `MINOR_BASIC_PURCHASE_ENABLED`를 켜지 않는다(본인확인 자체도 켜지 않는다 — 보호자 정보가 업체로 넘어가기 때문).
+5. 웹(보호자 화면 본인확인 단계) 배포 뒤, 시행일에 운영 `IDENTITY_VERIFICATION_ENABLED=true`·`MINOR_BASIC_PURCHASE_ENABLED=true`.
+
+### 스테이징 테스트 (테스트 모드 채널)
+
+1. 미성년 신고 학생으로 보호자 동의 요청 → 보호자 링크 `GET /api/guardian-consents/:token`의 `identity`가 `{ required: true, verified: false, storeId, channelKey }`인지.
+2. `POST /api/guardian-consents/:token/identity-verification` → `gv_…` id. 포트원 SDK(테스트 모드)로 본인인증 → `POST /api/guardian-identity-verifications/:id/complete`가 `200 { verified: true }`. 실패하면 응답 코드로 원인을 본다(`identity_not_verified`의 `details.reason`, `guardian_not_adult`, 503이면 로그의 `guardian_identity_*` 알림 `code`).
+3. **실 응답 모양 3가지 확인**(코드가 문서만 보고 가정 — `portoneIdentityVerifier.ts`): ① 응답의 채널 키 위치 `channel.key`, ② 생년월일 `verifiedCustomer.birthDate` 형식 `YYYY-MM-DD`, ③ 단건 조회의 `?storeId=` 쿼리 허용. 다르면 어댑터를 고친다(그 전에는 운영을 열지 않는다). 테스트 모드 응답의 생년월일이 실제와 다를 수 있으니 만 19세 미만 판정(`guardian_not_adult`)도 확인한다.
+4. 관계 확인 없이 승인 → `403 guardian_identity_required`(`relationship_not_confirmed`), 넣고 승인 → 200. 학생 체크아웃 성공.
+5. DB 확인: `select identity_verification_id, identity_verified_at, identity_verification_method from guardian_consents where id = '<id>';` — 이름·전화번호·생년월일 컬럼은 없다. `consent_events`의 그 승인 행 `verification_method = 'portone_kg_inicis_unified'`, `verification_reference = gv_…`.
+
+### 롤백
+
+- 운영 영향 차단: `MINOR_BASIC_PURCHASE_ENABLED`(또는 `IDENTITY_VERIFICATION_ENABLED`)를 지우고 재배포 → 미성년 결제는 다시 `403 guardian_verification_unavailable`, 시작·완료는 503. 이미 본인확인을 거쳐 승인된 동의와 구독은 그대로다(정기 갱신은 승인 동의 기준).
+- SQL은 되돌리지 않아도 된다(새 컬럼·함수는 off일 때 쓰이지 않고, `billing_guardian_decide`는 기본값 false로 예전과 같다).
+
+## 만 19세 미만 크레딧 충전 적용 (2026-12-25)
+
+만 19세 미만 회원이 충전 1건마다 보호자 동의를 받아 크레딧을 충전한다(L1_BILLING §6B.8, API `docs/API_SPEC.md` "만 19세 미만 충전 동의"). 배포만 해서는 아무것도 열리지 않는다.
+
+### 적용 순서 (오너)
+
+1. **SQL**: 선행 `20270206000000_billing_credits_c2.sql`·`20270208000000_credit_expiry_1y.sql`·`20270209000000_guardian_identity.sql`이 적용돼 있어야 한다. Supabase SQL Editor에서 `supabase/migrations/20270211000000_guardian_credit_consent.sql`을 실행한다(한 트랜잭션, 재실행 안전). 이어서 `supabase/checks/guardian_credit_consent_verify.sql`을 실행해 오류가 없는지 본다.
+2. **API 배포 → 웹 배포.** env를 넣지 않으면 만 19세 미만 충전은 지금처럼 403이다. SQL 없이 새 API가 떠도 구독 동의는 예전 컬럼으로 읽는다.
+3. **테스트 채널 확인**(스테이징·로컬): `IDENTITY_VERIFICATION_ENABLED=true`·`MINOR_CREDIT_PURCHASE_ENABLED=true`와 토스 테스트 키로 요청 → 메일 링크 → 본인인증 → 동의 → 학생 충전까지 한 번 끝낸다. **PC와 휴대폰 둘 다** 본다 — 휴대폰은 페이지를 떠났다가 `/guardian-consent/verify-return`으로 돌아온다(쿼리 이름을 실제 창에서 아직 확인하지 않았다).
+4. **운영을 열기 전 조건**(모두 필요):
+   - KG이니시스 통합인증 운영 계약과 운영 채널 키(`PORTONE_IDENTITY_CHANNEL_KEY` 교체)
+   - 처리방침에 본인확인 위탁(포트원·KG이니시스)을 넣고 **시행 7일 전 고지**
+   - `GUARDIAN_NOTIFIER=ncp` 메일 발송
+   - 크레딧 충전 자체의 열림(약관·라이브 결제 키·`credits_enabled`)
+5. 시행일에 운영 `IDENTITY_VERIFICATION_ENABLED=true`·`MINOR_CREDIT_PURCHASE_ENABLED=true`. 만 19세 이상 충전은 이 단계와 상관없이 먼저 열 수 있다.
+
+### 롤백
+
+`MINOR_CREDIT_PURCHASE_ENABLED`를 지우고 재배포하면 새 요청·결제가 403으로 닫힌다. 보호자의 철회는 계속 받고, 이미 충전한 크레딧은 그대로다. SQL은 되돌리지 않는다.
 
 ## 결제 카드사 이름 백필 (2026-12-09)
 

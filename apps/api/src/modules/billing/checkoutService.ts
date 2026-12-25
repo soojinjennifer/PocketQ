@@ -273,7 +273,13 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
     if (profile.ageDeclaration === "minor_under_19") {
       // 약관 v1.2 제6조의8 제2항: 보호자 본인확인 절차 전에는 동의 조회보다 먼저 막는다(승인 동의가 있어도 403).
       minorPayment.assertMinorPaymentOpen(profile.ageDeclaration);
-      const approved = await guardianRepo.findApproved(userId, { planId: plan.id, amount: plan.amount, interval: plan.interval });
+      // 2026-12-24 D5: 새 결제는 보호자 본인확인을 거친 승인 동의만 인정한다(본인확인 전 예전 동의 불가). 정기 갱신은 SQL RPC 기준 그대로.
+      const approved = await guardianRepo.findApproved(userId, {
+        planId: plan.id,
+        amount: plan.amount,
+        interval: plan.interval,
+        requireIdentity: minorPayment.requiresGuardianIdentity(),
+      });
       if (!approved) throw new AppError("guardian_consent_required", "보호자 동의가 필요해요.", 403);
       guardianConsentId = approved.id;
     }
@@ -633,7 +639,13 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
     if (profile.ageDeclaration === "minor_under_19") {
       // 약관 v1.2 제6조의8 제2항: past_due 재결제도 새 결제라 본인확인 절차 전에는 막는다(동의 조회보다 먼저).
       minorPayment.assertMinorPaymentOpen(profile.ageDeclaration);
-      const approved = await guardianRepo.findApproved(user.id, { planId: plan.id, amount: plan.amount, interval: plan.interval });
+      // past_due 재결제도 새 결제로 본다(위와 같다, D5).
+      const approved = await guardianRepo.findApproved(user.id, {
+        planId: plan.id,
+        amount: plan.amount,
+        interval: plan.interval,
+        requireIdentity: minorPayment.requiresGuardianIdentity(),
+      });
       if (!approved) throw new AppError("guardian_consent_required", "보호자 동의가 필요해요.", 403);
       guardianConsentId = approved.id;
     }
@@ -703,7 +715,12 @@ export function createCheckoutService(deps: CheckoutServiceDeps): CheckoutServic
       async function guardianBlocker(): Promise<CheckoutBlocker | null> {
         // 약관 v1.2 제6조의8 제2항: 보호자 본인확인 절차 전에는 승인 동의가 있어도 결제를 시작할 수 없다(동의 조회보다 먼저).
         if (!minorPayment.isMinorPaymentOpen()) return "guardian_verification_unavailable";
-        const approved = await guardianRepo.findApproved(user.id, { planId: plan.id, amount: plan.amount, interval: plan.interval });
+        const approved = await guardianRepo.findApproved(user.id, {
+          planId: plan.id,
+          amount: plan.amount,
+          interval: plan.interval,
+          requireIdentity: minorPayment.requiresGuardianIdentity(),
+        });
         if (approved) return null;
         const pending = await guardianRepo.findPending(user.id);
         return pending && pending.tokenExpiresAt.getTime() > now.getTime() ? "guardian_pending" : "guardian_consent_required";

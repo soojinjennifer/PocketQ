@@ -1,13 +1,12 @@
 import { useParams } from "react-router";
 import { GuardianConsentResult } from "../../features/guardian-consent/GuardianConsentResult";
-import { GuardianDecisionForm } from "../../features/guardian-consent/GuardianDecisionForm";
+import { GuardianPendingConsent } from "../../features/guardian-consent/GuardianPendingConsent";
 import { GuardianResultView } from "../../features/guardian-consent/GuardianResultView";
 import { GuardianRevokeConfirmModal } from "../../features/guardian-consent/GuardianRevokeView";
-import { GuardianTermsCard } from "../../features/guardian-consent/GuardianTermsCard";
 import { useGuardianConsent } from "../../features/guardian-consent/useGuardianConsent";
 import { Button } from "../../shared/ui/button/Button";
 import { LoadingMark } from "../../shared/ui/loading-mark/LoadingMark";
-import { PILL_TOUCH, WIDE_CONTENT } from "../../shared/ui/page-shell/layoutStyles";
+import { PILL_TOUCH } from "../../shared/ui/page-shell/layoutStyles";
 import { PublicPageShell } from "../../shared/ui/page-shell/PublicPageShell";
 
 /**
@@ -25,7 +24,7 @@ export function GuardianConsentPage() {
     <PublicPageShell
       align={state.kind === "pending" ? "top" : "center"}
       inert={revokeFlow.state.kind === "confirming"}
-      overlay={<GuardianRevokeConfirmModal flow={revokeFlow} />}
+      overlay={<GuardianRevokeConfirmModal flow={revokeFlow} credit={state.kind === "result" && state.credit !== undefined} />}
     >
       {state.kind === "loading" ? <LoadingMark label="동의 요청을 불러오는 중" /> : null}
       {state.kind === "error" ? (
@@ -42,15 +41,14 @@ export function GuardianConsentPage() {
         <GuardianConsentResult state={state} revokeFlow={revokeFlow} canRevokeHere={canRevokeHere} />
       ) : null}
       {state.kind === "pending" ? (
-        <div className={`${WIDE_CONTENT} flex flex-col gap-4`}>
-          <GuardianTermsCard view={state.view} />
-          <GuardianDecisionForm
-            minorContractNotice={state.view.minorContractNotice}
-            deciding={deciding}
-            error={decisionError}
-            onDecide={(decision, name) => void decide(decision, name)}
-          />
-        </div>
+        <GuardianPendingConsent
+          token={token}
+          view={state.view}
+          deciding={deciding}
+          error={decisionError}
+          onDecide={(decision, name) => void decide(decision, name)}
+          onStale={reload}
+        />
       ) : null}
     </PublicPageShell>
   );

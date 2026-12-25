@@ -32,6 +32,8 @@ export interface CreditOrderRecord {
   confirmStartedAt: Date | null;
   paidAt: Date | null;
   grantedAt: Date | null;
+  /** 만 19세 미만 주문에 쓴 보호자 동의(guardian_consents.id). 성인은 null. */
+  guardianConsentId: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -91,7 +93,9 @@ export type CreateCreditOrderResult =
   | { outcome: "created"; order: CreditOrderRecord }
   | { outcome: "in_progress"; order: CreditOrderRecord }
   | { outcome: "pack_not_found" }
-  | { outcome: "conditions_changed" };
+  | { outcome: "conditions_changed" }
+  /** 보호자 동의가 없거나 이 조건에 쓸 수 없다(철회·기간 지남·이미 씀·조건 다름). */
+  | { outcome: "guardian_consent_invalid" };
 
 export type OrderTransition<T extends string> = { outcome: T | "unchanged"; order: CreditOrderRecord } | { outcome: "not_found" };
 
@@ -156,7 +160,8 @@ export interface CreditOrderRepository {
   /** 이 회원의 주문 중 status가 statuses인 것(오래된 것부터, 최대 limit). 탈퇴 때 결제창이 열린 pending 주문을 닫는 데 쓴다. */
   listUserOrders(userId: string, statuses: readonly CreditOrderStatus[], limit: number): Promise<CreditOrderRecord[]>;
   /** pending → confirming(하나만). paymentKey는 저장하지 않는다(apply_paid가 토스 응답 값으로 저장). */
-  beginConfirm(orderId: string): Promise<OrderTransition<"claimed" | "not_pending">>;
+  /** 만 19세 미만 주문이면 같은 트랜잭션에서 보호자 동의를 다시 확인하고 쓴다. guardian_consent_invalid면 주문은 failed로 닫혔고 토스를 부르면 안 된다. */
+  beginConfirm(orderId: string): Promise<OrderTransition<"claimed" | "not_pending" | "guardian_consent_invalid">>;
   applyPaid(input: ApplyPaidInput): Promise<ApplyPaidResult>;
   markFailed(orderId: string, code: string, message: string, from: readonly CreditOrderStatus[]): Promise<OrderTransition<"failed">>;
   markUnknown(orderId: string, code: string | null): Promise<OrderTransition<"unknown">>;
@@ -230,6 +235,7 @@ export function mapCreditOrder(raw: unknown): CreditOrderRecord {
     confirmStartedAt: date(row["confirm_started_at"]),
     paidAt: date(row["paid_at"]),
     grantedAt: date(row["granted_at"]),
+    guardianConsentId: str(row["guardian_consent_id"]),
     createdAt: created,
     updatedAt: date(row["updated_at"]) ?? created,
   };
@@ -273,7 +279,7 @@ function transition<T extends string>(data: unknown, allowed: readonly T[]): Ord
 }
 
 const ORDER_COLUMNS =
-  "id,order_id,toss_mode,user_id,pack_id,amount,paid_credits,bonus_credits,pricing_version,status,payment_key,idempotency_key,refunded_amount,failure_code,failure_message,confirm_started_at,paid_at,granted_at,created_at,updated_at";
+  "id,order_id,toss_mode,user_id,pack_id,amount,paid_credits,bonus_credits,pricing_version,status,payment_key,idempotency_key,refunded_amount,failure_code,failure_message,confirm_started_at,paid_at,granted_at,guardian_consent_id,created_at,updated_at";
 const REFUND_COLUMNS =
   "id,credit_order_id,user_id,kind,refund_amount,reclaimed_paid,reclaimed_bonus,status,idempotency_key,admin_user_id,reason,requested_at,toss_code,resend_count,last_resent_at,created_at,done_at";
 
@@ -334,6 +340,7 @@ export function createCreditOrderRepository(getClient: () => SupabaseClient): Cr
       const outcome = row["outcome"];
       if (outcome === "pack_not_found") return { outcome };
       if (outcome === "conditions_changed") return { outcome };
+      if (outcome === "guardian_consent_invalid") return { outcome };
       if (outcome === "created" || outcome === "in_progress") return { outcome, order: mapCreditOrder(row["order"]) };
       throw new Error("credit_order_create 응답 형식이 올바르지 않습니다");
     },
@@ -359,7 +366,7 @@ export function createCreditOrderRepository(getClient: () => SupabaseClient): Cr
     },
 
     async beginConfirm(orderId) {
-      return transition(await rpc("credit_order_begin_confirm", { p_order_id: orderId }), ["claimed", "not_pending"] as const);
+      return transition(await rpc("credit_order_begin_confirm", { p_order_id: orderId }), ["claimed", "not_pending", "guardian_consent_invalid"] as const);
     },
 
     async applyPaid(input) {

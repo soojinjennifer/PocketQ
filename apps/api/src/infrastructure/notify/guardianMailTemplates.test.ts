@@ -20,7 +20,7 @@ function assertCommon(body: string): void {
 
 describe("보호자 안내 메일 문안", () => {
   it("동의 요청: 고정 제목(닉네임 없음), 닉네임 이스케이프, 링크 원문, 만료 KST", () => {
-    const mail = consentRequestMail({ studentNickname: `<b>"민수"&'</b>`, link: LINK, expiresAt: new Date("2027-01-17T05:00:00Z") });
+    const mail = consentRequestMail({ scope: "subscription", studentNickname: `<b>"민수"&'</b>`, link: LINK, expiresAt: new Date("2027-01-17T05:00:00Z") });
     expect(mail.title).toBe("[수풀잉] 자녀의 구독 결제 동의 요청");
     expect(mail.title).not.toContain("민수");
     expect(mail.body).toContain("&lt;b&gt;&quot;민수&quot;&amp;&#39;&lt;/b&gt;");
@@ -32,17 +32,17 @@ describe("보호자 안내 메일 문안", () => {
   });
 
   it("닉네임이 없으면 '자녀가'", () => {
-    expect(consentRequestMail({ studentNickname: null, link: LINK, expiresAt: new Date("2027-01-17T05:00:00Z") }).body).toContain("자녀가 수풀잉");
+    expect(consentRequestMail({ scope: "subscription", studentNickname: null, link: LINK, expiresAt: new Date("2027-01-17T05:00:00Z") }).body).toContain("자녀가 수풀잉");
   });
 
   it("동의 완료: 철회 링크 원문 포함 / 거절: 링크 없음", () => {
-    const approved = decisionReceiptMail({ decision: "approved", revokeLink: REVOKE });
+    const approved = decisionReceiptMail({ scope: "subscription", decision: "approved", revokeLink: REVOKE });
     expect(approved.title).toBe(GUARDIAN_MAIL_TITLES.approved);
     expect(approved.body).toContain(`href="${REVOKE}"`);
     expect(approved.body).toContain(`<br>${REVOKE}</p>`);
     assertCommon(approved.body);
 
-    const declined = decisionReceiptMail({ decision: "declined" });
+    const declined = decisionReceiptMail({ scope: "subscription", decision: "declined" });
     expect(declined.title).toBe(GUARDIAN_MAIL_TITLES.declined);
     expect(declined.body).not.toContain("guardian-consent");
     assertCommon(declined.body);

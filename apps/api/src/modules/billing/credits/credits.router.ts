@@ -7,7 +7,7 @@ import { rateLimiter } from "../../../middleware/rate-limiter";
 import { createFailureLimiter, type FailureLimitOptions } from "../../../middleware/require-ops-access";
 import { validateRequest } from "../../../middleware/validate-request";
 import { AppError } from "../../../shared/errors/AppError";
-import { ageDeclarationSchema, paymentsQuerySchema } from "../billing.schemas";
+import { ageDeclarationSchema, creditGuardianConsentRequestSchema, paymentsQuerySchema } from "../billing.schemas";
 import { CREDIT_HISTORY_DEFAULT_LIMIT } from "./creditHistory";
 import type { BillingCreditDeps } from "../billingDeps";
 import { asyncHandler, requireUser, routeParam } from "../routeHelpers";
@@ -74,6 +74,30 @@ export function createCreditCheckoutRouter(credits: BillingCreditDeps): Router {
     asyncHandler(async (req, res) => {
       const body = req.body as z.infer<typeof ageDeclarationSchema>;
       res.status(200).json(await credits.ageDeclaration.declare(requireUser(req), body.declaration));
+    }),
+  );
+
+  // 충전 1건 보호자 동의(만 19세 미만, L1 §6B.8). 구독용 `/billing/guardian-consents`와 따로 받는다 — 구독이 닫혀 있어도 충전이 열려 있으면 된다.
+  router.post(
+    "/billing/credits/guardian-consents",
+    authenticate,
+    rateLimiter,
+    requireCreditsOpen,
+    validateRequest(creditGuardianConsentRequestSchema),
+    asyncHandler(async (req, res) => {
+      const { packId, ...input } = req.body as z.infer<typeof creditGuardianConsentRequestSchema>;
+      const { created, body } = await credits.guardian.request(requireUser(req), requireCreditGate(req), packId, input);
+      res.status(created ? 201 : 200).json(body);
+    }),
+  );
+
+  router.get(
+    "/billing/credits/guardian-consents/current",
+    authenticate,
+    rateLimiter,
+    requireCreditsOpen,
+    asyncHandler(async (req, res) => {
+      res.status(200).json(await credits.guardian.current(requireUser(req), requireCreditGate(req)));
     }),
   );
 

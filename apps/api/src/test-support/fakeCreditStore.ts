@@ -18,6 +18,7 @@ import type {
   RefundRequestInput,
   RefundRequestResult,
 } from "../infrastructure/persistence/creditOrderRepository";
+import type { CreditGuardianHooks } from "./inMemoryBillingStore";
 import { FakeCreditRepository } from "./fakeCreditRepository";
 
 /**
@@ -40,6 +41,8 @@ export class FakeCreditStore extends FakeCreditRepository implements CreditOrder
   readonly refunds: FakeRefund[] = [];
   /** 다음 호출을 실패시킨다(C2 메서드). */
   readonly orderFailures: Partial<Record<keyof CreditOrderRepository, Error>> = {};
+  /** 보호자 동의 확인·사용(하네스가 `store.creditGuardianHooks`를 잇는다). 없으면 미성년 주문은 만들 수 없다. */
+  guardianHooks: CreditGuardianHooks | null = null;
   /** 판매 중지(is_active = false)로 둔 충전권 id. SQL `credit_order_create`처럼 주문을 만들지 않는다. */
   readonly inactivePackIds = new Set<string>();
   /** C2 메서드별 호출 횟수. */
@@ -63,6 +66,11 @@ export class FakeCreditStore extends FakeCreditRepository implements CreditOrder
   }
 
   private touch(order: CreditOrderRecord, patch: Partial<CreditOrderRecord>): CreditOrderRecord {
+    // SQL 트리거 credit_orders_guardian_consent_sync와 같다.
+    if (order.guardianConsentId !== null && patch.status !== undefined && patch.status !== order.status) {
+      if (patch.status === "failed") this.guardianHooks?.release(order.guardianConsentId, order.id);
+      if (patch.status === "paid") this.guardianHooks?.consume(order.guardianConsentId, order.id);
+    }
     Object.assign(order, patch, { updatedAt: this.now() });
     return { ...order };
   }
@@ -102,6 +110,10 @@ export class FakeCreditStore extends FakeCreditRepository implements CreditOrder
         .filter((o) => o.userId === input.userId && (o.status === "confirming" || o.status === "unknown"))
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
       if (inflight) return { outcome: "in_progress", order: { ...inflight } };
+      if (input.ageDeclaration === "minor_under_19" || input.guardianConsentId !== null) {
+        const conditions = { userId: input.userId, packId: pack.id, amount: pack.amount, paidCredits: pack.credits, bonusCredits: pack.bonusCredits, pricingVersion: input.pricingVersion };
+        if (input.guardianConsentId === null || !this.guardianHooks?.usable(input.guardianConsentId, conditions)) return { outcome: "guardian_consent_invalid" };
+      }
       for (const order of this.orders) {
         if (order.userId === input.userId && order.status === "pending") this.touch(order, { status: "expired", failureCode: "SUPERSEDED" });
       }
@@ -125,6 +137,7 @@ export class FakeCreditStore extends FakeCreditRepository implements CreditOrder
         confirmStartedAt: null,
         paidAt: null,
         grantedAt: null,
+        guardianConsentId: input.guardianConsentId,
         createdAt: now,
         updatedAt: now,
       };
@@ -170,11 +183,17 @@ export class FakeCreditStore extends FakeCreditRepository implements CreditOrder
     );
   }
 
-  beginConfirm(orderId: string): Promise<OrderTransition<"claimed" | "not_pending">> {
+  beginConfirm(orderId: string): Promise<OrderTransition<"claimed" | "not_pending" | "guardian_consent_invalid">> {
     this.enterOrder("beginConfirm");
     const order = this.find(orderId);
     if (!order) return Promise.resolve({ outcome: "not_found" });
     if (order.status !== "pending") return Promise.resolve({ outcome: "not_pending", order: { ...order } });
+    if (order.guardianConsentId !== null) {
+      if (!this.guardianHooks?.usable(order.guardianConsentId, order)) {
+        return Promise.resolve({ outcome: "guardian_consent_invalid", order: this.touch(order, { status: "failed", failureCode: "GUARDIAN_CONSENT_INVALID" }) });
+      }
+      this.guardianHooks.consume(order.guardianConsentId, order.id);
+    }
     return Promise.resolve({ outcome: "claimed", order: this.touch(order, { status: "confirming", confirmStartedAt: this.now() }) });
   }
 

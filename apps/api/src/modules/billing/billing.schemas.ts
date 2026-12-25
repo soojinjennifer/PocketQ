@@ -23,6 +23,11 @@ export const guardianConsentRequestSchema = z.object({
   email: z.email().max(254),
 });
 
+/** 충전 1건 보호자 동의 요청(`POST /api/billing/credits/guardian-consents`). 금액은 받지 않는다. */
+export const creditGuardianConsentRequestSchema = guardianConsentRequestSchema.extend({
+  packId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+});
+
 export const checkoutStartSchema = z.object({
   planId: z.literal("basic_monthly"),
   agreeRecurring: z.literal(true),
@@ -45,7 +50,12 @@ export const checkoutRetrySchema = z.union([
 export const guardianDecisionSchema = z.object({
   decision: z.enum(["approve", "decline"]),
   guardianNameConfirm: z.string().min(1).max(60),
+  /** 2026-12-24 D11: 본인확인이 필요한 승인이면 true가 있어야 한다(서비스가 판정). */
+  guardianRelationshipConfirmed: z.literal(true).optional(),
 });
+
+/** 서버가 발급하는 보호자 본인인증 id(`gv_` + 128비트 hex). 경로에 넣기 전 모양만 본다. */
+export const GUARDIAN_IDENTITY_VERIFICATION_ID_PATTERN = /^gv_[0-9a-f]{32}$/;
 
 // ── 결제 Phase 3 ──────────────────────────────────────────────────────────
 

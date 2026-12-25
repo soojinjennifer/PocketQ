@@ -98,6 +98,8 @@ vi.mock("../shared/api/billingCredits", () => ({
   changedCreditConditions: vi.fn(),
   postCreditAgeDeclaration: vi.fn(),
   fetchCreditHistory: vi.fn(),
+  requestCreditGuardianConsent: vi.fn(),
+  fetchCreditGuardianCurrent: vi.fn(),
 }));
 
 const requestBillingAuth = vi.fn<() => Promise<void>>();
@@ -499,7 +501,7 @@ describe("크레딧 충전 C4 — 웹 통합", () => {
     });
     renderApp(["/billing/credits?returnTo=/settings"]);
     expect(await screen.findByRole("heading", { level: 1, name: "충전하기 전에 나이를 확인할게요" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: /^만 19세 이상이에요 바로 충전으로 이동해요/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^만 19세 이상이에요 바로 크레딧을 충전할 수 있어요/ }));
     fireEvent.click(screen.getByRole("button", { name: "다음" }));
     expect(await screen.findByRole("heading", { level: 1, name: "크레딧 충전" })).toBeInTheDocument();
     expect(credits.postCreditAgeDeclaration).toHaveBeenCalledWith("adult_19_plus");
@@ -779,5 +781,147 @@ describe("402 결제 유도 팝업의 크레딧 형태(BILL-12A·12D) — 웹 �
     expect(within(dialog).getByRole("button", { name: "Basic으로 시작하기" })).toBeInTheDocument();
     expect(within(dialog).queryByText("남은 크레딧")).toBeNull();
     expect(dialog).toHaveAccessibleDescription("지금은 크레딧을 충전할 수 없어요. 이미 푼 문제와 학습 기록은 계속 볼 수 있어요.");
+  });
+});
+
+describe("만 19세 미만 충전(레인 ④)", () => {
+  const MINOR: CreditCheckoutPreviewOpen = {
+    ...CREDIT_PREVIEW,
+    ageDeclaration: "minor_under_19",
+    blocker: "guardian_consent_required",
+    minorPurchaseOpen: true,
+    guardian: { status: "none", approvals: [] },
+  };
+  const PENDING = {
+    status: "pending" as const,
+    packId: "credit_30000",
+    guardianNameMasked: "김*희",
+    contactMasked: "ki***@example.com",
+    relation: "mother" as const,
+    requestedAt: "2026-12-30T01:12:00.000Z",
+    expiresAt: "2027-01-06T01:12:00.000Z",
+    approvals: [],
+  };
+  const APPROVED: CreditCheckoutPreviewOpen = {
+    ...MINOR,
+    blocker: null,
+    guardian: {
+      status: "approved",
+      packId: "credit_30000",
+      approvals: [
+        { packId: "credit_30000", guardianNameMasked: "김*희", decidedAt: "2026-12-30T01:20:00.000Z", usableUntil: "2027-01-06T01:20:00.000Z" },
+      ],
+    },
+  };
+
+  function agreeAll() {
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 충전 조건을 확인했습니다" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "(필수) 이용약관·환불정책에 동의합니다 (v1.2)" }));
+  }
+
+  it("충전권 선택 → 동의 요청 → 대기 → 보호자 동의 → 그 충전권으로 결제", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue(MINOR);
+    renderApp(["/billing/credits?returnTo=/settings"]);
+
+    const ask = await screen.findByRole("button", { name: "보호자에게 동의 요청하기" });
+    expect(ask).toBeDisabled();
+    expect(ask).toHaveAccessibleDescription("충전권을 고르고 두 항목에 모두 동의하면 요청할 수 있어요");
+    fireEvent.click(screen.getByRole("radio", { name: /^32문제/ }));
+    agreeAll();
+    fireEvent.click(ask);
+
+    expect(await screen.findByRole("heading", { level: 3, name: "보호자 동의를 요청해 주세요" })).toBeInTheDocument();
+    expect(screen.getByText(/충전 전에 보호자\(법정대리인\)의 동의가 필요해요/)).toBeInTheDocument();
+    expect(credits.startCreditCheckout).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("보호자 이름"), { target: { value: "김보희" } });
+    fireEvent.click(screen.getByRole("radio", { name: "모" }));
+    fireEvent.change(screen.getByLabelText("보호자 이메일"), { target: { value: "kim@example.com" } });
+
+    vi.mocked(credits.requestCreditGuardianConsent).mockResolvedValue({
+      status: "pending",
+      guardianNameMasked: "김*희",
+      contactMasked: "ki***@example.com",
+      expiresAt: PENDING.expiresAt,
+      resendAvailableAt: null,
+      relation: "mother",
+      requestedAt: PENDING.requestedAt,
+    });
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue({ ...MINOR, blocker: "guardian_pending", guardian: PENDING });
+    vi.mocked(credits.fetchCreditGuardianCurrent).mockResolvedValue(PENDING);
+    fireEvent.click(screen.getByRole("button", { name: "보호자에게 동의 요청 보내기" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" });
+    expect(dialog).toHaveAccessibleDescription(
+      "보호자가 이메일의 링크에서 동의하면 바로 충전을 이어갈 수 있어요. 링크는 7일 동안 유효해요.",
+    );
+    expect(credits.requestCreditGuardianConsent).toHaveBeenCalledWith({
+      packId: "credit_30000",
+      guardianName: "김보희",
+      relation: "mother",
+      email: "kim@example.com",
+    });
+    expect(await within(dialog).findByText("김*희 (모)")).toBeInTheDocument();
+
+    // 탭으로 돌아오면 다시 조회 → 동의 완료 → 결제 화면(동의한 충전권이 골라져 있다).
+    vi.mocked(credits.fetchCreditGuardianCurrent).mockResolvedValue({ ...PENDING, status: "approved" });
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue(APPROVED);
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+
+    const pay = await screen.findByRole("button", { name: "동의하고 결제하기" });
+    expect(screen.getByRole("radio", { name: /^32문제/ })).toBeChecked();
+    expect(screen.getByText("보호자 동의를 받았어요(김*희 · 12월 30일). 이번 충전 1건에만 쓸 수 있어요.")).toBeInTheDocument();
+    expect(screen.queryByText("만 19세 미만이면 보호자 동의가 있어야 충전할 수 있어요.")).not.toBeInTheDocument();
+    agreeAll();
+    fireEvent.click(pay);
+    await waitFor(() => expect(requestPayment).toHaveBeenCalledTimes(1));
+  });
+
+  it("동의한 충전권이 아니면 다시 동의 요청으로 바뀐다", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue(APPROVED);
+    renderApp(["/billing/credits?returnTo=/settings"]);
+    expect(await screen.findByRole("button", { name: "동의하고 결제하기" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /^55문제/ }));
+    expect(screen.getByRole("button", { name: "보호자에게 동의 요청하기" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "동의하고 결제하기" })).not.toBeInTheDocument();
+  });
+
+  it("대기 중 '정보 수정' → '돌아가기'로 충전권을 다시 고를 수 있다", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue({ ...MINOR, blocker: "guardian_pending", guardian: PENDING });
+    vi.mocked(credits.fetchCreditGuardianCurrent).mockResolvedValue(PENDING);
+    renderApp(["/billing/credits?returnTo=/settings"]);
+    const dialog = await screen.findByRole("dialog", { name: "보호자 동의를 기다리고 있어요" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "정보 수정" }));
+    fireEvent.click(await screen.findByRole("button", { name: "돌아가기" }));
+    expect(await screen.findByRole("radiogroup", { name: "충전권 선택" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("거절된 요청은 이유를 알리고 다시 요청할 수 있다", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue({ ...MINOR, guardian: { status: "declined", packId: "credit_30000", approvals: [] } });
+    renderApp(["/billing/credits?returnTo=/settings"]);
+    expect(await screen.findByText("보호자가 동의하지 않았어요. 필요하면 동의를 다시 요청할 수 있어요.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "보호자에게 동의 요청하기" })).toBeInTheDocument();
+  });
+
+  it("닫혀 있으면 안내만 — 충전권·동의 요청 버튼 없음, 연령 단계도 '지금은 결제할 수 없어요'", async () => {
+    startWith(createFakeSession({ user_metadata: { grade: "H1" } }));
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue({ ...MINOR, blocker: "guardian_verification_unavailable", guardian: null, minorPurchaseOpen: false });
+    const first = renderApp(["/billing/credits?returnTo=/settings"]);
+    expect(await screen.findByText("만 19세 미만은 지금 충전할 수 없어요")).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    first.unmount();
+
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue({ ...MINOR, ageDeclaration: null, blocker: "age_declaration_required", guardian: null, minorPurchaseOpen: false });
+    const closed = renderApp(["/billing/credits?returnTo=/settings"]);
+    expect(await screen.findByRole("radio", { name: /만 19세 미만이에요 지금은 결제할 수 없어요/ })).toBeInTheDocument();
+    closed.unmount();
+
+    vi.mocked(credits.fetchCreditCheckoutPreview).mockResolvedValue({ ...MINOR, ageDeclaration: null, blocker: "age_declaration_required", guardian: null });
+    renderApp(["/billing/credits?returnTo=/settings"]);
+    expect(await screen.findByRole("radio", { name: /만 19세 미만이에요 보호자 동의 후 충전할 수 있어요/ })).toBeInTheDocument();
   });
 });

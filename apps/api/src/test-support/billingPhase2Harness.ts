@@ -23,6 +23,12 @@ import { createInMemoryBillingStore, type InMemoryBillingStore } from "./inMemor
 import { FakeConsentRepository } from "./fakeConsentRepository";
 import { FakeCreditStore } from "./fakeCreditStore";
 import { FakeTossPaymentClient } from "./fakeTossPaymentClient";
+import { FakeIdentityVerifier } from "./fakeIdentityVerifier";
+import { createIdentityVerificationService, type IdentityVerificationService } from "../infrastructure/identity/identityVerificationService";
+
+/** 테스트 포트원 공개값(실제 값 아님). */
+export const TEST_PORTONE_STORE_ID = "store-00000000-0000-4000-8000-000000000000";
+export const TEST_PORTONE_CHANNEL_KEY = "channel-key-00000000-0000-4000-8000-000000000000";
 import { evaluateCreditPaymentConfig, type CreditPaymentConfigResult } from "../modules/billing/credits/creditPaymentConfig";
 
 export const TEST_SECRET_KEY = "test_sk_FAKESECRETvalue0000000001";
@@ -85,7 +91,7 @@ export class RecordingNotifier implements GuardianNotifier {
   }
   lastRevokeToken(): string {
     const link = [...this.receipts].reverse().find((r) => r.revokeLink)?.revokeLink ?? "";
-    return link.slice(link.lastIndexOf("/") + 1);
+    return new URL(link).pathname.split("/").pop() ?? "";
   }
 }
 
@@ -112,6 +118,14 @@ export interface Harness {
    * 운영 기본(`createDefaultBillingDeps`)은 닫힘이다. 닫힘 동작은 `setMinorPaymentOpen(false)`로 확인한다.
    */
   setMinorPaymentOpen(open: boolean): void;
+  /**
+   * 보호자 승인·새 결제에 보호자 본인확인이 필요한지(운영은 미성년 Basic 열림과 같다). 하네스 기본은 **false**(예전 이메일 동의 흐름 테스트 유지).
+   * 본인확인 흐름은 `setGuardianIdentityRequired(true)`로 본다.
+   */
+  setGuardianIdentityRequired(required: boolean): void;
+  /** 가짜 포트원 본인인증 조회(id별 결과를 정한다). 본인확인 서비스는 열려 있다(`TEST_PORTONE_*`). */
+  identityVerifier: FakeIdentityVerifier;
+  identity: IdentityVerificationService;
   /** 선불 크레딧 C2(`options.credits`가 있을 때만 앱에 연결된다): 메모리 크레딧·주문 저장소와 가짜 토스 일반결제. */
   credits: {
     store: FakeCreditStore;
@@ -184,13 +198,21 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   };
   const notifier = new RecordingNotifier();
   let minorOpen = options.minorPaymentOpen ?? true;
+  let identityRequired = false;
   const minorPayment: MinorPaymentPolicy = {
     isMinorPaymentOpen: () => minorOpen,
+    requiresGuardianIdentity: () => identityRequired,
     assertMinorPaymentOpen: (ageDeclaration) => fixedMinorPaymentPolicy(minorOpen).assertMinorPaymentOpen(ageDeclaration),
   };
+  const identityVerifier = new FakeIdentityVerifier();
+  const identity = createIdentityVerificationService(
+    { enabled: true, apiSecret: "", storeId: TEST_PORTONE_STORE_ID, channelKey: TEST_PORTONE_CHANNEL_KEY },
+    identityVerifier,
+  );
   const consent = new FakeConsentRepository(clock);
   const creditStore = new FakeCreditStore();
   creditStore.nowMs = () => clock().getTime();
+  creditStore.guardianHooks = store.creditGuardianHooks;
   creditStore.settings = { ...creditStore.settings, enabled: true };
   const tossPayment = new FakeTossPaymentClient();
   tossPayment.now = clock;
@@ -236,6 +258,10 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     basicRefundRepo: store.basicRefundRepo,
     consentRepo: consent,
     minorPayment,
+    // 예전 하네스 동작 유지: Apple 구매 자격·충전도 같은 토글을 따른다(운영 분리는 createMinorPaymentPolicies 단위 테스트).
+    minorApplePayment: minorPayment,
+    minorCreditPayment: minorPayment,
+    identity,
     access: options.access ?? { cronSecret: TEST_CRON_SECRET, adminToken: TEST_ADMIN_TOKEN, adminUserIds: options.adminUserIds ?? [] },
     guardianRepo: store.guardianRepo,
     notifier: options.guardianNotifier ?? notifier,
@@ -252,6 +278,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
       ? {
           credits: {
             paymentConfig: options.credits.paymentConfig ?? openCreditPaymentConfig(),
+            encryptionKey: Buffer.from(TEST_ENCRYPTION_KEY, "base64"),
             credits: creditStore,
             orders: creditStore,
             paymentFactory: () => {
@@ -296,6 +323,11 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     setMinorPaymentOpen(open) {
       minorOpen = open;
     },
+    setGuardianIdentityRequired(required) {
+      identityRequired = required;
+    },
+    identityVerifier,
+    identity,
     credits: { store: creditStore, toss: tossPayment, factoryCalls: () => paymentFactoryCalls },
   };
 }

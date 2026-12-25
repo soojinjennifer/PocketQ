@@ -9,6 +9,7 @@ import {
   APPROVED_REVOKE_BY_MAIL_COPY,
   APPROVED_REVOKE_CONTACT_COPY,
   APPROVED_REVOKE_HERE_COPY,
+  CREDIT_CONSENT_COPY,
   REVOKE_HERE_BUTTON_LABEL,
   REVOKE_MAIL_FAILED_WARNING,
 } from "./guardianConsentCopy";
@@ -45,6 +46,7 @@ function ApprovedResult({ state, revokeFlow, canRevokeHere }: GuardianConsentRes
   }, [flowKind]);
 
   const plan = validPlan(state.plan);
+  const { credit } = state;
   const who = state.studentNickname ? `${state.studentNickname} 님이` : "학생이";
   const mailFailed = canRevokeHere && state.revokeAvailable === false;
   // 메일도 못 갔고 이 화면에도 철회 수단이 없다(승인 응답 이상) → 메일 안내 대신 문의 안내.
@@ -52,12 +54,19 @@ function ApprovedResult({ state, revokeFlow, canRevokeHere }: GuardianConsentRes
   const secondParagraph = mailFailed
     ? null
     : canRevokeHere
-      ? APPROVED_REVOKE_HERE_COPY
+      ? credit
+        ? CREDIT_CONSENT_COPY.approvedRevokeHere
+        : APPROVED_REVOKE_HERE_COPY
       : noRevokePath
         ? APPROVED_REVOKE_CONTACT_COPY
-        : APPROVED_REVOKE_BY_MAIL_COPY;
+        : credit
+          ? CREDIT_CONSENT_COPY.approvedRevokeByMail
+          : APPROVED_REVOKE_BY_MAIL_COPY;
   const rows: InfoRowItem[] = [
     ...(state.decidedAt ? [{ label: "동의 일시", value: formatKstDateTime(state.decidedAt) }] : []),
+    ...(credit
+      ? [{ label: "동의한 조건", value: `크레딧 충전 · ${formatWon(credit.amount)}원 · ${formatWon(credit.totalCredits)}크레딧` }]
+      : []),
     ...(plan
       ? [{ label: "동의한 조건", value: `${plan.name} · 월 ${formatWon(plan.amount)}원 · 매월 자동결제` }]
       : []),
@@ -68,7 +77,7 @@ function ApprovedResult({ state, revokeFlow, canRevokeHere }: GuardianConsentRes
       result="approved"
       focusOnMount={state.afterDecision === true}
       paragraphs={[
-        `${who} 이제 ${plan ? `${plan.name} ` : ""}구독을 신청할 수 있어요.`,
+        credit ? `${who} 이제 크레딧을 충전할 수 있어요.` : `${who} 이제 ${plan ? `${plan.name} ` : ""}구독을 신청할 수 있어요.`,
         ...(secondParagraph ? [secondParagraph] : []),
       ]}
       extra={
@@ -109,7 +118,7 @@ function ApprovedResult({ state, revokeFlow, canRevokeHere }: GuardianConsentRes
 export function GuardianConsentResult({ state, revokeFlow, canRevokeHere }: GuardianConsentResultProps) {
   // 6B 안 철회 뒤 결과 — 버튼이 사라지므로 제목으로 초점.
   if (revokeFlow.state.kind === "revoked")
-    return <GuardianRevokedResult response={revokeFlow.state.response} focusOnMount />;
+    return <GuardianRevokedResult response={revokeFlow.state.response} credit={state.credit !== undefined} focusOnMount />;
   if (revokeFlow.state.kind === "invalid") return <GuardianResultView result="invalid" focusOnMount />;
   const focusOnMount = state.afterDecision === true;
 
@@ -122,6 +131,7 @@ export function GuardianConsentResult({ state, revokeFlow, canRevokeHere }: Guar
           result="declined"
           studentNickname={state.studentNickname}
           focusOnMount={focusOnMount}
+          paragraphs={state.credit ? [CREDIT_CONSENT_COPY.declined] : undefined}
           extra={
             state.decidedAt ? (
               <InfoRows rows={[{ label: "처리 일시", value: formatKstDateTime(state.decidedAt) }]} />
@@ -133,6 +143,7 @@ export function GuardianConsentResult({ state, revokeFlow, canRevokeHere }: Guar
       return (
         <GuardianRevokedResult
           response={state.revokedAt ? { revokedAt: state.revokedAt } : null}
+          credit={state.credit !== undefined}
           focusOnMount={focusOnMount}
         />
       );

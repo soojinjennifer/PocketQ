@@ -28,6 +28,7 @@ import { confirmIdempotencyKey, type TossPaymentClient, type TossPaymentClientFa
 import { AppError } from "../../../shared/errors/AppError";
 import type { AuthenticatedUser } from "../../../shared/types/auth-user";
 import { NOOP_BILLING_CONSENT_RECORDER, type BillingConsentRecorder } from "../billingConsentEvents";
+import type { CreditGuardianConsents } from "./creditGuardianConsents";
 import { evaluateCheckoutSettings, type CheckoutSettings, type OpenCheckoutSettings } from "../checkoutAvailability";
 import type { EntitlementService } from "../getEntitlement";
 import { maskForLog } from "../maskers";
@@ -50,9 +51,10 @@ import { CREDIT_PAYMENT_FAILED_MESSAGE, CREDIT_STALE_CONFIRMING_MS, isPaidLike, 
  * 4. 지급은 RPC `credit_order_apply_paid` 한 번(주문 paid + lot + 원장, 멱등).
  * 금액(`amount`)이 주문과 다르면 400이고 토스를 부르지 않는다. 금액·크레딧은 항상 `credit_packs`(요청 본문 값은 비교에만 쓴다).
  *
- * 만 19세 미만: 기존 `minorPaymentPolicy`(본인확인 절차 전 닫힘)를 그대로 쓴다 — 같은 `403 guardian_consent_required`
- * (`details.reason = "guardian_verification_unavailable"`). 정책이 열려도 충전권 보호자 동의(`guardian_consents.scope = 'credit_packs'`)는
- * 별도 guardian scope 마이그레이션 전이라 아직 없다 → 미성년 충전은 계속 403이다.
+ * 만 19세 미만(L1 §6B.8, 2026-12-25): 정책(`minorPaymentPolicy` credits)이 닫혀 있으면 `403 guardian_consent_required`
+ * (`details.reason = "guardian_verification_unavailable"`). 열려 있으면 충전 1건마다 본인확인을 거친 보호자 동의가 필요하다 —
+ * start가 조건이 같은 동의를 주문에 묶고, 승인 직전 RPC `credit_order_begin_confirm`이 잠금 안에서 다시 확인하고 사용 처리한다.
+ * 그사이 철회됐으면 주문을 닫고 토스를 부르지 않는다.
  */
 
 export type CreditClosedReason = "credits_disabled" | "terms_not_open" | "refund_notice_missing" | "settings_unavailable" | CreditPaymentClosedReason;
@@ -207,6 +209,7 @@ export interface CreditCheckoutDeps {
   paymentFactory: TossPaymentClientFactory;
   settlement: CreditSettlement;
   minorPayment: MinorPaymentPolicy;
+  guardianConsents: CreditGuardianConsents;
   consentEvents?: BillingConsentRecorder;
   clock: () => Date;
   sleep?: (ms: number) => Promise<void>;
@@ -231,7 +234,7 @@ function orderNotFound(): AppError {
 }
 
 export function createCreditCheckoutService(deps: CreditCheckoutDeps): CreditCheckoutService {
-  const { credits, orders, profiles, entitlement, paymentFactory, settlement, minorPayment, clock } = deps;
+  const { credits, orders, profiles, entitlement, paymentFactory, settlement, minorPayment, guardianConsents, clock } = deps;
   const consentEvents = deps.consentEvents ?? NOOP_BILLING_CONSENT_RECORDER;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const confirmWaitMs = deps.confirmWaitMs ?? CREDIT_CONFIRM_WAIT_MS;
@@ -267,11 +270,8 @@ export function createCreditCheckoutService(deps: CreditCheckoutDeps): CreditChe
     return resultFor(result.order);
   }
 
-  /** 미성년 충전 차단(D-7). 정책이 열려도 충전권 보호자 동의(scope)는 아직 없어 403이다. */
-  function assertNotMinor(ageDeclaration: string | null): void {
-    if (ageDeclaration !== "minor_under_19") return;
-    minorPayment.assertMinorPaymentOpen(ageDeclaration);
-    throw new AppError("guardian_consent_required", "보호자 동의가 필요해요.", 403);
+  function guardianConsentRequired(): AppError {
+    return new AppError("guardian_consent_required", "이 충전에 쓸 수 있는 보호자 동의가 없어요. 보호자에게 동의를 요청해 주세요.", 403);
   }
 
   async function noChargeNotice(user: AuthenticatedUser): Promise<string | null> {
@@ -387,15 +387,21 @@ export function createCreditCheckoutService(deps: CreditCheckoutDeps): CreditChe
         gate.review ? Promise.resolve(null) : noChargeNotice(user),
       ]);
       const age = profile?.ageDeclaredAt ? profile.ageDeclaration : null;
+      const minor = age === "minor_under_19";
+      const guardian = minor && minorPayment.isMinorPaymentOpen() ? await guardianConsents.current(user.id, packs, gate.pricingVersion) : null;
       let blocker: CreditCheckoutBlocker | null = null;
       if (!age) blocker = "age_declaration_required";
-      else if (age === "minor_under_19") blocker = minorPayment.isMinorPaymentOpen() ? "guardian_consent_required" : "guardian_verification_unavailable";
+      else if (minor && !guardian) blocker = "guardian_verification_unavailable";
       else if (inflight) blocker = "credit_payment_in_progress";
+      else if (guardian?.status === "pending") blocker = "guardian_pending";
+      else if (guardian && guardian.approvals.length === 0) blocker = "guardian_consent_required";
       const { creditsPerProblem, wonPerCredit } = gate.settings;
       return {
         available: true,
         blocker,
         ageDeclaration: age,
+        guardian,
+        minorPurchaseOpen: minorPayment.isMinorPaymentOpen(),
         balance: { ...balance, problems: problemsFor(balance.balance, creditsPerProblem) },
         creditsPerProblem,
         wonPerCredit,
@@ -428,7 +434,7 @@ export function createCreditCheckoutService(deps: CreditCheckoutDeps): CreditChe
       if (!profile?.ageDeclaration || !profile.ageDeclaredAt) {
         throw new AppError("age_declaration_required", "만 19세 이상인지 먼저 알려 주세요.", 409);
       }
-      assertNotMinor(profile.ageDeclaration);
+      minorPayment.assertMinorPaymentOpen(profile.ageDeclaration);
       const current: CreditConditionsChangedDetails = {
         packId: pack.id,
         amount: pack.amount,
@@ -446,6 +452,8 @@ export function createCreditCheckoutService(deps: CreditCheckoutDeps): CreditChe
       ) {
         throw new AppError("credit_conditions_changed", "충전 조건이 바뀌었어요. 바뀐 내용을 확인한 뒤 다시 결제해 주세요.", 409, current);
       }
+      const guardianConsent = profile.ageDeclaration === "minor_under_19" ? await guardianConsents.findUsable(user.id, pack, gate.pricingVersion) : null;
+      if (profile.ageDeclaration === "minor_under_19" && !guardianConsent) throw guardianConsentRequired();
       const customerKey = profile.customerKey ?? (await profiles.ensureCustomerKey(user.id));
       const created = await orders.createOrder({
         userId: user.id,
@@ -459,10 +467,11 @@ export function createCreditCheckoutService(deps: CreditCheckoutDeps): CreditChe
         shownCredits: input.shownCredits,
         shownCreditsPerProblem: input.shownCreditsPerProblem,
         ageDeclaration: profile.ageDeclaration,
-        guardianConsentId: null,
+        guardianConsentId: guardianConsent?.id ?? null,
         consentedAt: clock(),
       });
       if (created.outcome === "pack_not_found") throw new AppError("credit_pack_not_found", "충전권을 찾지 못했어요.", 404);
+      if (created.outcome === "guardian_consent_invalid") throw guardianConsentRequired();
       if (created.outcome === "conditions_changed") {
         // 위 검사와 주문 생성 사이에 충전권이 바뀌었다(잠금 안 재검사).
         throw new AppError("credit_conditions_changed", "충전 조건이 바뀌었어요. 바뀐 내용을 확인한 뒤 다시 결제해 주세요.", 409, current);
@@ -499,12 +508,18 @@ export function createCreditCheckoutService(deps: CreditCheckoutDeps): CreditChe
         throw notPayable(order.status, "toss_mode_changed");
       }
       const profile = await profiles.getProfile(user.id);
-      assertNotMinor(profile?.ageDeclaration ?? null);
+      minorPayment.assertMinorPaymentOpen(profile?.ageDeclaration);
+      // 성인으로 만든 주문을 미성년 신고 뒤에 결제하려는 경우 — 동의가 묶이지 않은 주문은 승인하지 않는다.
+      if (profile?.ageDeclaration === "minor_under_19" && order.guardianConsentId === null) throw guardianConsentRequired();
       const toss = paymentFactory(gate.config.secretKey);
       if (order.status !== "pending") return waitOrSettle(toss, order);
       // paymentKey는 승인 전에는 저장하지 않는다(고유 열을 사용자 입력이 차지하지 않게) — apply_paid가 토스 응답 값으로 저장한다.
       const claimed = await orders.beginConfirm(order.orderId);
       if (claimed.outcome === "not_found") throw orderNotFound();
+      if (claimed.outcome === "guardian_consent_invalid") {
+        console.warn(`[creditCheckout] 보호자 동의가 유효하지 않아 승인하지 않았습니다(order ${order.orderId}) — 토스 호출 없음`);
+        throw guardianConsentRequired();
+      }
       if (claimed.outcome !== "claimed") {
         if (isPaidLike(claimed.order)) return resultFor(claimed.order);
         if (claimed.order.status === "failed" || claimed.order.status === "expired") throw notPayable(claimed.order.status);

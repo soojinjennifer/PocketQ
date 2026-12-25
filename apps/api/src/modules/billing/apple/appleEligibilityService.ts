@@ -116,7 +116,14 @@ export function createAppleEligibilityService(deps: AppleEligibilityDeps): Apple
       deps.minorPayment.assertMinorPaymentOpen(profile.ageDeclaration);
       // Q23 기본안: App Store 가격 등급이 27,000원과 같으면 토스와 같은 조건의 동의를 재사용한다(A11).
       const plan = await repo.getPlan(PLAN_ID);
-      const approved = plan ? await guardianRepo.findApproved(user.id, { planId: plan.id, amount: plan.amount, interval: plan.interval }) : null;
+      const approved = plan
+        ? await guardianRepo.findApproved(user.id, {
+            planId: plan.id,
+            amount: plan.amount,
+            interval: plan.interval,
+            requireIdentity: deps.minorPayment.requiresGuardianIdentity(),
+          })
+        : null;
       if (!approved) throw new AppError("guardian_consent_required", "보호자 동의가 필요해요.", 403);
       guardianConsentId = approved.id;
     }

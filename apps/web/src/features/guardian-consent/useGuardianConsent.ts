@@ -21,6 +21,8 @@ export type GuardianConsentPageState =
       studentNickname?: string | null;
       /** 결정 전(또는 조회로) 받은 플랜 — 6B "동의한 조건" 행. */
       plan?: GuardianConsentView["plan"];
+      /** 충전 동의일 때 그 충전 조건 — 결과 문구를 고르는 기준이기도 하다. */
+      credit?: GuardianConsentView["credit"];
       /** 동의·거절 시각(6B 동의 일시·6C 처리 일시). 서버 값이 문자열일 때만. */
       decidedAt?: string;
       /** 철회 시각(조회로 연 6D 철회 일시). 서버 값이 문자열일 때만. */
@@ -73,6 +75,8 @@ export function useGuardianConsent(token: string) {
   const requestIdRef = useRef(0);
   const nicknameRef = useRef<string | null>(null);
   const planRef = useRef<GuardianConsentView["plan"] | undefined>(undefined);
+  const creditRef = useRef<GuardianConsentView["credit"]>(undefined);
+  const identityRequiredRef = useRef(false);
   const clearRevokeToken = useCallback(() => setRevokeToken(null), []);
   const revokeFlow = useGuardianRevoke(revokeToken ?? "", { onTokenSpent: clearRevokeToken });
 
@@ -83,6 +87,8 @@ export function useGuardianConsent(token: string) {
         if (requestIdRef.current !== requestId) return;
         nicknameRef.current = view.studentNickname;
         planRef.current = view.plan;
+        creditRef.current = view.credit;
+        identityRequiredRef.current = view.identity?.required === true;
         setState(
           view.state === "pending"
             ? { kind: "pending", view }
@@ -91,6 +97,7 @@ export function useGuardianConsent(token: string) {
                 result: view.state,
                 studentNickname: view.studentNickname,
                 plan: view.plan,
+                credit: view.credit,
                 decidedAt: stringField(view.decidedAt),
                 revokedAt: stringField(view.revokedAt),
               },
@@ -125,7 +132,12 @@ export function useGuardianConsent(token: string) {
       setDeciding(true);
       setDecisionError(null);
       try {
-        const response = await decideGuardianConsent(token, { decision, guardianNameConfirm });
+        const response = await decideGuardianConsent(token, {
+          decision,
+          guardianNameConfirm,
+          // 본인확인이 필요한 승인은 법정대리인 체크를 한 뒤에만 버튼이 켜진다(D11).
+          ...(decision === "approve" && identityRequiredRef.current ? { guardianRelationshipConfirmed: true as const } : {}),
+        });
         setRevokeToken(response.state === "approved" ? (stringField(response.revokeToken) ?? null) : null);
         setState({
           kind: "result",
@@ -135,6 +147,7 @@ export function useGuardianConsent(token: string) {
           revokeAvailable:
             typeof response.revokeAvailable === "boolean" ? response.revokeAvailable : undefined,
           plan: planRef.current,
+          credit: creditRef.current,
           decidedAt: stringField(response.decidedAt),
         });
       } catch (error) {
@@ -152,6 +165,8 @@ export function useGuardianConsent(token: string) {
             afterDecision: true,
             studentNickname: nicknameRef.current,
             result: stateDetail(error) ?? "invalid",
+            plan: planRef.current,
+            credit: creditRef.current,
           });
         } else if (error instanceof ApiError && error.code === "validation_error") {
           const remaining = error.details?.["remainingAttempts"];

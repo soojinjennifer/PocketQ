@@ -25,6 +25,7 @@ function order(patch: Partial<CreditOrderRecord> = {}): CreditOrderRecord {
     confirmStartedAt: PAID_AT,
     paidAt: PAID_AT,
     grantedAt: PAID_AT,
+    guardianConsentId: null,
     createdAt: PAID_AT,
     updatedAt: PAID_AT,
     ...patch,

@@ -205,16 +205,28 @@ export const env = {
    */
   overseasConsentEnforceFrom: process.env["OVERSEAS_CONSENT_ENFORCE_FROM"] ?? "",
   /**
-   * 휴대폰 본인확인(포트원 V2 본인인증 + 다날 채널, `infrastructure/identity`) 스위치. 정확히 "true"이고 아래 키가 있어야 켜진다(기본 off).
-   * 업체 계약·키 발급 전에는 끈 채로 둔다(POLICY §9).
+   * 보호자 본인확인(포트원 V2 본인인증 + KG이니시스 통합인증 채널 — 휴대폰·간편인증, `infrastructure/identity`) 스위치.
+   * 정확히 "true"이고 아래 키가 모두 있어야 켜진다(기본 off). 키 발급·스테이징 확인 전에는 끈 채로 둔다(POLICY §9, docs/DEPLOYMENT.md).
    */
   identityVerificationEnabled: process.env["IDENTITY_VERIFICATION_ENABLED"] === "true",
-  /** 포트원 V2 API Secret. **비밀** — 로그·응답·오류 메시지에 싣지 않는다. */
+  /** 포트원 V2 API Secret. **비밀** — Render env에만 둔다. 로그·응답·오류 메시지에 싣지 않는다. */
   portoneApiSecret: process.env["PORTONE_API_SECRET"] ?? "",
-  /** 포트원 상점 아이디(store-…). 브라우저 SDK에도 넘기는 공개값. */
+  /** 포트원 상점 아이디(store-…). 공개값 — 보호자 화면이 서버 응답(`identity.storeId`)으로 받아 SDK에 넘긴다(웹 VITE env 없음). */
   portoneStoreId: process.env["PORTONE_STORE_ID"] ?? "",
-  /** 포트원 본인인증 채널 키(다날 휴대폰 본인확인 채널). 브라우저 SDK에 넘기는 공개값. */
+  /** 포트원 본인인증 채널 키(KG이니시스 통합인증 채널, channel-key-…). 공개값 — 서버 응답(`identity.channelKey`)으로만 웹에 간다. */
   portoneIdentityChannelKey: process.env["PORTONE_IDENTITY_CHANNEL_KEY"] ?? "",
+  /**
+   * 만 19세 미만 Basic(토스) 결제 열림 스위치(2026-12-24 D6). 정확히 "true"이고 본인확인이 켜져 있을 때만 열린다(기본 off).
+   * 열리면 보호자 동의 승인에 보호자 본인확인이 필요하다. Apple 구매는 이 값과 무관하게 닫혀 있고, 선불 충전은 아래 값으로 따로 연다.
+   * **처리방침 v1.2(본인확인 위탁 추가) 7일 고지가 끝난 뒤에만 켠다**(docs/DEPLOYMENT.md). 롤백 = 끈다.
+   */
+  minorBasicPurchaseEnabled: process.env["MINOR_BASIC_PURCHASE_ENABLED"] === "true",
+  /**
+   * 만 19세 미만 크레딧 충전 열림 스위치(2026-12-25 오너 결정). 정확히 "true"이고 본인확인·`BILLING_ENCRYPTION_KEY`가 준비됐을 때만 열린다(기본 off).
+   * 충전 1건마다 본인확인을 거친 보호자 동의가 필요하다. SQL `20270211000000_guardian_credit_consent.sql` 적용과
+   * **처리방침(본인확인 위탁) 고지가 끝난 뒤에만 켠다**(docs/DEPLOYMENT.md). 롤백 = 끈다.
+   */
+  minorCreditPurchaseEnabled: process.env["MINOR_CREDIT_PURCHASE_ENABLED"] === "true",
   rateLimitMax: readNumber(process.env["RATE_LIMIT_MAX"], 30),
   rateLimitWindowMs: readNumber(process.env["RATE_LIMIT_WINDOW_MS"], 60_000),
 } as const;

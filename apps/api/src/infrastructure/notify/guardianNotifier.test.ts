@@ -41,8 +41,8 @@ describe("guardianNotifier (Q-O5)", () => {
   it("dev-outbox: 링크 원문은 파일(0600)에만, 콘솔은 마스킹", async () => {
     const notifier = new DevOutboxGuardianNotifier(dir);
     const link = "https://pocketq.test/guardian-consent/TOKEN_RAW_VALUE_aaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    await notifier.sendConsentRequest({ to: "parent@example.com", studentNickname: "학생", link, expiresAt: new Date("2027-01-17T05:00:00Z") });
-    await notifier.sendDecisionReceipt({ to: "parent@example.com", decision: "approved", revokeLink: "https://pocketq.test/guardian-consent/revoke/REVOKE_RAW" });
+    await notifier.sendConsentRequest({ to: "parent@example.com", scope: "subscription", studentNickname: "학생", link, expiresAt: new Date("2027-01-17T05:00:00Z") });
+    await notifier.sendDecisionReceipt({ to: "parent@example.com", scope: "subscription", decision: "approved", revokeLink: "https://pocketq.test/guardian-consent/revoke/REVOKE_RAW" });
     const file = join(dir, DEV_OUTBOX_FILE);
     const lines = (await readFile(file, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(lines[0]).toMatchObject({ type: "consent_request", to: "parent@example.com", link });
@@ -107,7 +107,7 @@ describe("guardianNotifier (Q-O5)", () => {
     expect(notifier).toBeInstanceOf(DisabledGuardianNotifier);
     expect(notifier.available).toBe(false);
     expect(reasons).toEqual([reason]);
-    await expect(notifier.sendConsentRequest({ to: "p@example.com", studentNickname: null, link: "x", expiresAt: new Date() })).rejects.toThrow();
+    await expect(notifier.sendConsentRequest({ to: "p@example.com", scope: "subscription", studentNickname: null, link: "x", expiresAt: new Date() })).rejects.toThrow();
     expect(fetched).toBe(0);
     const warned = JSON.stringify(vi.mocked(console.warn).mock.calls);
     expect(warned).toContain(reason);
@@ -125,7 +125,7 @@ describe("guardianNotifier (Q-O5)", () => {
     };
     const notifier = resolveGuardianNotifier({ nodeEnv: "production", guardianNotifier: "ncp", ncp: NCP_INPUT }, { fetchImpl, nowMs: () => 1 });
     const link = "https://pocketq.test/guardian-consent/TOKEN_RAW_VALUE_ccccccccccccccccccccccccccccc";
-    await notifier.sendConsentRequest({ to: "parent@example.com", studentNickname: "학생", link, expiresAt: new Date("2027-01-17T05:00:00Z") });
+    await notifier.sendConsentRequest({ to: "parent@example.com", scope: "subscription", studentNickname: "학생", link, expiresAt: new Date("2027-01-17T05:00:00Z") });
     expect(bodies[0]).toMatchObject({ title: "[수풀잉] 자녀의 구독 결제 동의 요청", recipients: [{ address: "parent@example.com", type: "TO" }], advertising: false });
     expect(String(bodies[0]?.["body"])).toContain(link);
     const logged = JSON.stringify(vi.mocked(console.info).mock.calls);
@@ -134,7 +134,7 @@ describe("guardianNotifier (Q-O5)", () => {
     expect(logged).not.toContain("TOKEN_RAW_VALUE");
 
     status = 401;
-    const error = await notifier.sendDecisionReceipt({ to: "parent@example.com", decision: "declined" }).catch((e: unknown) => e);
+    const error = await notifier.sendDecisionReceipt({ to: "parent@example.com", scope: "subscription", decision: "declined" }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(GuardianNotifierSendError);
     expect(error).toMatchObject({ kind: "auth", retryable: false, code: "Unauthorized" });
   });
@@ -174,8 +174,8 @@ describe("guardianNotifier (Q-O5)", () => {
       const out = captureConsole();
       const notifier = resolveGuardianNotifier({ nodeEnv: "production", guardianNotifier: "ncp", ncp: NCP_INPUT }, { fetchImpl, nowMs: () => 1 });
       const errors = [
-        await notifier.sendConsentRequest({ to: TO, studentNickname: "학생", link: LINK, expiresAt: new Date("2027-01-17T05:00:00Z") }).catch((e: unknown) => e),
-        await notifier.sendDecisionReceipt({ to: TO, decision: "approved", revokeLink: REVOKE }).catch((e: unknown) => e),
+        await notifier.sendConsentRequest({ to: TO, scope: "subscription", studentNickname: "학생", link: LINK, expiresAt: new Date("2027-01-17T05:00:00Z") }).catch((e: unknown) => e),
+        await notifier.sendDecisionReceipt({ to: TO, scope: "subscription", decision: "approved", revokeLink: REVOKE }).catch((e: unknown) => e),
       ];
       for (const error of errors) {
         expect(error).toBeInstanceOf(GuardianNotifierSendError);
@@ -191,7 +191,7 @@ describe("guardianNotifier (Q-O5)", () => {
     it("클라이언트가 NcpMailError가 아닌 오류(비밀 포함)를 던져도 network로 감싸고 원문을 버린다", async () => {
       const out = captureConsole();
       const client: NcpMailClient = { send: () => Promise.reject(Object.assign(new Error(POISON, { cause: POISON }), { code: NCP_INPUT.secretKey })) };
-      const error = await new NcpOutboundMailerGuardianNotifier(client).sendConsentRequest({ to: TO, studentNickname: null, link: LINK, expiresAt: new Date() }).catch((e: unknown) => e);
+      const error = await new NcpOutboundMailerGuardianNotifier(client).sendConsentRequest({ to: TO, scope: "subscription", studentNickname: null, link: LINK, expiresAt: new Date() }).catch((e: unknown) => e);
       expect(error).toMatchObject({ kind: "network", retryable: true, code: null });
       const surface = errorSurface(error);
       for (const secret of SECRETS) expect(surface).not.toContain(secret);
@@ -200,7 +200,7 @@ describe("guardianNotifier (Q-O5)", () => {
 
     it("NcpMailError의 code는 그대로 옮기되(영문 오류 코드) 다른 필드는 옮기지 않는다", async () => {
       const client: NcpMailClient = { send: () => Promise.reject(new NcpMailError("auth", false, 401, "Unauthorized")) };
-      const error = await new NcpOutboundMailerGuardianNotifier(client).sendDecisionReceipt({ to: TO, decision: "declined" }).catch((e: unknown) => e);
+      const error = await new NcpOutboundMailerGuardianNotifier(client).sendDecisionReceipt({ to: TO, scope: "subscription", decision: "declined" }).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(GuardianNotifierSendError);
       expect(Object.keys(error as object).sort()).toEqual(["code", "kind", "name", "retryable"]);
       expect(error).toMatchObject({ kind: "auth", retryable: false, code: "Unauthorized" });

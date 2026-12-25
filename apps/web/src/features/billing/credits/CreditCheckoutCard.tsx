@@ -6,6 +6,7 @@ import { InlineAlert } from "../../../shared/ui/inline-alert/InlineAlert";
 import { ScreenTitle } from "../../../shared/ui/screen-title/ScreenTitle";
 import { CreditCheckoutNotice } from "./CreditCheckoutNotice";
 import { CreditConsentList } from "./CreditConsentList";
+import { CREDIT_GUARDIAN_COPY } from "./creditGuardian";
 import { creditConsentHint } from "./creditCheckoutRows";
 import { isCreditConsentComplete, type CreditConsentState } from "./creditConsent";
 
@@ -17,6 +18,8 @@ interface CreditCheckoutCardProps {
   onConsentChange: (next: CreditConsentState) => void;
   busy: boolean;
   error: string | null;
+  /** 만 19세 미만이고 이 충전권의 보호자 동의가 없다 — 버튼이 결제 대신 동의 요청(L4-2)이 된다. */
+  requestGuardian: boolean;
   onSubmit: () => void;
 }
 
@@ -25,7 +28,7 @@ interface CreditCheckoutCardProps {
  * 선택 전에도 항상 그려 화면이 뛰지 않게 한다(design 사전 검토). 비활성 버튼은 sr-only 사유를 `aria-describedby`로 잇는다.
  * 결제 시작 중에는 체크를 막는다(문서 링크는 열림). live region은 두지 않는다(오류는 InlineAlert `role="alert"`).
  */
-export function CreditCheckoutCard({ preview, pack, consent, onConsentChange, busy, error, onSubmit }: CreditCheckoutCardProps) {
+export function CreditCheckoutCard({ preview, pack, consent, onConsentChange, busy, error, requestGuardian, onSubmit }: CreditCheckoutCardProps) {
   const titleId = useId();
   const hintId = useId();
   const ready = pack !== null && isCreditConsentComplete(consent);
@@ -38,7 +41,7 @@ export function CreditCheckoutCard({ preview, pack, consent, onConsentChange, bu
         onChange={onConsentChange}
         disabled={busy}
         hintId={hintId}
-        hintText={creditConsentHint(pack !== null)}
+        hintText={creditConsentHint(pack !== null, requestGuardian ? "요청" : "결제")}
       />
       <InlineAlert message={error} />
       <Button
@@ -47,7 +50,7 @@ export function CreditCheckoutCard({ preview, pack, consent, onConsentChange, bu
         aria-describedby={ready ? undefined : hintId}
         onClick={onSubmit}
       >
-        동의하고 결제하기
+        {requestGuardian ? CREDIT_GUARDIAN_COPY.requestAction : CREDIT_GUARDIAN_COPY.payAction}
       </Button>
     </PanelCard>
   );

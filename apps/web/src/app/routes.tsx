@@ -23,6 +23,7 @@ import { PaymentHistoryPage } from "../pages/billing/PaymentHistoryPage";
 import { SubscribePage } from "../pages/billing/SubscribePage";
 import { GuardianConsentPage } from "../pages/guardian-consent/GuardianConsentPage";
 import { GuardianRevokePage } from "../pages/guardian-consent/GuardianRevokePage";
+import { GuardianVerifyReturnPage } from "../pages/guardian-consent/GuardianVerifyReturnPage";
 import { SettingsPage } from "../pages/settings/SettingsPage";
 import { OverseasConsentPage } from "../pages/consent/OverseasConsentPage";
 import { OverseasConsentManagePage } from "../pages/consent/OverseasConsentManagePage";
@@ -260,6 +261,8 @@ export const routeConfig: RouteObject[] = [
     ),
     children: appRoutes,
   },
+  // 고정 주소가 `:token`보다 먼저 맞는다(React Router 순위). 동의 토큰은 43자라 이 이름과 겹치지 않는다.
+  { path: "/guardian-consent/verify-return", element: <GuardianVerifyReturnPage /> },
   { path: "/guardian-consent/:token", element: <GuardianConsentPage /> },
   { path: "/guardian-consent/revoke/:token", element: <GuardianRevokePage /> },
 ];
