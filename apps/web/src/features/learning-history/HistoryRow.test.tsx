@@ -136,3 +136,36 @@ describe("HistoryRow — 마이페이지 개선 4번(다시풀기 버튼)", () =
     expect(children.indexOf(retryButton)).toBeLessThan(children.indexOf(chevron));
   });
 });
+
+describe("HistoryRow — 오답노트 진단 상태 배지(MYPAGE-7)", () => {
+  const DIAGNOSIS = { stallLine: 2, reachedAnswerWithNotes: false, isLowConfidence: false };
+
+  it("diagnosis가 있으면 메타 줄 맨 앞에 배지가 오고, 배지·날짜는 줄지 않고 개념 태그만 말줄임한다", () => {
+    renderRow({ conceptTags: ["이차방정식"], diagnosis: DIAGNOSIS });
+
+    const badge = screen.getByText("막힌 지점 있음");
+    const date = screen.getByText("7월 12일");
+    expect(badge.parentElement?.firstElementChild).toBe(badge);
+    expect(badge).toHaveClass("shrink-0", "bg-fill-tint-red", "text-label-primary");
+    expect(date).toHaveClass("shrink-0");
+    expect(screen.getByText("이차방정식")).toHaveClass("truncate");
+  });
+
+  it.each([
+    [{ ...DIAGNOSIS, isLowConfidence: true }, "다시 확인해 볼 곳 있음", "bg-fill-quaternary"],
+    [{ ...DIAGNOSIS, reachedAnswerWithNotes: true }, "정답, 다듬을 곳 있음", "bg-fill-tint-green"],
+    [{ ...DIAGNOSIS, stallLine: null }, "막힌 줄 없음", "bg-fill-quaternary"],
+  ])("상태별 문구와 배경 %#", (diagnosis, label, background) => {
+    renderRow({ diagnosis });
+    expect(screen.getByText(label)).toHaveClass(background, "text-label-primary");
+  });
+
+  it("diagnosis가 없으면 메타 줄은 기존 DOM 그대로다", () => {
+    renderRow({ conceptTags: ["이차방정식"] });
+
+    expect(screen.getByText("7월 12일").parentElement?.innerHTML).toBe(
+      '<span class="inline-flex items-center justify-center leading-4 rounded-full px-[10px] py-[2px] text-[12px] font-[590] bg-fill-tint-brand text-brand">이차방정식</span>' +
+        '<span class="text-label-secondary text-[12px]">7월 12일</span>',
+    );
+  });
+});

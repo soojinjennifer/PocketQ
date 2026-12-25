@@ -1,10 +1,11 @@
-import type { Diagnosis } from "shared-types";
 import { renderMathText } from "../../shared/lib/katex/renderMathText";
 import { Badge } from "../../shared/ui/badge/Badge";
 import { ElevatedCard } from "../../shared/ui/card/ElevatedCard";
+import { diagnosisSummaryText, type DiagnosisCardData } from "./diagnosisSummaryText";
 
 interface DiagnosisCardProps {
-  diagnosis: Diagnosis;
+  /** 실시간 진단과 저장된 진단(MYPAGE-8)을 모두 받는다. */
+  diagnosis: DiagnosisCardData;
 }
 
 /**
@@ -19,24 +20,7 @@ interface DiagnosisCardProps {
  * `ResultCard`(확정 Figma 실측) 카드 스타일을 재사용했다.
  */
 export function DiagnosisCard({ diagnosis }: DiagnosisCardProps) {
-  const {
-    lastValidLine,
-    stallLine,
-    errorTypeLabel,
-    errorDetail,
-    relatedConcepts,
-    reachedAnswerWithNotes,
-    isLowConfidence,
-  } = diagnosis;
-
-  // "중단형"(DIAG-4): 오류는 없지만 다음 단계를 몰라 멈춘 경우.
-  const isStoppedWithoutError = stallLine === null && errorTypeLabel === null;
-
-  const summary = reachedAnswerWithNotes
-    ? "정답입니다! 다만 표기나 전개 과정에서 조금 더 다듬을 부분이 있어요."
-    : isStoppedWithoutError
-      ? `${lastValidLine}번째 줄까지 정확해요. 다음 단계를 함께 볼까요?`
-      : `${lastValidLine}번째 줄까지 정확합니다. ${stallLine}번째 줄에서 막혔어요.`;
+  const { errorTypeLabel, errorDetail, relatedConcepts } = diagnosis;
 
   return (
     <ElevatedCard className="flex flex-col gap-2">
@@ -50,8 +34,7 @@ export function DiagnosisCard({ diagnosis }: DiagnosisCardProps) {
       </div>
 
       <p className="text-label-primary text-[13px] leading-[18px] font-normal whitespace-pre-wrap">
-        {isLowConfidence ? "이 부분을 다시 확인해 볼까요 — " : null}
-        {summary}
+        {diagnosisSummaryText(diagnosis)}
       </p>
 
       {errorDetail ? (

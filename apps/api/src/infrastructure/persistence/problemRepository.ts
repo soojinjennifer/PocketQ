@@ -2,18 +2,27 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   AiProvider,
+  DiagnosisSummary,
   FigureSpec,
   Grade,
   RecognizedProblem,
   ResumeMode,
   ResumeSolution,
   ResumeWorkContext,
+  SavedDiagnosis,
   Solution,
   StepFigureRef,
 } from "shared-types";
-import { FIGURE_SCHEMA_VERSION, parseSolutionFigures, resumeWorkContextSchema } from "validation";
+import {
+  FIGURE_SCHEMA_VERSION,
+  parseSolutionFigures,
+  problemHistoryListItemSchema,
+  resumeWorkContextSchema,
+  savedDiagnosisSchema,
+} from "validation";
 import { env } from "../../config/env";
 import { getSupabaseServerClient } from "../supabase/client";
+import { createDiagnosisPersistGate } from "../../shared/lib/diagnosis-persist";
 
 export interface SaveProblemInput {
   problemId: string;
@@ -68,6 +77,14 @@ export interface SaveResumeFiguresInput {
   stepFigureRefs: StepFigureRef[];
 }
 
+/** 성공한 진단 저장(`diagnoses`, 문제당 최신 1행). */
+export interface SaveDiagnosisInput {
+  problemId: string;
+  diagnosis: SavedDiagnosis;
+  aiProvider: AiProvider;
+  aiModel: string;
+}
+
 export interface SaveChatTurnInput {
   problemId: string;
   question: string;
@@ -80,6 +97,15 @@ export interface ProblemHistoryListItem {
   recognizedText: string;
   conceptTags: string[];
   createdAt: string;
+  /** 저장된 진단이 있고 요약 값이 온전할 때만 있다. */
+  diagnosis?: DiagnosisSummary;
+}
+
+/** GET /api/problems 응답 (validation의 problemHistoryListResponseSchema와 shape이 일치한다) */
+export interface ProblemHistoryList {
+  items: ProblemHistoryListItem[];
+  /** 진단 저장 on + 테이블 탐지 + 진단 조회 성공일 때만 있다(진단·이력이 0건이어도). */
+  wrongNoteAvailable?: true;
 }
 
 /** GET /api/problems/:problemId 상세 (validation의 problemHistoryDetailSchema와 shape이 일치한다) */
@@ -112,6 +138,8 @@ export interface ProblemHistoryDetail {
     /** 엄격 검사를 통과한 진단 맥락일 때만 있다(과거 행·변조·실패면 키 없음, 상세는 그대로 200). */
     workContext?: ResumeWorkContext;
   };
+  /** 진단 저장 on + 테이블 탐지 + 엄격 검사를 통과한 행이 있을 때만 있다. */
+  diagnosis?: SavedDiagnosis;
 }
 
 /**
@@ -146,12 +174,18 @@ export interface ProblemRepository {
   saveResumeSolution(input: SaveResumeSolutionInput): Promise<void>;
   /** 이어풀기 도형 update(run id 조건). best-effort, throw하지 않는다. */
   saveResumeFigures(input: SaveResumeFiguresInput): Promise<void>;
+  /**
+   * 진단 upsert(문제당 최신 1행). 어느 계정에 켜져 있는지는 호출하는 diagnosis 라우터가 먼저 확인한다. 진단 저장 on + 테이블 탐지일 때만 쓴다. 엄격 검사(`savedDiagnosisSchema`)에 실패하면
+   * 쓰지 않고 기존 행을 그대로 둔다. best-effort, throw하지 않는다.
+   */
+  saveDiagnosis(input: SaveDiagnosisInput): Promise<void>;
   /** `FIGURES_PERSIST_ENABLED` off면 즉시 false(쿼리 0). on이면 solutions 도형 컬럼 탐지 결과. */
   figureColumnsAvailable(): Promise<boolean>;
   /** `RESUME_PERSIST_ENABLED` off면 즉시 false(쿼리 0). on이면 resume_solutions 테이블 탐지 결과. */
   resumeTableAvailable(): Promise<boolean>;
   saveChatTurn(input: SaveChatTurnInput): Promise<void>;
-  listProblems(userId: string): Promise<ProblemHistoryListItem[]>;
+  /** 진단 요약 조회만은 예외로 실패해도 throw하지 않고 `diagnosis`·`wrongNoteAvailable` 키를 모두 뺀다(빈 오답노트로 오인 방지). */
+  listProblems(userId: string): Promise<ProblemHistoryList>;
   getProblemDetail(userId: string, problemId: string): Promise<ProblemHistoryDetail | null>;
   /**
    * 마이페이지 개선 3번(체크박스 일괄 삭제). `user_id`가 일치하는 행만 삭제하고(타인 소유 문제는
@@ -223,6 +257,24 @@ interface ResumeSolutionRow extends SolutionFiguresRow {
   verified: unknown;
 }
 
+interface DiagnosisSummaryRow {
+  problem_id: string;
+  stall_line: unknown;
+  reached_answer_with_notes: unknown;
+  is_low_confidence: unknown;
+}
+
+interface DiagnosisRow {
+  work_lines: unknown;
+  last_valid_line: unknown;
+  stall_line: unknown;
+  error_type_label: unknown;
+  error_detail: unknown;
+  related_concepts: unknown;
+  reached_answer_with_notes: unknown;
+  is_low_confidence: unknown;
+}
+
 interface ChatMessageRow {
   role: string;
   content: string;
@@ -267,6 +319,10 @@ export interface ProblemRepositoryOptions {
   figuresPersistEnabled?: boolean;
   /** 이어풀기 저장 플래그. 기본 false. 운영 인스턴스는 `env.resumePersistEnabled`. */
   resumePersistEnabled?: boolean;
+  /** 진단 저장 플래그. 기본 false. 운영 인스턴스는 `env.diagnosisPersistEnabled`. */
+  diagnosisPersistEnabled?: boolean;
+  /** 전체 플래그가 off여도 진단을 조회할 수 있는 계정. 기본 없음. 운영 인스턴스는 `env.diagnosisPersistUserIds`. */
+  diagnosisPersistUserIds?: readonly string[];
   redetectAfterMs?: number;
   now?: () => number;
   newRunId?: () => string;
@@ -399,6 +455,28 @@ function workContextColumns(workContext: ResumeWorkContext | null | undefined): 
   };
 }
 
+/** 저장된 진단 행을 응답 모양으로 바꾼다. 엄격 검사에 실패하면(손상) null — 상세 전체를 실패시키지 않는다. */
+function toSavedDiagnosis(row: DiagnosisRow): SavedDiagnosis | null {
+  const parsed = savedDiagnosisSchema.safeParse({
+    lines: row.work_lines,
+    lastValidLine: row.last_valid_line,
+    stallLine: row.stall_line,
+    errorTypeLabel: row.error_type_label,
+    errorDetail: row.error_detail,
+    relatedConcepts: row.related_concepts,
+    reachedAnswerWithNotes: row.reached_answer_with_notes,
+    isLowConfidence: row.is_low_confidence,
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+/** 진단 조회·저장 실패 로그 — 학생 풀이·진단 내용이 섞일 수 있는 오류 문구 대신 코드(없으면 오류 이름)만 남긴다. */
+function logDiagnosisError(operation: string, error: unknown): void {
+  console.error(`[problemRepository] ${operation} 실패`, {
+    code: errorCodeOf(error) ?? (error instanceof Error ? error.name : typeof error),
+  });
+}
+
 /** resume upsert·도형 update 오류 로그 — Postgres 오류 문구·details에는 행 내용(학생 풀이 줄)이 들어갈 수 있어 코드만 남긴다. */
 function logResumeWriteError(operation: string, error: unknown): void {
   if (error) console.error(`[problemRepository] ${operation} 실패`, { code: errorCodeOf(error) });
@@ -407,6 +485,9 @@ function logResumeWriteError(operation: string, error: unknown): void {
 const SOLUTION_DETAIL_COLUMNS = "concept_md, solution_md, answer_md, concept_tags, ai_provider, ai_model";
 const FIGURE_COLUMNS = "figures, step_figure_refs, figures_schema_version";
 const RESUME_DETAIL_COLUMNS = "mode, method_name, solution_md, answer_md, verified, work_lines, last_valid_line, stall_line";
+const DIAGNOSIS_SUMMARY_COLUMNS = "problem_id, stall_line, reached_answer_with_notes, is_low_confidence";
+const DIAGNOSIS_DETAIL_COLUMNS =
+  "work_lines, last_valid_line, stall_line, error_type_label, error_detail, related_concepts, reached_answer_with_notes, is_low_confidence";
 
 /** 도형 컬럼을 비우는 값(재풀이·재실행 시 이전 도형 제거). */
 function clearedFigureColumns(runId: string) {
@@ -437,6 +518,72 @@ export function createProblemRepository(
     now,
     redetectAfterMs,
   );
+  const diagnosisGate = createDiagnosisPersistGate(
+    options.diagnosisPersistEnabled === true,
+    options.diagnosisPersistUserIds ?? [],
+  );
+  const diagnosesTable = createAvailabilityProbe(
+    "diagnoses 테이블",
+    diagnosisGate.anyEnabled,
+    () => client.from("diagnoses").select(`id, ${DIAGNOSIS_DETAIL_COLUMNS}`).limit(0),
+    now,
+    redetectAfterMs,
+  );
+
+  function handleDiagnosisError(operation: string, error: unknown): void {
+    if (isMissingTableError(error) || isMissingColumnError(error)) diagnosesTable.markUnavailable(error);
+    logDiagnosisError(operation, error);
+  }
+
+  /** 목록용 진단 요약(문제 id → 요약, 손상 행은 제외). 이 계정에 꺼져 있거나 진단을 쓸 수 없거나 조회에 실패하면 null. */
+  async function readDiagnosisSummaries(userId: string, problemIds: string[]): Promise<Map<string, DiagnosisSummary> | null> {
+    if (!diagnosisGate.isEnabledFor(userId)) return null;
+    if (!(await diagnosesTable.check())) return null;
+    const summaries = new Map<string, DiagnosisSummary>();
+    if (problemIds.length === 0) return summaries;
+    try {
+      const { data, error } = (await client
+        .from("diagnoses")
+        .select(DIAGNOSIS_SUMMARY_COLUMNS)
+        .in("problem_id", problemIds)) as { data: DiagnosisSummaryRow[] | null; error: unknown };
+      if (error) {
+        handleDiagnosisError("listProblems.diagnoses", error);
+        return null;
+      }
+      for (const row of data ?? []) {
+        const parsed = problemHistoryListItemSchema.shape.diagnosis.safeParse({
+          stallLine: row.stall_line,
+          reachedAnswerWithNotes: row.reached_answer_with_notes,
+          isLowConfidence: row.is_low_confidence,
+        });
+        if (parsed.success && parsed.data) summaries.set(row.problem_id, parsed.data);
+      }
+      return summaries;
+    } catch (error) {
+      logDiagnosisError("listProblems.diagnoses", error);
+      return null;
+    }
+  }
+
+  /** 소유 확인이 끝난 문제에만 부른다. */
+  async function readDiagnosisDetail(problemId: string): Promise<SavedDiagnosis | null> {
+    if (!(await diagnosesTable.check())) return null;
+    try {
+      const { data, error } = (await client
+        .from("diagnoses")
+        .select(DIAGNOSIS_DETAIL_COLUMNS)
+        .eq("problem_id", problemId)
+        .maybeSingle()) as { data: DiagnosisRow | null; error: unknown };
+      if (error) {
+        handleDiagnosisError("getProblemDetail.diagnosis", error);
+        return null;
+      }
+      return data ? toSavedDiagnosis(data) : null;
+    } catch (error) {
+      logDiagnosisError("getProblemDetail.diagnosis", error);
+      return null;
+    }
+  }
 
   /** 텍스트 upsert에 성공한 실행의 run id(실행 결과 객체 → run id). 같은 객체로만 도형을 쓸 수 있다. */
   const runIds = new WeakMap<object, string>();
@@ -609,6 +756,41 @@ export function createProblemRepository(
       );
     },
 
+    async saveDiagnosis({ problemId, diagnosis, aiProvider, aiModel }) {
+      try {
+        if (!(await diagnosesTable.check())) return;
+        const parsed = savedDiagnosisSchema.safeParse(diagnosis);
+        if (!parsed.success) {
+          console.error(
+            "[problemRepository] saveDiagnosis 검사 실패 — 저장하지 않음",
+            parsed.error.issues.slice(0, 3).map((issue) => ({ code: issue.code, path: issue.path.join(".") })),
+          );
+          return;
+        }
+        const value = parsed.data;
+        const { error } = await client.from("diagnoses").upsert(
+          {
+            problem_id: problemId,
+            work_lines: value.lines,
+            last_valid_line: value.lastValidLine,
+            stall_line: value.stallLine,
+            error_type_label: value.errorTypeLabel,
+            error_detail: value.errorDetail,
+            related_concepts: value.relatedConcepts,
+            reached_answer_with_notes: value.reachedAnswerWithNotes,
+            is_low_confidence: value.isLowConfidence,
+            ai_provider: aiProvider,
+            ai_model: aiModel,
+            updated_at: new Date(now()).toISOString(),
+          },
+          { onConflict: "problem_id" },
+        );
+        if (error) handleDiagnosisError("saveDiagnosis", error);
+      } catch (error) {
+        logDiagnosisError("saveDiagnosis", error);
+      }
+    },
+
     figureColumnsAvailable: () => figureColumns.check(),
     resumeTableAvailable: () => resumeTable.check(),
 
@@ -639,7 +821,7 @@ export function createProblemRepository(
 
       const problems = problemsResult.data ?? [];
       if (problems.length === 0) {
-        return [];
+        return (await readDiagnosisSummaries(userId, [])) ? { items: [], wrongNoteAvailable: true } : { items: [] };
       }
 
       const solutionsResult = (await client
@@ -655,13 +837,19 @@ export function createProblemRepository(
         (solutionsResult.data ?? []).map((row) => [row.problem_id, row.concept_tags ?? []]),
       );
 
-      return problems.map((row) => ({
-        problemId: row.id,
-        recognizedText: row.recognized_text,
-        // 아직 풀이가 끝나지 않았거나 저장에 실패한 문제는 태그가 없다 — 에러가 아니라 빈 배열이다.
-        conceptTags: tagsByProblemId.get(row.id) ?? [],
-        createdAt: row.created_at,
-      }));
+      const summaries = await readDiagnosisSummaries(userId, problems.map((row) => row.id));
+      const items = problems.map((row) => {
+        const diagnosis = summaries?.get(row.id);
+        return {
+          problemId: row.id,
+          recognizedText: row.recognized_text,
+          // 아직 풀이가 끝나지 않았거나 저장에 실패한 문제는 태그가 없다 — 에러가 아니라 빈 배열이다.
+          conceptTags: tagsByProblemId.get(row.id) ?? [],
+          createdAt: row.created_at,
+          ...(diagnosis ? { diagnosis } : {}),
+        };
+      });
+      return summaries ? { items, wrongNoteAvailable: true } : { items };
     },
 
     async getProblemDetail(userId, problemId) {
@@ -708,6 +896,7 @@ export function createProblemRepository(
       const solution = solutionResult.data;
       // 이어풀기 결과는 별도 쿼리(best-effort) — 실패해도 상세 전체를 500으로 만들지 않고 키만 뺀다.
       const resumeSolution = (await resumeTable.check()) ? await readResumeDetail(problemId) : null;
+      const diagnosis = diagnosisGate.isEnabledFor(userId) ? await readDiagnosisDetail(problemId) : null;
 
       return {
         problemId: problem.id,
@@ -731,6 +920,7 @@ export function createProblemRepository(
           createdAt: row.created_at,
         })),
         ...(resumeSolution ? { resumeSolution } : {}),
+        ...(diagnosis ? { diagnosis } : {}),
       };
     },
 
@@ -763,6 +953,8 @@ function getDefaultRepository(): ProblemRepository | undefined {
       defaultRepository = createProblemRepository(getSupabaseServerClient(), {
         figuresPersistEnabled: env.figuresPersistEnabled,
         resumePersistEnabled: env.resumePersistEnabled,
+        diagnosisPersistEnabled: env.diagnosisPersistEnabled,
+        diagnosisPersistUserIds: env.diagnosisPersistUserIds,
       });
     } catch (error) {
       console.error("[problemRepository] Supabase 클라이언트 초기화 실패", error);
@@ -786,6 +978,9 @@ export const problemRepository: ProblemRepository = {
   },
   async saveResumeFigures(input) {
     await getDefaultRepository()?.saveResumeFigures(input);
+  },
+  async saveDiagnosis(input) {
+    await getDefaultRepository()?.saveDiagnosis(input);
   },
   async figureColumnsAvailable() {
     return (await getDefaultRepository()?.figureColumnsAvailable()) ?? false;

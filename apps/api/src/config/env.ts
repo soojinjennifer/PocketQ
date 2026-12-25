@@ -85,6 +85,16 @@ export const env = {
    */
   resumePersistEnabled: process.env["RESUME_PERSIST_ENABLED"] === "true",
   /**
+   * 성공한 진단을 `diagnoses`에 저장하고 이력 목록·상세에 돌려주는 플래그(오답노트, PRD MYPAGE-7·8). 정확히 "true"일 때만 on.
+   * on이어도 `20270210000000_diagnoses.sql`의 테이블을 탐지하지 못하면 저장·조회하지 않는다. off면 추가 쿼리·응답 키 0.
+   */
+  diagnosisPersistEnabled: process.env["DIAGNOSIS_PERSIST_ENABLED"] === "true",
+  /**
+   * 전체 스위치가 꺼져 있어도 오답노트를 먼저 켜 둘 계정(Supabase user id, 쉼표 구분). 이 계정의 진단만 저장·조회하고 다른 회원은 off와 같다.
+   * 비우면 아무에게도 켜지지 않는다. 비밀 값은 아니지만 저장소에 쓰지 않는다.
+   */
+  diagnosisPersistUserIds: readIdList(process.env["DIAGNOSIS_PERSIST_USER_IDS"]),
+  /**
    * 결제·구독 Phase 2(구독 신청·첫 결제) 서버 스위치. 정확히 "true"일 때만 켠다(기본 닫힘, Q-O1).
    * 켜도 토스 키·암호화 키·웹 origin이 유효하고 DB `billing_settings.checkout_opens_at` 등이 채워져야 열린다
    * (`modules/billing/checkoutAvailability.ts`). 닫혀 있으면 토스 클라이언트를 만들지도 부르지도 않는다.

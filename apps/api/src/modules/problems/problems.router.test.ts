@@ -77,14 +77,16 @@ describe("GET /api/problems", () => {
   });
 
   it("로그인 사용자의 풀이 이력 목록을 200으로 응답한다", async () => {
-    listProblemsMock.mockResolvedValue([
-      {
-        problemId: "problem-1",
-        recognizedText: "2x + 1 = 5",
-        conceptTags: ["일차방정식"],
-        createdAt: "2026-08-16T00:00:00.000Z",
-      },
-    ]);
+    listProblemsMock.mockResolvedValue({
+      items: [
+        {
+          problemId: "problem-1",
+          recognizedText: "2x + 1 = 5",
+          conceptTags: ["일차방정식"],
+          createdAt: "2026-08-16T00:00:00.000Z",
+        },
+      ],
+    });
 
     const res = await request(createTestApp()).get("/api/problems").set(AUTH_HEADER);
 

@@ -32,8 +32,8 @@ async function handleListProblems(req: Request, res: Response, next: NextFunctio
   }
 
   try {
-    const items = await problemRepository.listProblems(userId);
-    res.status(200).json(problemHistoryListResponseSchema.parse({ items }));
+    const list = await problemRepository.listProblems(userId);
+    res.status(200).json(problemHistoryListResponseSchema.parse(list));
   } catch (error) {
     next(historyQueryFailed("listProblems", error));
   }

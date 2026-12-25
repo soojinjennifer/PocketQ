@@ -81,7 +81,8 @@ describe("env.figuresEnabled (도형 시각화 기능 플래그, 기본 off)", (
 describe.each([
   ["FIGURES_PERSIST_ENABLED", "figuresPersistEnabled"],
   ["RESUME_PERSIST_ENABLED", "resumePersistEnabled"],
-] as const)("env.%s (Stage 5 영속 플래그, 기본 off)", (name, key) => {
+  ["DIAGNOSIS_PERSIST_ENABLED", "diagnosisPersistEnabled"],
+] as const)("env.%s (영속 플래그, 기본 off)", (name, key) => {
   const original = process.env[name];
 
   beforeEach(() => {
@@ -209,5 +210,36 @@ describe("결제 Phase 2 env", () => {
     process.env["TRUST_PROXY_HOPS"] = value;
     const { env } = await import("./env");
     expect(env.trustProxyHops).toBe(expected);
+  });
+});
+
+describe("env.diagnosisPersistUserIds (오답노트를 먼저 켜 둘 계정)", () => {
+  const name = "DIAGNOSIS_PERSIST_USER_IDS";
+  const original = process.env[name];
+
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env[name];
+    } else {
+      process.env[name] = original;
+    }
+    vi.resetModules();
+  });
+
+  it("없거나 비어 있으면 빈 목록, 쉼표로 나누고 공백·빈 항목을 버린다", async () => {
+    delete process.env[name];
+    expect((await import("./env")).env.diagnosisPersistUserIds).toEqual([]);
+    vi.resetModules();
+    process.env[name] = " , ";
+    expect((await import("./env")).env.diagnosisPersistUserIds).toEqual([]);
+    vi.resetModules();
+    process.env[name] = " id-a , id-b,";
+    const { env } = await import("./env");
+    expect(env.diagnosisPersistUserIds).toEqual(["id-a", "id-b"]);
+    expect(env.diagnosisPersistEnabled).toBe(process.env["DIAGNOSIS_PERSIST_ENABLED"] === "true");
   });
 });

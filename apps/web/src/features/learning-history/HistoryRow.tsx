@@ -1,5 +1,7 @@
+import type { DiagnosisSummary } from "shared-types";
 import { Badge } from "../../shared/ui/badge/Badge";
 import { Checkbox } from "../../shared/ui/checkbox/Checkbox";
+import { DiagnosisStatusBadge } from "./DiagnosisStatusBadge";
 import { formatHistoryDate } from "./formatHistoryDate";
 
 interface HistoryRowProps {
@@ -16,6 +18,8 @@ interface HistoryRowProps {
    *  이 컴포넌트는 API/네비게이션을 직접 다루지 않고 `problemId`만 그대로 상위(`MyPage`)에 넘긴다
    *  (`onToggleSelect`와 동일한 "페이지가 provider/navigate를 소유" 관례). */
   onRetry: (problemId: string) => void;
+  /** 오답노트가 켜졌을 때만 넘긴다(MYPAGE-7). 메타 줄 맨 앞에 진단 상태 배지를 보이고, 폭이 모자라면 개념 태그만 말줄임한다. */
+  diagnosis?: DiagnosisSummary;
 }
 
 /**
@@ -78,6 +82,7 @@ export function HistoryRow({
   isSelected,
   onToggleSelect,
   onRetry,
+  diagnosis,
 }: HistoryRowProps) {
   const primaryTag = conceptTags[0];
   const formattedDate = formatHistoryDate(createdAt);
@@ -107,14 +112,21 @@ export function HistoryRow({
           <span className="text-label-primary overflow-hidden text-[15px] font-[590] text-ellipsis whitespace-nowrap">
             {recognizedText}
           </span>
-          <span className="flex items-center gap-[8px]">
+          <span className={diagnosis ? "flex min-w-0 items-center gap-[8px] overflow-hidden" : "flex items-center gap-[8px]"}>
+            {diagnosis ? <DiagnosisStatusBadge diagnosis={diagnosis} /> : null}
             {primaryTag ? (
-              <Badge variant="tint-blue-flat" size="tag-sm">
-                {primaryTag}
+              <Badge variant="tint-blue-flat" size="tag-sm" className={diagnosis ? "min-w-0" : undefined}>
+                {diagnosis ? <span className="truncate">{primaryTag}</span> : primaryTag}
               </Badge>
             ) : null}
             {formattedDate ? (
-              <span className="text-label-secondary text-[12px]">{formattedDate}</span>
+              <span
+                className={
+                  diagnosis ? "text-label-secondary shrink-0 text-[12px] whitespace-nowrap" : "text-label-secondary text-[12px]"
+                }
+              >
+                {formattedDate}
+              </span>
             ) : null}
           </span>
         </span>

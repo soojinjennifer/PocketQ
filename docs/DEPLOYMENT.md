@@ -58,6 +58,8 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 | `FIGURES_ENABLED` | **설정하지 않음(= off)** | 도형 시각화(PRD §4.12 FIG) 서버 플래그. 정확히 `true`일 때만 켜진다. 켜면 풀이·이어풀기 프롬프트가 `**N단계**` 표지를 요청하고, `done` 뒤 도형 생성 호출(OpenAI 추가 호출·비용)과 `event: figures`가 생긴다. **웹 `VITE_FIGURES_ENABLED`보다 먼저 켜지 않는다**(아래 "도형 시각화 플래그 조합", D-9). 끄려면 변수를 지우거나 `true` 외 값으로 바꾸고 서버만 재시작하면 기존 흐름과 바이트 단위로 같아진다. `render.yaml`에는 넣지 않았다(D-8) |
 | `FIGURES_PERSIST_ENABLED` | **설정하지 않음(= off)** | Stage 5 도형 저장. 정확히 `true`일 때만 on. `supabase/migrations/20261025000000_solution_figures.sql` 적용 **후** 켠다(적용 전에 켜도 컬럼 탐지 실패로 텍스트만 저장 — 안전). 적용 직후 서버 재시작 권장. **한번 켜면 끄지 않는 것을 권장**: 꺼진 동안 재풀이된 행에 이전 도형이 남아 다시 켰을 때 새 텍스트와 함께 보일 수 있다(오케스트레이터 결정, `docs/FIGURE_SPEC.md` §10) |
 | `RESUME_PERSIST_ENABLED` | **설정하지 않음(= off)** | Stage 5 이어풀기 결과 저장·마이페이지 재조회. 정확히 `true`일 때만 on. `20261025000100_resume_solutions.sql` 적용 후 켠다. CAS 검증 통과 결과만 저장. 위와 같은 이유로 켠 뒤에는 유지 권장 |
+| `DIAGNOSIS_PERSIST_ENABLED` | **설정하지 않음(= off)** | 오답노트용 진단 저장·재조회(PRD MYPAGE-7·8). 정확히 `true`일 때만 on. 켜는 조건과 순서는 아래 "오답노트 적용". `render.yaml`에는 넣지 않았다 |
+| `DIAGNOSIS_PERSIST_USER_IDS` | 비움, 먼저 켤 때만 오너 계정 user id | 전체 스위치가 꺼져 있어도 이 계정(쉼표 구분 Supabase user id)에만 오답노트를 켠다. 다른 회원의 진단은 저장하지 않는다. 값은 저장소·채팅에 쓰지 않는다 |
 | `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS` | `30` / `60000` | render.yaml 기본값 그대로 두면 됨(분당 버스트 방지용. 하루 횟수 소프트 캡은 Q16(2026-11-29)로 제거) |
 | `BILLING_CHECKOUT_ENABLED` | **설정하지 않음(= 결제 닫힘)** | 결제 Phase 2 서버 스위치. 정확히 `true`일 때만 켠다. 켜도 아래 키·DB 설정이 모두 유효해야 열린다(아래 "결제·구독 Phase 2 적용") |
 | `TOSS_SECRET_KEY` / `TOSS_CLIENT_KEY` | 토스페이먼츠 **API 개별 연동 키**(`test_sk_`/`test_ck_`) | 결제위젯 키(`gsk`/`gck`)가 아니다. 시크릿 키는 이 대시보드에만 넣는다(저장소·채팅·로그 금지) |
@@ -107,6 +109,27 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 - 켜는 순서: **마이그레이션 2종 적용(오너) → `FIGURES_PERSIST_ENABLED`·`RESUME_PERSIST_ENABLED` on(서버 재시작) → 웹 `VITE_FIGURES_ENABLED=true` 재빌드·배포 → 서버 `FIGURES_ENABLED=true`(재시작)**.
 - 끄는 순서: 서버 `FIGURES_ENABLED` → 웹 → (PERSIST는 유지 권장, 유지해도 무해).
 - 마이그레이션 롤백은 오너 판단(각 파일 끝 주석). 롤백 전에 해당 PERSIST 플래그를 먼저 끈다.
+
+#### 오답노트 적용 (`DIAGNOSIS_PERSIST_ENABLED`)
+
+진행 상태(2026-12-23): 1(병합·웹 배포)과 2(SQL, 오너 승인으로 PocketQ 운영 DB에 적용하고 컬럼·제약·RLS 확인), 3(API 배포, 오너가 완료했다고 알림)은 완료, 4는 저장 시작일 팝업 게시가 남았다. 플래그는 꺼져 있다. 2026-12-22 오너 일정 변경으로 12/30 유료 전환보다 먼저 배포한다(PRD §4.10). 코드 배포(1~3)는 플래그가 꺼진 채로 할 수 있고, 저장을 켜는 것(5)은 처리방침(4)이 정해진 뒤에 한다.
+
+| 플래그 | `diagnoses` 테이블 | 결과 |
+|---|---|---|
+| off | 무관 | 서버 응답·쿼리는 기존과 같음(진단 쿼리 0), 오답노트 버튼 숨김. 단, 플래그와 무관하게 배포만으로 바뀌는 화면이 있다: 삭제 확인 창(경고 아이콘, 취소·삭제 순서, 첫 초점 취소, 닫은 뒤 초점 복귀), "풀이 내역 지우기" 터치 영역, 마지막 문제를 지운 개념 필터의 "전체" 복귀, 문제 풀기 화면의 진단 문구(신뢰도 낮음·첫 줄에서 막힘)와 신뢰도 낮을 때 줄별 배지 숨김 |
+| on | 없음 | 저장·조회하지 않음, 버튼 숨김(5분마다 재탐지) |
+| on | 있음 | 진단 저장, 목록·상세에 진단 표시, 오답노트 버튼 보임 |
+
+1. **코드 병합·웹 배포:** `main`에 병합하면 `pocketq-web`이 자동 배포된다(대시보드에서 Auto-Deploy를 켠 경우). 위 표의 off 행에 적은 화면 변경이 바로 적용된다.
+2. **SQL 적용(오너):** Supabase SQL Editor에서 `supabase/migrations/20270210000000_diagnoses.sql`을 실행한다. 새 테이블만 만들며 기존 테이블은 바꾸지 않는다.
+3. **API 배포(오너):** `pocketq-api`를 수동 배포한다. 플래그는 아직 넣지 않는다. `main`에서 아직 배포하지 않은 다른 API 변경도 함께 나가므로, 배포 전에 Render Events의 마지막 배포 커밋과 비교한다.
+4. **개인정보 처리방침(게시 완료, 7일 고지):** 진단 결과 저장을 추가한 처리방침 v1.1을 2026-12-23 08:32(KST)에 운영 웹에 게시했다. 고지 기간은 오너 결정으로 7일이고 저장 시작일은 **2026-12-30**이다. 시작일은 개정 안내 팝업(`legalNotices.ts` `version: 3`)으로 알린다. 이 팝업이 운영에 게시된 것을 확인하기 전에는 5를 하지 않는다.
+   - **오너 계정만 먼저 켜기(2026-12-24 오너 결정, 12/30 전 안정화용):** `pocketq-api`에 `DIAGNOSIS_PERSIST_USER_IDS=<오너 user id>`를 넣고 배포한다. user id는 Supabase Dashboard → Authentication → Users에서 복사한다. 본인 계정만 넣고 다른 회원은 넣지 않는다(저장 시작일 12/30을 알렸으므로). 확인은 6과 같다. 12/30에 5를 켠 뒤에는 이 변수를 지운다.
+5. **플래그 on(2026-12-30 09:00 이후, 오너):** `pocketq-api`에 `DIAGNOSIS_PERSIST_ENABLED=true`를 넣고 재시작한다.
+6. **확인:** 테스트 계정으로 "봐 주세요"를 실행한 뒤 `diagnoses`에 1행이 생기는지, 마이페이지에 오답노트 버튼과 그 문제가 보이는지 본다. 같은 문제를 다시 진단해도 1행이어야 한다. 서버 로그에 `diagnoses 테이블 사용 불가`나 `saveDiagnosis`가 없어야 한다.
+
+- 끄기: 변수를 지우고 재시작한다. 저장된 행은 남고, 꺼진 동안의 진단은 저장되지 않는다(나중에 복구할 수 없다).
+- 롤백은 플래그를 먼저 끈 뒤 SQL 파일 끝 주석을 따른다(저장된 진단이 사라진다).
 
 #### 도형 시각화 플래그 조합 (Stage 4 D-9)
 
@@ -219,7 +242,7 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
 4. **API 배포**(`pocketq-api`): 서버가 기동 시 `billing_settings`·`profiles`·`subscriptions`를 읽기 시작한다. 새 환경변수 없음.
 5. **웹 배포**(`pocketq-web`): 마이페이지에 무료 운영·체험 안내 배너가 보인다.
 
-**유료 전환(12/29 최종 점검 때)**: SQL Editor에서 `update billing_settings set paid_mode_enabled = true;`. 서버가 60초 캐시하므로 **늦어도 60초 뒤** 반영된다(재시작 불필요). 긴급히 되돌릴 때도 `false`로 바꾸면 60초 안에 모두 허용된다.
+**유료 전환(판매 시작일은 미정, 목표 12/30)**: 판매 시작일이 정해지면 SQL Editor에서 **두 값을 한 번에** 바꾼다: `update billing_settings set open_promo_end_at = '<판매 시작 시각>+09', paid_mode_enabled = true;`. 스위치만 켜면 `open_promo_end_at`(현재 12/30 0시)이 지난 뒤에는 체험이 끝난 회원의 무료 이용이 바로 끝난다. 두 값을 바꾸면 마이페이지에 "오픈 기념 무료 이용 중 · M월 D일까지"가 다시 보인다. 서버가 60초 캐시하므로 **늦어도 60초 뒤** 반영된다(재시작 불필요). 긴급히 되돌릴 때도 `false`로 바꾸면 60초 안에 모두 허용된다.
 
 **장애 시 동작**: 판정용 조회가 일시적으로 실패하면 AI 요청을 **허용**하고 서버 로그(`[requireEntitlement]`, `[billingRepository]`)만 남긴다(오너 결정 O2).
 
@@ -254,7 +277,9 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
 4. 토스 테스트 환경: 카드 등록창의 본인인증 번호는 `000000`, 카드 번호는 앞 6자리(BIN)만 유효하면 등록된다. 오류 재현은 API 요청 헤더 `TossPayments-Test-Code: <오류 코드>`(서버 코드에는 이 헤더를 넣지 않았다 — 필요하면 별도 작업).
    출처: https://docs.tosspayments.com/guides/v2/billing/integration , https://docs.tosspayments.com/reference/using-api/authorization
 
-### 결제 열기 (12/29 최종 점검 때, 오너)
+### 결제 열기 (판매 시작일 직전, 오너)
+
+> 2026-12-23 운영 DB 확인: `checkout_opens_at`은 이미 지난 2026-12-08이고 `paid_terms_version`·`refund_policy_version`은 테스트 값(`test-local`)이다. 결제를 열기 전에 아래 4단계 값으로 모두 바꾼다.
 
 1. 약관 v1.2·개정 처리방침이 시행됐는지 확인(L1 §7.3 — 시행 전에는 결제·보호자 정보를 수집하지 않는다).
 2. **`TRUST_PROXY_HOPS` 확인·설정(필수)**. 미설정이면 동의 증빙 IP가 프록시 IP로 남고 보호자 링크 IP 제한이 전원 공용이 된다(위 환경변수 표).
@@ -271,7 +296,7 @@ Authentication → URL Configuration을 아래처럼 설정합니다.
      refund_policy_version = '<환불 정책 버전>',
      refund_notice        = '<결제 화면·보호자 화면에 보일 환불 기준 요약>',
      refund_policy_url    = '<환불 정책 전문 URL 또는 null>',
-     checkout_opens_at    = '2026-12-29 00:00+09';   -- 이 시각부터 열린다
+     checkout_opens_at    = '<판매 시작 시각>+09';   -- 이 시각부터 열린다
    ```
    서버가 60초 캐시하므로 **늦어도 60초 뒤** 반영된다. `GET /api/billing/status`의 `checkoutAvailable`이 true가 되는지 확인.
 5. **긴급 닫기**: `update billing_settings set checkout_opens_at = null;`(60초 안에 닫힘) 또는 `BILLING_CHECKOUT_ENABLED`를 지우고 재배포. 닫혀도 이미 결제한 구독의 이용 권한은 그대로다(판정은 1단계 `getEntitlement`).

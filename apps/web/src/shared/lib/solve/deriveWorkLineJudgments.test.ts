@@ -76,6 +76,15 @@ describe("deriveWorkLineJudgments", () => {
     ]);
   });
 
+  it("신뢰도가 낮으면 어느 줄도 확인·막힌 지점으로 단정하지 않는다(DIAG-5)", () => {
+    const result = deriveWorkLineJudgments(
+      createWorkLines(2),
+      createDiagnosis({ lastValidLine: 1, stallLine: 2, isLowConfidence: true }),
+    );
+
+    expect(result.map((line) => line.isValid)).toEqual([null, null]);
+  });
+
   it("빈 workLines 배열이면 빈 배열을 반환한다", () => {
     expect(deriveWorkLineJudgments([], createDiagnosis())).toEqual([]);
   });

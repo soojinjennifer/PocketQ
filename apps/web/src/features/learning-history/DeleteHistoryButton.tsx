@@ -1,3 +1,5 @@
+import { COMPACT_TOUCH_AREA } from "../../shared/ui/touch-target/compactTouchArea";
+
 interface DeleteHistoryButtonProps {
   /** 선택된 항목이 하나도 없으면 `true` — 언마운트되지 않고 항상 렌더링된 채 비활성화만 된다. */
   disabled: boolean;
@@ -32,7 +34,7 @@ export function DeleteHistoryButton({ disabled, onClick }: DeleteHistoryButtonPr
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className={`focus-visible:ring-brand inline-flex h-[28px] shrink-0 items-center justify-center rounded-full px-[16px] text-[15px] font-[590] outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed ${
+      className={`focus-visible:ring-brand inline-flex h-[28px] shrink-0 items-center justify-center rounded-full px-[16px] text-[15px] font-[590] outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed ${COMPACT_TOUCH_AREA} ${
         disabled ? "bg-bg-scrim text-label-on-dark" : "bg-accent-steel text-label-on-dark"
       }`}
     >

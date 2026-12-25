@@ -281,9 +281,10 @@ describe("problemRepository", () => {
         },
       });
 
-      const items = await createProblemRepository(client).listProblems("user-1");
+      const list = await createProblemRepository(client).listProblems("user-1");
 
-      expect(items).toEqual([
+      expect(Object.keys(list)).toEqual(["items"]);
+      expect(list.items).toEqual([
         {
           problemId: "problem-2",
           recognizedText: "3x = 9",
@@ -309,7 +310,7 @@ describe("problemRepository", () => {
     it("problems가 비어 있으면 solutions를 조회하지 않는다", async () => {
       const { client, calls } = createFakeQueryClient({ problems: { data: [], error: null } });
 
-      await expect(createProblemRepository(client).listProblems("user-1")).resolves.toEqual([]);
+      await expect(createProblemRepository(client).listProblems("user-1")).resolves.toEqual({ items: [] });
       expect(calls.some((call) => call.table === "solutions")).toBe(false);
     });
 

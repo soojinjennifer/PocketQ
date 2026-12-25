@@ -143,6 +143,14 @@ export const problemHistoryListItemSchema = z.object({
   recognizedText: z.string(),
   conceptTags: z.array(z.string()),
   createdAt: z.string(),
+  /** 저장된 진단이 있을 때만 있다(MYPAGE-7). 진단 저장이 꺼져 있으면 키 자체가 없다. */
+  diagnosis: z
+    .object({
+      stallLine: z.number().int().min(1).nullable(),
+      reachedAnswerWithNotes: z.boolean(),
+      isLowConfidence: z.boolean(),
+    })
+    .optional(),
 });
 export type ProblemHistoryListItemDto = z.infer<typeof problemHistoryListItemSchema>;
 
@@ -150,6 +158,8 @@ export type ProblemHistoryListItemDto = z.infer<typeof problemHistoryListItemSch
  *  최신순 정렬은 서버가 처리하므로 클라이언트는 재정렬하지 않는다. */
 export const problemHistoryListResponseSchema = z.object({
   items: z.array(problemHistoryListItemSchema),
+  /** 오답노트를 쓸 수 있을 때만 `true`(진단 저장 on + 테이블 있음 + 진단 조회 성공). 아니면 키가 없고 화면은 버튼을 숨긴다. */
+  wrongNoteAvailable: z.literal(true).optional(),
 });
 export type ProblemHistoryListResponseDto = z.infer<typeof problemHistoryListResponseSchema>;
 
@@ -199,7 +209,22 @@ export const resumeWorkContextSchema = z
     }
   });
 
+/** 저장된 진단(MYPAGE-8, `shared-types.SavedDiagnosis`) 엄격 검사 — 서버가 저장 전·재조회 때 쓴다. 풀이 줄 규칙은 `resumeWorkContextSchema`와 같다. */
+export const savedDiagnosisSchema = z.intersection(
+  resumeWorkContextSchema,
+  z.object({
+    errorTypeLabel: z.string().nullable(),
+    errorDetail: z.string().nullable(),
+    relatedConcepts: z.array(z.string()),
+    reachedAnswerWithNotes: z.boolean(),
+    isLowConfidence: z.boolean(),
+  }),
+);
+export type SavedDiagnosisDto = z.infer<typeof savedDiagnosisSchema>;
+
 export const problemHistoryDetailSchema = z.object({
+  /** 저장된 진단이 있을 때만 있다(MYPAGE-8). 저장 off·행 없음·검사 실패면 키 자체가 없다. */
+  diagnosis: savedDiagnosisSchema.optional(),
   problemId: z.string(),
   recognizedText: z.string(),
   recognizedLatex: z.string().nullable(),

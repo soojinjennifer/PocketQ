@@ -4,7 +4,7 @@
 
 - 요구사항: `docs/PRD_WHYMATH.md` §4.4(SOLVE), §4.7(RESUME), §4.12(FIG, FIG-11)
 - 도형 데이터 계약: `docs/FIGURE_SPEC.md`(§2 응답 위치, §16 AI 생성)
-- 기능 플래그: 서버 환경변수 `FIGURES_ENABLED`(정확히 `"true"`일 때만 on, 기본 off). Stage 5 영속 플래그 `FIGURES_PERSIST_ENABLED`·`RESUME_PERSIST_ENABLED`(같은 규칙). 4종 조합은 `docs/DEPLOYMENT.md`
+- 기능 플래그: 서버 환경변수 `FIGURES_ENABLED`(정확히 `"true"`일 때만 on, 기본 off). Stage 5 영속 플래그 `FIGURES_PERSIST_ENABLED`·`RESUME_PERSIST_ENABLED`(같은 규칙). 4종 조합은 `docs/DEPLOYMENT.md`. 오답노트 진단 저장 플래그는 `DIAGNOSIS_PERSIST_ENABLED`(같은 규칙). 이 플래그가 off여도 `DIAGNOSIS_PERSIST_USER_IDS`(쉼표 구분 user id)에 든 계정에는 on과 같게 동작한다
 - Stage 5에서 chat·상세 조회의 도형 관련 계약을 이 문서 끝에 더했다(§ Stage 5 추가).
 - **결제·구독(BILL)**: Phase 1(`GET /api/billing/status`, AI 라우트 7개의 402 게이트)과 Phase 2(구독 신청·첫 결제·연령 신고·보호자 동의), Phase 3-1(구독 관리·해지·해지 취소·결제내역·카드 변경·past_due 재결제·`/internal/billing/*`·관리자 환불)은 이 문서 끝 § 결제·구독 Phase 1·Phase 2·Phase 3-1에 적었다. 나머지(토스 웹훅·Apple)는 구현될 때까지 L1 결제 PRD(`docs/prd/L1_BILLING.md` §8)가 기준이다.
 
@@ -110,7 +110,19 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 
 - `solution.figures?`·`solution.stepFigureRefs?` — 도형 저장 on·탐지·서버 재파싱 수용 ≥1일 때만.
 - `resumeSolution?` — 이어풀기 저장 on·탐지·행 있음일 때만(**nullable 아님**, 없으면 키 생략): `{ mode, methodName, solutionMd, answerMd, verified, figures?, stepFigureRefs?, workContext? }`. `workContext = { lines: {lineNo, latex}[], lastValidLine, stallLine | null }`(엄격 검사 통과 시만). resume 조회 실패는 키만 생략(상세 500 아님).
-- 목록 `GET /api/problems`는 바뀌지 않았다.
+- `diagnosis?` — 진단 저장(`DIAGNOSIS_PERSIST_ENABLED`) on·테이블 탐지·엄격 검사를 통과한 행 있음일 때만: `{ lines: {lineNo, latex}[], lastValidLine, stallLine | null, errorTypeLabel | null, errorDetail | null, relatedConcepts: string[], reachedAnswerWithNotes, isLowConfidence }`(`savedDiagnosisSchema`). `solution`이 null이어도 있을 수 있다. 본인 소유를 확인한 뒤에만 읽고, 조회 실패·손상 행이면 키만 생략한다(상세는 200).
+
+### GET `/api/problems` (목록) — 오답노트 필드(PRD MYPAGE-7)
+
+응답(`problemHistoryListResponseSchema`)에 선택 키가 생길 수 있다. 진단 저장이 off면 추가 쿼리 0, 기존 응답과 바이트 동일하다.
+
+- `items[].diagnosis?` — 저장된 진단의 요약 `{ stallLine | null, reachedAnswerWithNotes, isLowConfidence }`. 진단이 없거나 이 세 값이 손상됐으면 그 항목만 키가 없다. 목록은 풀이 줄까지 검사하지 않으므로, 목록에는 있는데 상세에는 `diagnosis`가 없을 수 있다(풀이 줄 손상·상세 조회 실패). 이때 웹은 "진단 기록을 불러오지 못했어요"와 다시 시도를 보인다.
+- `wrongNoteAvailable?: true` — 진단 저장 on + 테이블 있음 + 진단 조회 성공일 때만(진단·이력이 0건이어도 `true`). 키가 없으면 화면은 오답노트 버튼을 숨긴다.
+- 진단 조회만 실패하면 목록은 그대로 200이고 두 키를 모두 뺀다(빈 오답노트로 보이지 않게).
+
+### POST `/api/problems/:problemId/diagnose` 저장(응답은 그대로)
+
+`DIAGNOSIS_PERSIST_ENABLED` on이면 진단 성공 뒤 **응답 → 크레딧 확정 → 저장** 순서로 `diagnoses`에 upsert한다(문제당 최신 1행, 진단에 쓴 줄 포함). 저장 실패·지연은 응답·상태·크레딧에 영향이 없고, 로그에는 오류 코드·필드 경로만 남긴다. 응답이 저장보다 먼저 나가므로 바로 이어진 조회에는 새 진단이 아직 없을 수 있다. 줄이 50개를 넘거나 한 줄이 500자를 넘는 등 `savedDiagnosisSchema`에 맞지 않으면 저장하지 않고 이전 행을 그대로 둔다. 테이블: `docs/DATA_MODEL.md`.
 
 ### POST `/api/problems/:problemId/chat`
 
@@ -162,7 +174,7 @@ data: {"figures":[{"schemaVersion":1,"figureId":"fig-f07", ...}],"stepFigureRefs
 | `freeAccessEndAt` | ISO string \| null | `max(체험 종료, 무료 운영 종료)` |
 | `trialEndsAt` | ISO string \| null | `profiles.trial_ends_at`(행이 없으면 가입 시각으로 계산) |
 | `openPromoEndAt` | ISO string | `billing_settings.open_promo_end_at` |
-| `notice` | `{ kind: "open_promo" \| "trial" \| "expired", message }` \| null | 화면 안내 문구(서버가 KST로 만든다, L1 §4.1). Basic 구독 중·유료 전환 off이고 무료 운영 기간이 지났으면 null |
+| `notice` | `{ kind: "open_promo" \| "trial" \| "expired", message }` \| null | 화면 안내 문구(서버가 KST로 만든다, L1 §4.1). Basic 구독 중·유료 전환 off(`paid_mode_enabled = false`)이면 null |
 | `subscription` | `{ provider: "toss" \| "apple", status, currentPeriodEnd }` \| null | `basic_active`를 만든 구독 |
 | `serverNow` | ISO string | 판정 기준 시각 |
 | `expiredReason` | `"trial_ended" \| "payment_failed" \| "canceled" \| "refunded" \| "ended"`(선택) | V-5. `expired`일 때만 넣는다(그 밖에는 키 없음). `notice.kind`는 사유와 무관하게 `"expired"`이고 `notice.message`가 사유별 문구(위 402 표). 웹은 분기하지 않는다 |
