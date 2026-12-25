@@ -16,6 +16,12 @@ describe("AnswerBox", () => {
     expect(container.querySelector(".katex")).not.toBeNull();
   });
 
+  it("구분자 없는 LaTeX 답도 기호가 아니라 수식으로 보여준다", () => {
+    const { container } = render(<AnswerBox answerMd={"x\\in(-\\infty,\\infty)"} tone="resume" />);
+
+    expect(container.querySelector(".katex-html")?.textContent).toBe("x∈(−∞,∞)");
+  });
+
   it("tone='resume'이면 brand-tint 배경과 radius-18을 적용한다(RESUME-3 최종 답 배너)", () => {
     const { container } = render(<AnswerBox answerMd="x = 2" tone="resume" />);
 
