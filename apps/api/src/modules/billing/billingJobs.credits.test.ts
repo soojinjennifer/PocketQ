@@ -3,12 +3,12 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import type { BillingOpsRepository } from "../../infrastructure/persistence/billingOpsRepository";
-import { createBillingJobs, type JobScope } from "./billingJobs";
+import { createBillingJobs, GUARDIAN_PURGE_LIMIT, type JobScope } from "./billingJobs";
 import type { ExpiryService } from "./expiryService";
 import type { ReconcileService } from "./reconcileService";
 import type { RenewalService } from "./renewalService";
 
-function setup(creditSweep?: { sweep(): Promise<number> }) {
+function setup(creditSweep?: { sweep(): Promise<number> }, guardianPurge?: { purgeUnused(limit: number): Promise<number> }) {
   const order: string[] = [];
   const ops = {
     tryAcquireLease: vi.fn(() => Promise.resolve(true)),
@@ -37,7 +37,7 @@ function setup(creditSweep?: { sweep(): Promise<number> }) {
         },
       }
     : undefined;
-  const jobs = createBillingJobs({ ops, reconcile, expiry, renewal, ...(wrapped ? { creditSweep: wrapped } : {}), holder: () => "h" });
+  const jobs = createBillingJobs({ ops, reconcile, expiry, renewal, ...(wrapped ? { creditSweep: wrapped } : {}), ...(guardianPurge ? { guardianPurge } : {}), holder: () => "h" });
   return { jobs, order };
 }
 
@@ -63,6 +63,18 @@ describe("billingJobs — credit_sweep", () => {
     const result = await jobs.run("all");
     expect(order).toContain("renewals");
     expect(result.creditHoldsReleased).toBeNull();
+    vi.restoreAllMocks();
+  });
+
+  it("보호자 정보 삭제 단계는 scope all에서만 돌고, 실패해도 갱신은 진행한다", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const purgeUnused = vi.fn(() => Promise.reject(new Error("db down")));
+    const { jobs, order } = setup(undefined, { purgeUnused });
+    await jobs.run("reconcile");
+    expect(purgeUnused).not.toHaveBeenCalled();
+    await jobs.run("all");
+    expect(purgeUnused).toHaveBeenCalledWith(GUARDIAN_PURGE_LIMIT);
+    expect(order).toContain("renewals");
     vi.restoreAllMocks();
   });
 

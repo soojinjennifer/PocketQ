@@ -210,3 +210,20 @@ describe("충전 동의(scope credit_packs) 저장소 호환", () => {
     });
   });
 });
+
+describe("purgeUnused", () => {
+  it("삭제·비움 건수를 더해 돌려주고, SQL 적용 전이면 0, 다른 오류는 던진다", async () => {
+    const applied = stubClient([], { data: { deleted: 2, scrubbed: 1 }, error: null });
+    expect(await createGuardianConsentRepository(() => applied.client).purgeUnused(200)).toBe(3);
+    expect(applied.rpc).toHaveBeenCalledWith("billing_guardian_consents_purge", { p_limit: 200 });
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const missing = stubClient([], { data: null, error: { code: "PGRST202", message: "Could not find the function" } });
+    expect(await createGuardianConsentRepository(() => missing.client).purgeUnused(200)).toBe(0);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+
+    const broken = stubClient([], { data: null, error: { code: "57014", message: "timeout" } });
+    await expect(createGuardianConsentRepository(() => broken.client).purgeUnused(200)).rejects.toMatchObject({ code: "57014" });
+  });
+});

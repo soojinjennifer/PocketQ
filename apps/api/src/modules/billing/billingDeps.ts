@@ -390,6 +390,7 @@ export function createBillingPhase2Deps(parts: BillingPhase2Parts): BillingPhase
       tossDaily,
       tossWebhook,
       creditSweep: parts.creditSweep ?? defaultCreditSweep,
+      guardianPurge: guardianRepo,
       ...(creditOps ? { creditOrders: creditOps } : {}),
       clock,
     }),

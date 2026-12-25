@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BillingProvider, GuardianConsentScope, GuardianRelation, SubscriptionStatus } from "shared-types";
 import { getSupabaseServerClient } from "../supabase/client";
 import { isUniqueViolation } from "./billingCheckoutRepository";
+import { isMissingFunctionError } from "./creditRepository";
 
 /**
  * 보호자 동의 저장소(L1_BILLING §4.5, 결제 Phase 2). 토큰은 sha256 해시로만 저장·조회한다. 원문 연락처는 AES-GCM 암호문.
@@ -152,6 +153,11 @@ export interface GuardianConsentRepository {
   /** 발급한 id와 같고 아직 미확인인 pending 행만(CAS, RPC `billing_guardian_identity_mark_verified`). 적용되면 확인 시각. */
   markIdentityVerified(input: { id: string; identityVerificationId: string; method: string }): Promise<Date | null>;
   revoke(revokeHash: string): Promise<GuardianRevokeResult>;
+  /**
+   * 결제로 이어지지 않고 거절·만료된 요청의 보호자 정보를 지운다(처리방침 v1.1 1번 표, RPC `billing_guardian_consents_purge`). 처리한 행 수.
+   * SQL(20270212000000) 적용 전이면 0.
+   */
+  purgeUnused(limit: number): Promise<number>;
   /** 학생 닉네임·이메일(auth.admin.getUserById). 전체 이메일은 서비스가 마스킹해서만 내보낸다. */
   getStudent(userId: string): Promise<StudentInfo | null>;
 }
@@ -314,6 +320,7 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
   // (본인확인 값은 null — 미성년 Basic이 닫혀 있는 기본 상태와 같다). 매번 새 컬럼부터 시도하므로 SQL을 적용하면 재시작 없이 새 컬럼을 쓴다.
   let warnedMissing = false;
   let warnedCreditMissing = false;
+  let warnedPurgeMissing = false;
   async function withColumns<T extends { error: unknown }>(run: (columns: string) => PromiseLike<T>): Promise<T> {
     let result = await run(CONSENT_COLUMNS);
     if (result.error && isMissingCreditColumn(result.error)) {
@@ -533,6 +540,20 @@ export function createGuardianConsentRepository(getClient: () => SupabaseClient)
         currentPeriodEnd: toDate(row["current_period_end"]),
         ...(typeof row["credit_order_paid"] === "boolean" ? { creditOrderPaid: row["credit_order_paid"] } : {}),
       };
+    },
+
+    async purgeUnused(limit) {
+      const response = await getClient().rpc("billing_guardian_consents_purge", { p_limit: limit });
+      if (response.error) {
+        if (!isMissingFunctionError(response.error)) throw response.error;
+        if (!warnedPurgeMissing) {
+          warnedPurgeMissing = true;
+          console.warn("[guardianConsentRepository] billing_guardian_consents_purge가 없어 보호자 정보 삭제를 건너뜁니다(20270212000000_guardian_consent_purge.sql 적용 필요).");
+        }
+        return 0;
+      }
+      const row = asRow(response.data as unknown);
+      return int(row["deleted"]) + int(row["scrubbed"]);
     },
 
     async getStudent(userId) {

@@ -47,6 +47,8 @@ export interface BillingJobsDeps {
   tossWebhook?: { maintain(): Promise<TossWebhookMaintenanceResult> };
   /** 선불 크레딧 C1: 기한 지난 예약(hold) 반환. 만료 단계 뒤(scope all). 없으면 응답에 키도 넣지 않는다. */
   creditSweep?: { sweep(): Promise<number> };
+  /** 결제로 이어지지 않은 보호자 동의 요청의 개인정보 삭제(처리방침 v1.1). 만료 단계 뒤(scope all). */
+  guardianPurge?: { purgeUnused(limit: number): Promise<number> };
   /**
    * 선불 크레딧 C2: 충전 주문 정리(confirming·unknown 조회, pending 30분 만료)·충전 환불 재전송·충전 일일 대조. 토스 일일 대조 뒤·Apple 앞
    * (scope all·reconcile). 일반결제 키가 없으면 넣지 않는다(응답에 키도 없음 — Basic tick 응답 불변).
@@ -57,10 +59,13 @@ export interface BillingJobsDeps {
   clock?: () => Date;
 }
 
+/** tick 1회에 지우는 보호자 동의 요청 수. 남은 것은 다음 tick이 지운다. */
+export const GUARDIAN_PURGE_LIMIT = 200;
+
 /** 충전 주문 단계 예산 상한. */
 export const CREDIT_ORDERS_STEP_BUDGET_MS = 60_000;
 
-export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, tossDaily, tossWebhook, creditSweep, creditOrders, holder = () => randomUUID(), clock = () => new Date() }: BillingJobsDeps): BillingJobs {
+export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, tossDaily, tossWebhook, creditSweep, guardianPurge, creditOrders, holder = () => randomUUID(), clock = () => new Date() }: BillingJobsDeps): BillingJobs {
   async function step<T>(name: string, fn: () => Promise<T>): Promise<T | null> {
     try {
       return await fn();
@@ -102,6 +107,7 @@ export function createBillingJobs({ ops, reconcile, expiry, renewal, apple, toss
         if (scope === "all") expired = await step("expiry", () => expiry.sweep());
         // 선불 크레딧: 기한 지난 예약 반환(토스·Apple과 무관, 실패해도 다음 단계 진행).
         if (creditSweep && scope === "all") creditHoldsReleased = await step("credit_sweep", () => creditSweep.sweep());
+        if (guardianPurge && scope === "all") await step("guardian_purge", () => guardianPurge.purgeUnused(GUARDIAN_PURGE_LIMIT));
         if (scope === "all" || scope === "renewals") {
           renewals = await step("renewals", () => renewal.runDue({ startedAt, budgetMs: TICK_TIME_BUDGET_MS }));
           await step("renewal_overdue", () => renewal.alertOverdue());
