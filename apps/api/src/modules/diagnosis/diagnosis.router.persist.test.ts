@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import express, { type Express } from "express";
 import request from "supertest";
 import { createFakeSupabase, tablesFor, type FakeSupabase } from "../../test-support/fakeSupabase";
+import type { DiagnosisRouteOptions } from "./diagnosis.router";
 
 const getUserMock = vi.fn();
 const holder: { fake: FakeSupabase | null } = { fake: null };
@@ -40,7 +41,7 @@ let log: string[];
 const commit = vi.fn();
 const release = vi.fn();
 
-function app(options?: { diagnosisPersistEnabled?: boolean }, adapter = new FakeLLMAdapter()): Express {
+function app(options?: DiagnosisRouteOptions, adapter = new FakeLLMAdapter()): Express {
   const cas = {
     verifyWorkLines: vi.fn(() => Promise.resolve([])),
     verifyFinalAnswer: vi.fn(() => Promise.resolve({ verified: true })),
@@ -171,6 +172,17 @@ describe("진단 저장", () => {
     await diagnose(target, edited);
     await vi.waitFor(() => expect(fakeDb.rows("diagnoses")[0]?.["work_lines"]).toEqual(edited));
     expect(fakeDb.rows("diagnoses")).toHaveLength(1);
+  });
+
+  it("계정 목록만 켜면 그 계정의 진단만 저장하고 응답은 같다", async () => {
+    const other = await diagnose(app({ diagnosisPersistEnabled: false, diagnosisPersistUserIds: ["user-2"] }));
+    expect(other.status).toBe(200);
+    expect(log).toEqual(["json", "commit"]);
+    expect(fakeDb.rows("diagnoses")).toHaveLength(0);
+
+    const mine = await diagnose(app({ diagnosisPersistEnabled: false, diagnosisPersistUserIds: ["user-1"] }));
+    await vi.waitFor(() => expect(fakeDb.rows("diagnoses")).toHaveLength(1));
+    expect(mine.text).toBe(other.text);
   });
 
   it("기본값(off)이면 저장소 호출 0, 응답은 on과 같은 바이트", async () => {

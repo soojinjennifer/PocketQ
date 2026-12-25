@@ -212,3 +212,34 @@ describe("결제 Phase 2 env", () => {
     expect(env.trustProxyHops).toBe(expected);
   });
 });
+
+describe("env.diagnosisPersistUserIds (오답노트를 먼저 켜 둘 계정)", () => {
+  const name = "DIAGNOSIS_PERSIST_USER_IDS";
+  const original = process.env[name];
+
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env[name];
+    } else {
+      process.env[name] = original;
+    }
+    vi.resetModules();
+  });
+
+  it("없거나 비어 있으면 빈 목록, 쉼표로 나누고 공백·빈 항목을 버린다", async () => {
+    delete process.env[name];
+    expect((await import("./env")).env.diagnosisPersistUserIds).toEqual([]);
+    vi.resetModules();
+    process.env[name] = " , ";
+    expect((await import("./env")).env.diagnosisPersistUserIds).toEqual([]);
+    vi.resetModules();
+    process.env[name] = " id-a , id-b,";
+    const { env } = await import("./env");
+    expect(env.diagnosisPersistUserIds).toEqual(["id-a", "id-b"]);
+    expect(env.diagnosisPersistEnabled).toBe(process.env["DIAGNOSIS_PERSIST_ENABLED"] === "true");
+  });
+});

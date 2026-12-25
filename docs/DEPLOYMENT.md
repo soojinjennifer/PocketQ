@@ -59,6 +59,7 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 | `FIGURES_PERSIST_ENABLED` | **설정하지 않음(= off)** | Stage 5 도형 저장. 정확히 `true`일 때만 on. `supabase/migrations/20261025000000_solution_figures.sql` 적용 **후** 켠다(적용 전에 켜도 컬럼 탐지 실패로 텍스트만 저장 — 안전). 적용 직후 서버 재시작 권장. **한번 켜면 끄지 않는 것을 권장**: 꺼진 동안 재풀이된 행에 이전 도형이 남아 다시 켰을 때 새 텍스트와 함께 보일 수 있다(오케스트레이터 결정, `docs/FIGURE_SPEC.md` §10) |
 | `RESUME_PERSIST_ENABLED` | **설정하지 않음(= off)** | Stage 5 이어풀기 결과 저장·마이페이지 재조회. 정확히 `true`일 때만 on. `20261025000100_resume_solutions.sql` 적용 후 켠다. CAS 검증 통과 결과만 저장. 위와 같은 이유로 켠 뒤에는 유지 권장 |
 | `DIAGNOSIS_PERSIST_ENABLED` | **설정하지 않음(= off)** | 오답노트용 진단 저장·재조회(PRD MYPAGE-7·8). 정확히 `true`일 때만 on. 켜는 조건과 순서는 아래 "오답노트 적용". `render.yaml`에는 넣지 않았다 |
+| `DIAGNOSIS_PERSIST_USER_IDS` | 비움, 먼저 켤 때만 오너 계정 user id | 전체 스위치가 꺼져 있어도 이 계정(쉼표 구분 Supabase user id)에만 오답노트를 켠다. 다른 회원의 진단은 저장하지 않는다. 값은 저장소·채팅에 쓰지 않는다 |
 | `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS` | `30` / `60000` | render.yaml 기본값 그대로 두면 됨(분당 버스트 방지용. 하루 횟수 소프트 캡은 Q16(2026-11-29)로 제거) |
 | `BILLING_CHECKOUT_ENABLED` | **설정하지 않음(= 결제 닫힘)** | 결제 Phase 2 서버 스위치. 정확히 `true`일 때만 켠다. 켜도 아래 키·DB 설정이 모두 유효해야 열린다(아래 "결제·구독 Phase 2 적용") |
 | `TOSS_SECRET_KEY` / `TOSS_CLIENT_KEY` | 토스페이먼츠 **API 개별 연동 키**(`test_sk_`/`test_ck_`) | 결제위젯 키(`gsk`/`gck`)가 아니다. 시크릿 키는 이 대시보드에만 넣는다(저장소·채팅·로그 금지) |
@@ -118,6 +119,7 @@ CAS 엔드포인트(`/verify-work-lines`, `/verify-final-answer`)는 인증이 �
 2. **SQL 적용(오너):** Supabase SQL Editor에서 `supabase/migrations/20270210000000_diagnoses.sql`을 실행한다. 새 테이블만 만들며 기존 테이블은 바꾸지 않는다.
 3. **API 배포(오너):** `pocketq-api`를 수동 배포한다. 플래그는 아직 넣지 않는다. `main`에서 아직 배포하지 않은 다른 API 변경도 함께 나가므로, 배포 전에 Render Events의 마지막 배포 커밋과 비교한다.
 4. **개인정보 처리방침(게시 완료, 7일 고지):** 진단 결과 저장을 추가한 처리방침 v1.1을 2026-12-23 08:32(KST)에 운영 웹에 게시했다. 고지 기간은 오너 결정으로 7일이고 저장 시작일은 **2026-12-30**이다. 시작일은 개정 안내 팝업(`legalNotices.ts` `version: 3`)으로 알린다. 이 팝업이 운영에 게시된 것을 확인하기 전에는 5를 하지 않는다.
+   - **오너 계정만 먼저 켜기(2026-12-24 오너 결정, 12/30 전 안정화용):** `pocketq-api`에 `DIAGNOSIS_PERSIST_USER_IDS=<오너 user id>`를 넣고 배포한다. user id는 Supabase Dashboard → Authentication → Users에서 복사한다. 본인 계정만 넣고 다른 회원은 넣지 않는다(저장 시작일 12/30을 알렸으므로). 확인은 6과 같다. 12/30에 5를 켠 뒤에는 이 변수를 지운다.
 5. **플래그 on(2026-12-30 09:00 이후, 오너):** `pocketq-api`에 `DIAGNOSIS_PERSIST_ENABLED=true`를 넣고 재시작한다.
 6. **확인:** 테스트 계정으로 "봐 주세요"를 실행한 뒤 `diagnoses`에 1행이 생기는지, 마이페이지에 오답노트 버튼과 그 문제가 보이는지 본다. 같은 문제를 다시 진단해도 1행이어야 한다. 서버 로그에 `diagnoses 테이블 사용 불가`나 `saveDiagnosis`가 없어야 한다.
 

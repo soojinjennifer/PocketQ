@@ -14,6 +14,7 @@ import type { CasClient } from "../../infrastructure/cas/casClient";
 import { resolveCasClient } from "../../infrastructure/cas/resolveCasClient";
 import { problemRepository } from "../../infrastructure/persistence/problemRepository";
 import { inMemoryProblemStore } from "../../infrastructure/store/inMemoryProblemStore";
+import { createDiagnosisPersistGate } from "../../shared/lib/diagnosis-persist";
 import { getRequestUser } from "../../shared/lib/request-user";
 import { creditCharging, type ChargeTicket } from "../billing/credits/creditCharging";
 
@@ -21,6 +22,8 @@ import { creditCharging, type ChargeTicket } from "../billing/credits/creditChar
 export interface DiagnosisRouteOptions {
   /** 기본값 `env.diagnosisPersistEnabled`(`DIAGNOSIS_PERSIST_ENABLED === "true"`). off면 저장소 호출 0. */
   diagnosisPersistEnabled?: boolean;
+  /** 기본값 `env.diagnosisPersistUserIds`. 전체 플래그가 off여도 이 계정의 진단은 저장한다. */
+  diagnosisPersistUserIds?: readonly string[];
 }
 
 /**
@@ -70,7 +73,7 @@ function resolveDiagnoseContext(problemId: string, userId: string): ResolvedDiag
   return { problemText: stored.problem.recognizedText, grade: stored.grade };
 }
 
-function createHandleDiagnose(adapter: LLMAdapter, casClient: CasClient, diagnosisPersistEnabled: boolean) {
+function createHandleDiagnose(adapter: LLMAdapter, casClient: CasClient, isPersistEnabledFor: (userId: string) => boolean) {
   return async function handleDiagnose(req: Request, res: Response, next: NextFunction): Promise<void> {
     const { problemId } = req.params as { problemId: string };
     const { workLines: requestWorkLines } = req.body as DiagnoseRequestDto;
@@ -113,7 +116,7 @@ function createHandleDiagnose(adapter: LLMAdapter, casClient: CasClient, diagnos
     }
 
     // 응답 → 크레딧 확정 → 저장 순서. 저장이 느리거나 실패해도 앞의 둘에 영향이 없다.
-    if (diagnosisPersistEnabled && completed) await persistDiagnosis(problemId, completed.workLines, completed.diagnosis);
+    if (completed && isPersistEnabledFor(userId)) await persistDiagnosis(problemId, completed.workLines, completed.diagnosis);
   };
 }
 
@@ -124,9 +127,13 @@ function createHandleDiagnose(adapter: LLMAdapter, casClient: CasClient, diagnos
 export function createDiagnosisRouter(
   adapter: LLMAdapter = resolveAdapter(),
   casClient: CasClient = resolveCasClient(),
-  { diagnosisPersistEnabled = env.diagnosisPersistEnabled }: DiagnosisRouteOptions = {},
+  {
+    diagnosisPersistEnabled = env.diagnosisPersistEnabled,
+    diagnosisPersistUserIds = env.diagnosisPersistUserIds,
+  }: DiagnosisRouteOptions = {},
 ): Router {
   const router = Router();
+  const persistGate = createDiagnosisPersistGate(diagnosisPersistEnabled, diagnosisPersistUserIds);
 
   router.post(
     "/problems/:problemId/diagnose",
@@ -136,7 +143,7 @@ export function createDiagnosisRouter(
     requireEntitlementPerProblem,
     rateLimiter,
     validateRequest(diagnoseRequestSchema),
-    createHandleDiagnose(adapter, casClient, diagnosisPersistEnabled),
+    createHandleDiagnose(adapter, casClient, persistGate.isEnabledFor),
   );
 
   return router;

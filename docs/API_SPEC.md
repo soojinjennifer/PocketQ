@@ -4,7 +4,7 @@
 
 - 요구사항: `docs/PRD_WHYMATH.md` §4.4(SOLVE), §4.7(RESUME), §4.12(FIG, FIG-11)
 - 도형 데이터 계약: `docs/FIGURE_SPEC.md`(§2 응답 위치, §16 AI 생성)
-- 기능 플래그: 서버 환경변수 `FIGURES_ENABLED`(정확히 `"true"`일 때만 on, 기본 off). Stage 5 영속 플래그 `FIGURES_PERSIST_ENABLED`·`RESUME_PERSIST_ENABLED`(같은 규칙). 4종 조합은 `docs/DEPLOYMENT.md`. 오답노트 진단 저장 플래그는 `DIAGNOSIS_PERSIST_ENABLED`(같은 규칙)
+- 기능 플래그: 서버 환경변수 `FIGURES_ENABLED`(정확히 `"true"`일 때만 on, 기본 off). Stage 5 영속 플래그 `FIGURES_PERSIST_ENABLED`·`RESUME_PERSIST_ENABLED`(같은 규칙). 4종 조합은 `docs/DEPLOYMENT.md`. 오답노트 진단 저장 플래그는 `DIAGNOSIS_PERSIST_ENABLED`(같은 규칙). 이 플래그가 off여도 `DIAGNOSIS_PERSIST_USER_IDS`(쉼표 구분 user id)에 든 계정에는 on과 같게 동작한다
 - Stage 5에서 chat·상세 조회의 도형 관련 계약을 이 문서 끝에 더했다(§ Stage 5 추가).
 - **결제·구독(BILL)**: Phase 1(`GET /api/billing/status`, AI 라우트 7개의 402 게이트)과 Phase 2(구독 신청·첫 결제·연령 신고·보호자 동의), Phase 3-1(구독 관리·해지·해지 취소·결제내역·카드 변경·past_due 재결제·`/internal/billing/*`·관리자 환불)은 이 문서 끝 § 결제·구독 Phase 1·Phase 2·Phase 3-1에 적었다. 나머지(토스 웹훅·Apple)는 구현될 때까지 L1 결제 PRD(`docs/prd/L1_BILLING.md` §8)가 기준이다.
 

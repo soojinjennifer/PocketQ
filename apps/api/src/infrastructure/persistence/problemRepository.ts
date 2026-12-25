@@ -22,6 +22,7 @@ import {
 } from "validation";
 import { env } from "../../config/env";
 import { getSupabaseServerClient } from "../supabase/client";
+import { createDiagnosisPersistGate } from "../../shared/lib/diagnosis-persist";
 
 export interface SaveProblemInput {
   problemId: string;
@@ -174,7 +175,7 @@ export interface ProblemRepository {
   /** 이어풀기 도형 update(run id 조건). best-effort, throw하지 않는다. */
   saveResumeFigures(input: SaveResumeFiguresInput): Promise<void>;
   /**
-   * 진단 upsert(문제당 최신 1행). 진단 저장 on + 테이블 탐지일 때만 쓴다. 엄격 검사(`savedDiagnosisSchema`)에 실패하면
+   * 진단 upsert(문제당 최신 1행). 어느 계정에 켜져 있는지는 호출하는 diagnosis 라우터가 먼저 확인한다. 진단 저장 on + 테이블 탐지일 때만 쓴다. 엄격 검사(`savedDiagnosisSchema`)에 실패하면
    * 쓰지 않고 기존 행을 그대로 둔다. best-effort, throw하지 않는다.
    */
   saveDiagnosis(input: SaveDiagnosisInput): Promise<void>;
@@ -320,6 +321,8 @@ export interface ProblemRepositoryOptions {
   resumePersistEnabled?: boolean;
   /** 진단 저장 플래그. 기본 false. 운영 인스턴스는 `env.diagnosisPersistEnabled`. */
   diagnosisPersistEnabled?: boolean;
+  /** 전체 플래그가 off여도 진단을 조회할 수 있는 계정. 기본 없음. 운영 인스턴스는 `env.diagnosisPersistUserIds`. */
+  diagnosisPersistUserIds?: readonly string[];
   redetectAfterMs?: number;
   now?: () => number;
   newRunId?: () => string;
@@ -515,9 +518,13 @@ export function createProblemRepository(
     now,
     redetectAfterMs,
   );
+  const diagnosisGate = createDiagnosisPersistGate(
+    options.diagnosisPersistEnabled === true,
+    options.diagnosisPersistUserIds ?? [],
+  );
   const diagnosesTable = createAvailabilityProbe(
     "diagnoses 테이블",
-    options.diagnosisPersistEnabled === true,
+    diagnosisGate.anyEnabled,
     () => client.from("diagnoses").select(`id, ${DIAGNOSIS_DETAIL_COLUMNS}`).limit(0),
     now,
     redetectAfterMs,
@@ -528,8 +535,9 @@ export function createProblemRepository(
     logDiagnosisError(operation, error);
   }
 
-  /** 목록용 진단 요약(문제 id → 요약, 손상 행은 제외). 진단을 쓸 수 없거나 조회에 실패하면 null. */
-  async function readDiagnosisSummaries(problemIds: string[]): Promise<Map<string, DiagnosisSummary> | null> {
+  /** 목록용 진단 요약(문제 id → 요약, 손상 행은 제외). 이 계정에 꺼져 있거나 진단을 쓸 수 없거나 조회에 실패하면 null. */
+  async function readDiagnosisSummaries(userId: string, problemIds: string[]): Promise<Map<string, DiagnosisSummary> | null> {
+    if (!diagnosisGate.isEnabledFor(userId)) return null;
     if (!(await diagnosesTable.check())) return null;
     const summaries = new Map<string, DiagnosisSummary>();
     if (problemIds.length === 0) return summaries;
@@ -813,7 +821,7 @@ export function createProblemRepository(
 
       const problems = problemsResult.data ?? [];
       if (problems.length === 0) {
-        return (await readDiagnosisSummaries([])) ? { items: [], wrongNoteAvailable: true } : { items: [] };
+        return (await readDiagnosisSummaries(userId, [])) ? { items: [], wrongNoteAvailable: true } : { items: [] };
       }
 
       const solutionsResult = (await client
@@ -829,7 +837,7 @@ export function createProblemRepository(
         (solutionsResult.data ?? []).map((row) => [row.problem_id, row.concept_tags ?? []]),
       );
 
-      const summaries = await readDiagnosisSummaries(problems.map((row) => row.id));
+      const summaries = await readDiagnosisSummaries(userId, problems.map((row) => row.id));
       const items = problems.map((row) => {
         const diagnosis = summaries?.get(row.id);
         return {
@@ -888,7 +896,7 @@ export function createProblemRepository(
       const solution = solutionResult.data;
       // 이어풀기 결과는 별도 쿼리(best-effort) — 실패해도 상세 전체를 500으로 만들지 않고 키만 뺀다.
       const resumeSolution = (await resumeTable.check()) ? await readResumeDetail(problemId) : null;
-      const diagnosis = await readDiagnosisDetail(problemId);
+      const diagnosis = diagnosisGate.isEnabledFor(userId) ? await readDiagnosisDetail(problemId) : null;
 
       return {
         problemId: problem.id,
@@ -946,6 +954,7 @@ function getDefaultRepository(): ProblemRepository | undefined {
         figuresPersistEnabled: env.figuresPersistEnabled,
         resumePersistEnabled: env.resumePersistEnabled,
         diagnosisPersistEnabled: env.diagnosisPersistEnabled,
+        diagnosisPersistUserIds: env.diagnosisPersistUserIds,
       });
     } catch (error) {
       console.error("[problemRepository] Supabase 클라이언트 초기화 실패", error);
