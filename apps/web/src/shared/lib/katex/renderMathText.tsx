@@ -20,6 +20,8 @@ interface MathSegment {
   type: "text" | "math";
   content: string;
   displayMode: boolean;
+  /** 렌더 실패 시 보여줄 원문. 없으면 구분자를 되살린다(`toRawMathText`). */
+  fallbackText?: string;
 }
 
 // 블록(`\[...\]`, `$$...$$`)을 인라인(`\(...\)`, `$...$`)보다 먼저 매치해야 `$$`가 `$`로
@@ -58,6 +60,61 @@ function splitMathSegments(text: string): MathSegment[] {
   return segments;
 }
 
+/** 구분자 없는 문자열을 LaTeX로 볼 근거 — `\frac`·`\{` 같은 명령이나 첨자(`x^2`, `a_1`). */
+const BARE_LATEX_PATTERN = /\\[a-zA-Z{}|,;!]|\S[\^_]\S/;
+/** 수식이 아니라 문장으로 볼 글자 — 한글과 원문자(①, ㉠ 등). */
+const PROSE_CHAR_PATTERN = /[\u1100-\u11FF\u2460-\u24FF\u3130-\u318F\u3200-\u32FF\uAC00-\uD7AF]/;
+
+/**
+ * 구분자 없는 텍스트를 문장 구간과 LaTeX 구간으로 나눈다. 중괄호(`\text{ 또는 }`)나
+ * `\begin…\end` 안의 한글·줄바꿈은 수식의 일부이므로 나누지 않는다.
+ */
+function splitBareLatex(text: string): MathSegment[] {
+  const segments: MathSegment[] = [];
+  let run = "";
+  let prose = "";
+
+  const flushProse = () => {
+    if (prose !== "") segments.push({ type: "text", content: prose, displayMode: false });
+    prose = "";
+  };
+  const flushRun = () => {
+    const content = run.trim();
+    if (BARE_LATEX_PATTERN.test(content)) {
+      const start = run.indexOf(content);
+      prose += run.slice(0, start);
+      flushProse();
+      segments.push({
+        type: "math",
+        // LaTeX에서 `%`는 주석이라 뒤가 사라진다.
+        content: content.replace(/(\\.)|%/g, (_, escaped?: string) => escaped ?? "\\%"),
+        displayMode: false,
+        fallbackText: content,
+      });
+      prose = run.slice(start + content.length);
+    } else {
+      prose += run;
+    }
+    run = "";
+  };
+
+  let depth = 0;
+  for (const token of text.match(/\\(?:begin|end)(?![a-zA-Z])|\\[\s\S]|[\s\S]/g) ?? []) {
+    if (token === "{" || token === "\\begin") depth += 1;
+    else if (token === "}" || token === "\\end") depth = Math.max(0, depth - 1);
+
+    if (depth === 0 && (token === "\n" || PROSE_CHAR_PATTERN.test(token))) {
+      flushRun();
+      prose += token;
+    } else {
+      run += token;
+    }
+  }
+  flushRun();
+  flushProse();
+  return segments;
+}
+
 /**
  * 블록 수식(displayMode) 렌더 성공 시 바깥 `<span>`에만 붙이는 클래스. 긴 블록 수식이 카드 밖으로 넘치거나
  * 본문 스크롤 영역을 가로로 밀지 않도록 수식 단위로 가로 스크롤시킨다(Figma 미정의, 기술 처리 —
@@ -76,8 +133,23 @@ function toRawMathText(content: string, displayMode: boolean): string {
  * 그대로 출력한다. 개별 수식 변환이 실패해도 예외를 던지지 않고 원본 텍스트를 그대로 보여준다.
  */
 export function renderMathText(text: string): ReactNode {
-  const segments = splitMathSegments(text);
+  return renderSegments(splitMathSegments(text));
+}
 
+/**
+ * 최종 답 전용. `renderMathText`에 더해 구분자 없이 온 LaTeX(`x\in(-\infty,\infty)`)도 수식으로 그린다.
+ * 이어풀기의 `## 최종 답`은 CAS 검증을 위해 구분자 없는 순수 LaTeX로 오고, 최초 풀이의 답도 모델이 구분자를
+ * 빠뜨릴 수 있다. LaTeX로 볼 근거가 없는 답(`x = 2 또는 x = 3`)은 텍스트 그대로 둔다.
+ */
+export function renderAnswerText(text: string): ReactNode {
+  return renderSegments(
+    splitMathSegments(text).flatMap((segment) =>
+      segment.type === "text" ? splitBareLatex(segment.content) : [segment],
+    ),
+  );
+}
+
+function renderSegments(segments: MathSegment[]): ReactNode {
   return segments.map((segment, index) => {
     if (segment.type === "text") {
       return <span key={index}>{segment.content}</span>;
@@ -97,7 +169,7 @@ export function renderMathText(text: string): ReactNode {
         />
       );
     } catch {
-      return <span key={index}>{toRawMathText(segment.content, segment.displayMode)}</span>;
+      return <span key={index}>{segment.fallbackText ?? toRawMathText(segment.content, segment.displayMode)}</span>;
     }
   });
 }

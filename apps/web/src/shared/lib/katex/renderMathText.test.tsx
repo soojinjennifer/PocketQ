@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { renderMathText } from "./renderMathText";
+import { renderAnswerText, renderMathText } from "./renderMathText";
 
 describe("renderMathText", () => {
   it("수식 구분자가 없으면 원본 텍스트를 그대로 렌더링한다", () => {
@@ -75,5 +75,46 @@ describe("renderMathText", () => {
       expect(fallback?.getAttribute("class")).toBeNull();
       expect(container.querySelector(".overflow-x-auto")).toBeNull();
     });
+  });
+});
+
+describe("renderAnswerText", () => {
+  function renderAnswer(text: string) {
+    const { container } = render(<div>{renderAnswerText(text)}</div>);
+    const root = container.firstElementChild as HTMLElement;
+    const math = [...root.querySelectorAll(".katex-html")].map((node) => node.textContent);
+    // KaTeX는 같은 수식을 MathML로도 넣으므로, 수식을 뺀 나머지 문장만 따로 본다.
+    const clone = root.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll(".katex").forEach((node) => node.replaceWith("□"));
+    return { math, prose: clone.textContent, root };
+  }
+
+  it.each([
+    ["x\\in(-\\infty,\\infty)", "□"],
+    ["x=1 \\text{ 또는 } x=3", "□"],
+    ["\\begin{cases}x=1\\\\\ny=2\\end{cases}", "□"],
+    ["x^2+1", "□"],
+    ["x=\\frac{1}{2} 또는 x=\\sqrt{3}", "□ 또는 □"],
+    ["최솟값은 \\frac{1}{2}입니다.", "최솟값은 □입니다."],
+    ["① \\sqrt{2}\n② \\sqrt{3}", "① □\n② □"],
+    ["\\(x=1\\) 또는 \\frac{1}{2}", "□ 또는 □"],
+  ])("구분자 없는 LaTeX %s 를 수식으로 바꾼다", (input, prose) => {
+    expect(renderAnswer(input).prose).toBe(prose);
+  });
+
+  it.each(["x = 2 또는 x = 3", "최솟값은 -1입니다.", "(2, 2)", "50%"])(
+    "LaTeX가 아닌 답 %s 은 renderMathText와 DOM이 같다",
+    (input) => {
+      const { container } = render(<div>{renderMathText(input)}</div>);
+      expect(renderAnswer(input).root.innerHTML).toBe(container.firstElementChild?.innerHTML);
+    },
+  );
+
+  it("%를 주석으로 삼키지 않는다", () => {
+    expect(renderAnswer("\\frac{1}{2}=50%, x=3").math[0]).toContain("%,x=3");
+  });
+
+  it("잘리거나 잘못된 LaTeX는 구분자를 덧붙이지 않고 원문 그대로 보여준다", () => {
+    expect(renderAnswer("x=\\frac{1}{").prose).toBe("x=\\frac{1}{");
   });
 });
