@@ -1060,7 +1060,7 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 1. **SQL**: Supabase SQL Editor에 `supabase/migrations/20270209000000_guardian_identity.sql`을 그대로 실행한다(재실행 안전). 확인: 파일 머리의 "적용 뒤 확인" 쿼리(컬럼 6개, `billing_guardian_decide` 6인자). **API 배포보다 먼저** 적용한다(권장). 순서가 바뀌어도 새 API는 컬럼이 없으면 예전 컬럼으로 읽고(`[guardianConsentRepository] 본인확인 컬럼이 없어…` 경고 1회) 기존 보호자 흐름은 그대로지만, 본인확인 시작·완료는 SQL 적용 뒤에만 된다.
 2. **API 배포**(이 커밋). env는 아직 넣지 않아도 된다 — 지금 동작 그대로(미성년 결제 `403 guardian_verification_unavailable`, 보호자 화면 `identity.required = false`).
 3. **Render env**: `PORTONE_API_SECRET`·`PORTONE_STORE_ID`·`PORTONE_IDENTITY_CHANNEL_KEY`(위 표). 스테이징(또는 로컬)에서만 `IDENTITY_VERIFICATION_ENABLED=true`·`MINOR_BASIC_PURCHASE_ENABLED=true`로 아래 테스트를 한다.
-4. **처리방침 고지**(2026-12-25: v1.2를 따로 만들지 않고 시행 전인 v1.1에 추가, 적용일 2027-01-01): 본인확인 처리 위탁(포트원·KG이니시스 — 표기는 법률 질문 B2-추가)을 넣은 처리방침 v1.2를 **시행 7일 전에 고지**한다(D10). 고지·시행 전에는 운영에서 `MINOR_BASIC_PURCHASE_ENABLED`를 켜지 않는다(본인확인 자체도 켜지 않는다 — 보호자 정보가 업체로 넘어가기 때문).
+4. **처리방침 고지**(2026-12-25: v1.2를 따로 만들지 않고 시행 전인 v1.1에 추가, 적용일 2027-01-02): 본인확인 처리 위탁(포트원·KG이니시스 — 표기는 법률 질문 B2-추가)을 넣은 처리방침 v1.2를 **시행 7일 전에 고지**한다(D10). 고지·시행 전에는 운영에서 `MINOR_BASIC_PURCHASE_ENABLED`를 켜지 않는다(본인확인 자체도 켜지 않는다 — 보호자 정보가 업체로 넘어가기 때문).
 5. 웹(보호자 화면 본인확인 단계) 배포 뒤, 시행일에 운영 `IDENTITY_VERIFICATION_ENABLED=true`·`MINOR_BASIC_PURCHASE_ENABLED=true`.
 
 ### 스테이징 테스트 (테스트 모드 채널)
@@ -1087,7 +1087,7 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 3. **테스트 채널 확인**(스테이징·로컬): `IDENTITY_VERIFICATION_ENABLED=true`·`MINOR_CREDIT_PURCHASE_ENABLED=true`와 토스 테스트 키로 요청 → 메일 링크 → 본인인증 → 동의 → 학생 충전까지 한 번 끝낸다. **PC와 휴대폰 둘 다** 본다 — 휴대폰은 페이지를 떠났다가 `/guardian-consent/verify-return`으로 돌아온다(쿼리 이름을 실제 창에서 아직 확인하지 않았다).
 4. **운영을 열기 전 조건**(모두 필요):
    - KG이니시스 통합인증 운영 계약과 운영 채널 키(`PORTONE_IDENTITY_CHANNEL_KEY` 교체)
-   - 처리방침에 본인확인 위탁(포트원·KG이니시스)을 넣고 **시행 7일 전 고지** — v1.1에 추가, 적용일 2027-01-01
+   - 처리방침에 본인확인 위탁(포트원·KG이니시스)을 넣고 **시행 7일 전 고지** — v1.1에 추가, 적용일 2027-01-02
    - `20270212000000_guardian_consent_purge.sql` 적용(거절·만료된 요청의 보호자 정보 삭제, 확인 `supabase/checks/guardian_consent_purge_verify.sql`)
    - `GUARDIAN_NOTIFIER=ncp` 메일 발송
    - 크레딧 충전 자체의 열림(약관·라이브 결제 키·`credits_enabled`)
