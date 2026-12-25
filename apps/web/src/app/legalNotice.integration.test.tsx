@@ -176,7 +176,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: "확인했어요" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: NOTICE_TITLE })).toBeNull());
-    expect(window.localStorage.getItem("pocketq.notice.ack.user-a.terms-v1.2@4")).not.toBeNull();
+    expect(window.localStorage.getItem("pocketq.notice.ack.user-a.terms-v1.2@5")).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "마이페이지" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/mypage"));
@@ -190,7 +190,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
   });
 
   it("다른 계정은 같은 기기에서도 팝업이 뜬다", async () => {
-    window.localStorage.setItem("pocketq.notice.ack.user-a.terms-v1.2@4", "2026-12-23T00:00:00.000Z");
+    window.localStorage.setItem("pocketq.notice.ack.user-a.terms-v1.2@5", "2026-12-23T00:00:00.000Z");
     signInAs("user-b");
     renderApp(["/login"]);
     await logInWithEmail();
@@ -266,6 +266,6 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
     expect(await screen.findByRole("dialog", { name: NOTICE_TITLE })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: PAYWALL_TITLE })).toBeNull();
     // 402로 밀렸을 뿐 확인한 것이 아니다.
-    expect(window.localStorage.getItem("pocketq.notice.ack.user-e.terms-v1.2@4")).toBeNull();
+    expect(window.localStorage.getItem("pocketq.notice.ack.user-e.terms-v1.2@5")).toBeNull();
   });
 });
