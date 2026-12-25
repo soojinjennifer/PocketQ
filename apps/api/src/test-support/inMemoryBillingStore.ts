@@ -850,6 +850,8 @@ export function createInMemoryBillingStore(options: InMemoryBillingOptions) {
       const row = guardians.find((g) => g.id === id && g.status === "pending");
       if (row) Object.assign(row, { status: "expired", ...IDENTITY_CLEARED });
     },
+    // 삭제 조건은 SQL에만 있다(supabase/checks/guardian_consent_purge_verify.sql로 확인).
+    purgeUnused: () => Promise.resolve(0),
     async findByTokenHash(tokenHash) {
       await tick();
       const row = guardians.find((g) => g.tokenHash === tokenHash && !deletedUsers.has(g.userId));

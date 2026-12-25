@@ -61,7 +61,7 @@ const { fetchCheckoutPreview } = await import("../shared/api/billingCheckout");
 const { routeConfig } = await import("./routes");
 
 const NOTICE_TITLE = "유료 서비스 출시와 약관 개정 안내";
-const BANNER_TEXT = "유료 서비스 출시·약관 개정 안내 · 판매 시작일은 따로 안내, 기존 회원 1월 22일 적용";
+const BANNER_TEXT = "크레딧 충전 12월 30일 시작 예정 · 약관 개정은 기존 회원 1월 22일 적용";
 const PAYWALL_TITLE = "Basic 구독이 필요해요";
 const BILLING_MESSAGE = "무료 운영 중이에요. 12월 29일까지 무료로 이용할 수 있어요.";
 
@@ -167,7 +167,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
 
     const dialog = await screen.findByRole("dialog", { name: NOTICE_TITLE });
     expect(router.state.location.pathname).toBe("/solve/pencilcanvas");
-    expect(dialog).toHaveAccessibleDescription(/판매 시작일은 따로 알려 드리고, 그 전까지는 지금처럼 무료로 이용할 수 있습니다\./);
+    expect(dialog).toHaveAccessibleDescription(/크레딧 충전은 2026년 12월 30일에 시작할 예정입니다\./);
     expect(dialog).toHaveAccessibleDescription(/2027년 1월 22일부터 적용됩니다\./);
     expect(within(dialog).queryByRole("button", { name: "닫기" })).toBeNull();
     // Escape로 닫히지 않는다(DN-8).
@@ -176,7 +176,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: "확인했어요" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: NOTICE_TITLE })).toBeNull());
-    expect(window.localStorage.getItem("pocketq.notice.ack.user-a.terms-v1.2@3")).not.toBeNull();
+    expect(window.localStorage.getItem("pocketq.notice.ack.user-a.terms-v1.2@4")).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "마이페이지" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/mypage"));
@@ -190,7 +190,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
   });
 
   it("다른 계정은 같은 기기에서도 팝업이 뜬다", async () => {
-    window.localStorage.setItem("pocketq.notice.ack.user-a.terms-v1.2@3", "2026-12-23T00:00:00.000Z");
+    window.localStorage.setItem("pocketq.notice.ack.user-a.terms-v1.2@4", "2026-12-23T00:00:00.000Z");
     signInAs("user-b");
     renderApp(["/login"]);
     await logInWithEmail();
@@ -228,7 +228,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
     await router.navigate("/mypage");
     await screen.findByText(BILLING_MESSAGE);
     expect(screen.queryByRole("dialog", { name: NOTICE_TITLE })).toBeNull();
-    expect(screen.getByText(/유료 서비스 출시·약관 개정 안내/)).toBeInTheDocument();
+    expect(screen.getByText(/크레딧 충전 12월 30일 시작 예정/)).toBeInTheDocument();
   });
 
   it("노출 시작 1초 전에는 Solve 팝업·마이페이지 배너가 없다", async () => {
@@ -266,6 +266,6 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
     expect(await screen.findByRole("dialog", { name: NOTICE_TITLE })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: PAYWALL_TITLE })).toBeNull();
     // 402로 밀렸을 뿐 확인한 것이 아니다.
-    expect(window.localStorage.getItem("pocketq.notice.ack.user-e.terms-v1.2@3")).toBeNull();
+    expect(window.localStorage.getItem("pocketq.notice.ack.user-e.terms-v1.2@4")).toBeNull();
   });
 });
