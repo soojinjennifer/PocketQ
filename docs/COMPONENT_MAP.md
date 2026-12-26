@@ -203,7 +203,7 @@
   - **D-3 (오너 확정)** 장시간 대기(120초) 라벨: "결제 다시 시도" → "결제를 확인하고 있어요"(L1 `:187`), "구독 계속하기" → "구독을 다시 시작하고 있어요", 카드 변경 복귀 처리 중 가운데 제목 "카드 정보를 확인하고 있어요"(DN-13 참고). `aria-busy`·`disabled` 유지.
   - 판정은 `isCardDeleted(sub)`(서버 `noticeCode === "card_deleted"` 또는 `cardStatus === "deleted"`) 한 곳. past_due·만료·Apple은 변경 없음(past_due + 삭제는 기존 past_due 안내).
 - 기록(범위 밖): Figma Popup 아이콘 inset 하이라이트·패딩(pt 26/pb 20) vs Modal(pt-8/pb-6) 차이(F3-j), Modal 342px가 320px 휴대폰보다 넓음, D-17·D-11·O-6 그대로.
-| `SolveHeader` (`/solve/*` 공통 상단 — 좌측 `Logo` small + 중앙 `SolveNavTabs`, 두 wrapper 모두 캔버스 가림 영역. 2026-12-16: 로고를 `<a href="/home.html?from=app" aria-label="수풀잉 홈">`으로 감쌌다. prop `hasWorkInProgress`(페이지가 `features/problem-input/useHasSolveWorkInProgress`로 조립 — 사진·문제 필기·`problemId`·풀이 필기 중 하나라도 있으면 `true`)가 `true`면 공용 `Modal`(`icon="error"`, 2버튼 "홈으로"/"계속 풀기", `initialFocus="cancel"`)로 확인 후 이동. 수정 키 클릭은 브라우저 기본 동작) | 문제풀기(`/solve/pencilcanvas`, `/solve/landscape`) | `features/solve-session/SolveHeader` |
+| `SolveHeader` (`/solve/*` 공통 상단 — 좌측 `Logo` small + 중앙 `SolveNavTabs`, 두 wrapper 모두 캔버스 가림 영역. 2026-12-16: 로고를 `<a href="/home.html?from=app" aria-label="수풀잉 홈">`으로 감쌌다. prop `onLogoClick`에 페이지가 `useLeaveSolve(hasWorkInProgress).requestLeave`를 넘긴다(`features/problem-input/useHasSolveWorkInProgress` — 사진·문제 필기·`problemId`·풀이 필기 중 하나라도 있으면 `true`). `true`면 `LeaveSolveModal`(공용 `Modal`, `icon="error"`, 2버튼 "홈으로"/"계속 풀기", `initialFocus="cancel"`)로 확인 후 이동 — 헤더는 배경이라 팝업은 페이지가 `ModalScope` overlay에 둔다(2026-12-27, 헤더 안에 있어 `inert`에 갇히던 결함 수정). 수정 키 클릭은 브라우저 기본 동작) | 문제풀기(`/solve/pencilcanvas`, `/solve/landscape`) | `features/solve-session/SolveHeader` |
 
 ### 정책 2026-12 P1b 결정 필요 (2026-12-20, design-agent 사전 검토 `.omc/plans/policy_2026_12_p1b_design.md` §7 — 구현 반영 상태)
 

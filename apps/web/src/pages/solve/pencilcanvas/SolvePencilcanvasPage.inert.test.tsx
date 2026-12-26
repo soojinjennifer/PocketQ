@@ -190,4 +190,15 @@ describe("SolvePencilcanvasPage — 모달 열림 시 배경 inert(N-5)", () => 
     rerender(page(WORK));
     expectNoInert();
   });
+
+  it("P7 로고 확인 팝업: 작업 중 로고를 누르면 배경만 inert(팝업은 inert 밖), '계속 풀기'로 닫으면 해제", () => {
+    render(page(WORK));
+    fireEvent.click(screen.getByRole("link", { name: "수풀잉 홈" }));
+    expect(screen.getByRole("alertdialog", { name: "홈으로 갈까요?" })).toBeInTheDocument();
+    expectBackgroundInert();
+
+    fireEvent.click(screen.getByRole("button", { name: "계속 풀기" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expectNoInert();
+  });
 });

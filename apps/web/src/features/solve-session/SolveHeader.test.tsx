@@ -1,13 +1,32 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import { ModalScope } from "../../shared/ui/modal-scope/ModalScope";
+import { LeaveSolveModal } from "./LeaveSolveModal";
 import { SolveHeader } from "./SolveHeader";
+import { useLeaveSolve } from "./useLeaveSolve";
+
+/** 풀이 페이지와 같은 조립: 헤더는 배경, 확인 팝업은 overlay. */
+function Harness({
+  hasWorkInProgress,
+  navigateToLanding,
+}: {
+  hasWorkInProgress: boolean;
+  navigateToLanding: (path: string) => void;
+}) {
+  const { isConfirmOpen, requestLeave, leave, stay } = useLeaveSolve(hasWorkInProgress, navigateToLanding);
+  return (
+    <ModalScope overlay={isConfirmOpen ? <LeaveSolveModal onLeave={leave} onStay={stay} /> : null}>
+      <SolveHeader onLogoClick={requestLeave} />
+    </ModalScope>
+  );
+}
 
 function renderHeader(hasWorkInProgress: boolean) {
   const navigateToLanding = vi.fn<(path: string) => void>();
   render(
     <MemoryRouter>
-      <SolveHeader hasWorkInProgress={hasWorkInProgress} navigateToLanding={navigateToLanding} />
+      <Harness hasWorkInProgress={hasWorkInProgress} navigateToLanding={navigateToLanding} />
     </MemoryRouter>,
   );
   return { navigateToLanding, logoLink: screen.getByRole("link", { name: "수풀잉 홈" }) };
