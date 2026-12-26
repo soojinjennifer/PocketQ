@@ -29,10 +29,12 @@ import {
   type InputMode,
   type PhotoSource,
 } from "../../../features/solve-session/InputModeToggle";
+import { LeaveSolveModal } from "../../../features/solve-session/LeaveSolveModal";
 import { ProblemCard, type ProblemCardData } from "../../../features/solve-session/ProblemCard";
 import { RecognizedChip } from "../../../features/solve-session/RecognizedChip";
 import { RecognizedProblemPopup } from "../../../features/solve-session/RecognizedProblemPopup";
 import { SolveHeader } from "../../../features/solve-session/SolveHeader";
+import { useLeaveSolve } from "../../../features/solve-session/useLeaveSolve";
 import { isPaywallErrorKind } from "../../../shared/api/aiErrorKind";
 import { useBodyClass } from "../../../shared/lib/dom/useBodyClass";
 import { Modal } from "../../../shared/ui/modal/Modal";
@@ -147,7 +149,7 @@ export function SolvePencilcanvasPage() {
     cancelRecognition,
     beginRecognitionEdit,
   } = useProblemInput();
-  const hasWorkInProgress = useHasSolveWorkInProgress();
+  const leaveSolve = useLeaveSolve(useHasSolveWorkInProgress());
 
   const problemCardData: ProblemCardData = capturedImage
     ? { imageUrl: capturedImage.previewUrl }
@@ -337,7 +339,10 @@ export function SolvePencilcanvasPage() {
 
   // 모달 자리(N-5): `ModalScope` overlay로 배경 래퍼 밖에 렌더한다 — 열리면 배경(헤더·캔버스·ActionBar)이 `inert`가 된다.
   // 인식 미리보기 팝업이 열려 있으면 배경의 캔버스 등은 지금처럼 언마운트되고(아래) 오류 팝업 체인은 그리지 않는다.
-  const modal = isRecognizedPreviewOpen ? (
+  // 로고 확인 팝업은 사용자가 방금 연 것이라 맨 앞에 둔다 — 그사이 도착한 인식 결과·오류 팝업은 "계속 풀기" 뒤에 이어서 뜬다.
+  const modal = leaveSolve.isConfirmOpen ? (
+    <LeaveSolveModal onLeave={leaveSolve.leave} onStay={leaveSolve.stay} />
+  ) : isRecognizedPreviewOpen ? (
     <RecognizedProblemPopup
       recognizedText={recognizedText}
       onContinue={() => setIsRecognizedPreviewOpen(false)}
@@ -407,7 +412,7 @@ export function SolvePencilcanvasPage() {
   return (
     <div className="bg-canvas-texture solve-no-callout relative h-dvh">
       <ModalScope overlay={modal}>
-        <SolveHeader hasWorkInProgress={hasWorkInProgress} />
+        <SolveHeader onLogoClick={leaveSolve.requestLeave} />
 
         {/* 사진 보관함용 숨은 파일 input(INPUT-4) — "사진으로 문제 인식" 메뉴의 "사진 보관함"이 `openPicker()`로 연다. */}
         <input {...photoUploadInputProps} />
