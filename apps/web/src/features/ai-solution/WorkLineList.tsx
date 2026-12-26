@@ -1,4 +1,4 @@
-import { renderMathText } from "../../shared/lib/katex/renderMathText";
+import { renderLatexText } from "../../shared/lib/katex/renderMathText";
 import { Badge } from "../../shared/ui/badge/Badge";
 import { TEXT_LINK_STYLE } from "../../shared/ui/text-link/textLinkStyle";
 import { ElevatedCard } from "../../shared/ui/card/ElevatedCard";
@@ -31,6 +31,8 @@ interface WorkLineListProps {
  * `w-[356px]` 고정폭은 Figma 마스터 심볼의 실측값일 뿐, 화면 폭에 반응하도록 카드 컨테이너 폭에
  * 맞춰 늘어나게 한다(`.claude/rules/frontend.md` §3.5).
  *
+ * 줄바꿈되지 않는 긴 수식(`\left…\right` 등)은 배지를 덮지 않도록 줄 안에서 가로 스크롤시킨다.
+ *
  * 헤더 우측의 "수정" 링크(`onEdit`)는 줄마다 반복되지 않고 헤더에 하나만 있다 — "봐 주세요" 1클릭
  * 흐름으로 바뀌면서(중간 재확인 단계 제거, 오너 확정) 인식이 틀렸을 때 WORK 캔버스로 돌아가 고칠
  * 수 있는 유일한 진입점이다. 스타일은 `shared/ui/text-link`의 `TEXT_LINK_STYLE`(로그인/비밀번호
@@ -62,8 +64,8 @@ export function WorkLineList({ lines, onEdit, title = "내가 쓴 풀이" }: Wor
             }
           >
             <span className="text-label-tertiary w-[16px] shrink-0 text-[11px] font-bold">{line.lineNo}</span>
-            <p className="text-label-primary min-w-0 flex-1 text-[13px] leading-[18px] font-normal wrap-anywhere whitespace-pre-wrap">
-              {renderMathText(line.latex)}
+            <p className="text-label-primary min-w-0 flex-1 text-[13px] leading-[18px] overflow-x-auto overflow-y-hidden overscroll-x-contain font-normal wrap-anywhere whitespace-pre-wrap">
+              {renderLatexText(line.latex)}
             </p>
             {line.isValid === true ? (
               <Badge variant="tint-green" size="judgment" className="shrink-0 whitespace-nowrap">

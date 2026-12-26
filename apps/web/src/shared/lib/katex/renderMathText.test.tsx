@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { renderAnswerText, renderMathText } from "./renderMathText";
+import { renderLatexText, renderMathText } from "./renderMathText";
 
 describe("renderMathText", () => {
   it("수식 구분자가 없으면 원본 텍스트를 그대로 렌더링한다", () => {
@@ -78,9 +78,9 @@ describe("renderMathText", () => {
   });
 });
 
-describe("renderAnswerText", () => {
+describe("renderLatexText", () => {
   function renderAnswer(text: string) {
-    const { container } = render(<div>{renderAnswerText(text)}</div>);
+    const { container } = render(<div>{renderLatexText(text)}</div>);
     const root = container.firstElementChild as HTMLElement;
     const math = [...root.querySelectorAll(".katex-html")].map((node) => node.textContent);
     // KaTeX는 같은 수식을 MathML로도 넣으므로, 수식을 뺀 나머지 문장만 따로 본다.
