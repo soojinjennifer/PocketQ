@@ -137,11 +137,11 @@ export function renderMathText(text: string): ReactNode {
 }
 
 /**
- * 최종 답 전용. `renderMathText`에 더해 구분자 없이 온 LaTeX(`x\in(-\infty,\infty)`)도 수식으로 그린다.
+ * 최종 답·학생 풀이 줄 전용. `renderMathText`에 더해 구분자 없이 온 LaTeX(`x\in(-\infty,\infty)`)도 수식으로 그린다.
  * 이어풀기의 `## 최종 답`은 CAS 검증을 위해 구분자 없는 순수 LaTeX로 오고, 최초 풀이의 답도 모델이 구분자를
- * 빠뜨릴 수 있다. LaTeX로 볼 근거가 없는 답(`x = 2 또는 x = 3`)은 텍스트 그대로 둔다.
+ * 빠뜨릴 수 있다. 학생 풀이 줄(`latex` 필드)도 구분자 없이 인식된다. LaTeX로 볼 근거가 없는 답(`x = 2 또는 x = 3`)은 텍스트 그대로 둔다.
  */
-export function renderAnswerText(text: string): ReactNode {
+export function renderLatexText(text: string): ReactNode {
   return renderSegments(
     splitMathSegments(text).flatMap((segment) =>
       segment.type === "text" ? splitBareLatex(segment.content) : [segment],

@@ -1,4 +1,4 @@
-import { renderAnswerText } from "../../shared/lib/katex/renderMathText";
+import { renderLatexText } from "../../shared/lib/katex/renderMathText";
 
 interface AnswerBoxProps {
   answerMd: string;
@@ -24,7 +24,7 @@ export function AnswerBox({ answerMd, tone = "default" }: AnswerBoxProps) {
     <div className={CONTAINER_STYLE[tone]}>
       <p className={`${TEXT_STYLE[tone]} text-[15px] leading-[20px] font-[590] whitespace-pre-wrap`}>
         <span>최종 답 · </span>
-        {renderAnswerText(answerMd)}
+        {renderLatexText(answerMd)}
       </p>
     </div>
   );

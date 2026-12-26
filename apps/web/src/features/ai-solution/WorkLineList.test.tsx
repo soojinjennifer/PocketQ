@@ -17,9 +17,21 @@ describe("WorkLineList", () => {
   it("각 줄을 줄 번호와 함께 렌더링한다", () => {
     render(<WorkLineList lines={MOCK_LINES} />);
 
-    expect(screen.getByText("1")).toBeInTheDocument();
-    expect(screen.getByText("2")).toBeInTheDocument();
-    expect(screen.getByText("3")).toBeInTheDocument();
+    // 수식 안의 숫자와 섞이지 않게 각 줄의 줄 번호 칸만 본다.
+    const lineNumbers = screen.getAllByRole("listitem").map((item) => item.firstElementChild?.textContent);
+    expect(lineNumbers).toEqual(["1", "2", "3"]);
+  });
+
+  it("구분자 없는 LaTeX 줄을 기호가 아니라 수식으로 보여준다", () => {
+    const { container } = render(
+      <WorkLineList
+        lines={[{ lineNo: 1, latex: "S(x)=xy=x\\left(100-\\frac{x}{50}\\right)", isValid: true }]}
+      />,
+    );
+
+    const math = container.querySelector(".katex-html");
+    expect(math?.querySelector(".mfrac")).not.toBeNull();
+    expect(math?.textContent).not.toContain("\\");
   });
 
   it("정답으로 확인된 줄에는 '확인' 배지를 보여준다", () => {
