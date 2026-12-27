@@ -31,7 +31,9 @@ import { SuggestionPill } from "../../../features/follow-up-chat/SuggestionPill"
 import { useHasSolveWorkInProgress } from "../../../features/problem-input/useHasSolveWorkInProgress";
 import { useProblemInput } from "../../../features/problem-input/useProblemInput";
 import { ActionBar } from "../../../features/solve-session/ActionBar";
+import { LeaveSolveModal } from "../../../features/solve-session/LeaveSolveModal";
 import { SolveHeader } from "../../../features/solve-session/SolveHeader";
+import { useLeaveSolve } from "../../../features/solve-session/useLeaveSolve";
 import { isPaywallErrorKind } from "../../../shared/api/aiErrorKind";
 import { useBodyClass } from "../../../shared/lib/dom/useBodyClass";
 import { deriveHighlightRegion } from "../../../shared/lib/solve/deriveHighlightRegion";
@@ -137,7 +139,7 @@ export function SolveLandscapePage() {
     resetResume,
     returnToWorkFromResult,
   } = useProblemInput();
-  const hasWorkInProgress = useHasSolveWorkInProgress();
+  const leaveSolve = useLeaveSolve(useHasSolveWorkInProgress());
 
   // 마이페이지 "다시 풀기"로 진입한 경우(`RecognizedProblemBar`의 "다시 풀기" → `/solve/landscape`),
   // 사진/필기 재입력 없이 저장된 인식 결과를 재수화하고 곧바로 풀이를 시작한다. 마이페이지는
@@ -383,13 +385,15 @@ export function SolveLandscapePage() {
           onAction={handleReinputConfirm}
         />
       ) : null}
+
+      {leaveSolve.isConfirmOpen ? <LeaveSolveModal onLeave={leaveSolve.leave} onStay={leaveSolve.stay} /> : null}
     </>
   );
 
   return (
     <div className="bg-canvas-texture solve-no-callout relative h-dvh">
       <ModalScope overlay={modal}>
-        <SolveHeader hasWorkInProgress={hasWorkInProgress} />
+        <SolveHeader onLogoClick={leaveSolve.requestLeave} />
 
         {/* 캔버스/PenRail 소스 전환(오너 승인, work-order 6단계 발견 A 수정): 진단(DIAG) 결과가
             준비된 뒤에는 이 화면이 학생이 실제로 쓴 WORK 캔버스(`workStrokes`)를 보여줘야 한다 —

@@ -1,6 +1,6 @@
 import type { ReactNode, Ref } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { Logo } from "../logo/Logo";
+import { LogoHomeLink } from "../logo/LogoHomeLink";
 import { NavTabBar } from "../nav-tab-bar/NavTabBar";
 
 export type AppTabId = "solve" | "mypage";
@@ -34,7 +34,7 @@ export function AppHeader({ activeId, trailing, inert, ref }: AppHeaderProps) {
       className="relative flex items-center justify-center px-6 pt-6 pb-4"
     >
       <div className="absolute top-6 left-6">
-        <Logo size="small" />
+        <LogoHomeLink />
       </div>
       {trailing ? (
         <div className="absolute top-6 right-6 flex h-[52px] items-center">{trailing}</div>
