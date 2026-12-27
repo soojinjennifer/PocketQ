@@ -1,5 +1,5 @@
 import { BackLink } from "../back-link/BackLink";
-import { Logo } from "../logo/Logo";
+import { LogoHomeLink } from "../logo/LogoHomeLink";
 
 interface AppBackHeaderProps {
   /** 뒤로 가기 대상(예: 구독 결제·결제 내역은 `/settings` "설정"). */
@@ -15,7 +15,7 @@ interface AppBackHeaderProps {
 export function AppBackHeader({ back, inert }: AppBackHeaderProps) {
   return (
     <header inert={inert} className="flex items-center gap-2.5 px-5 pt-6 pb-4">
-      <Logo size="small" />
+      <LogoHomeLink />
       {/* BackLink는 `self-start`라 flex 행에서 위로 붙는다 — 블록 래퍼로 감싸 로고와 세로 가운데를 맞춘다. */}
       <div>
         <BackLink to={back.to} label={back.label} />

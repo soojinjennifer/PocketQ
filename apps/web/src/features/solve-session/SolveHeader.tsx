@@ -1,7 +1,6 @@
 import type { MouseEvent } from "react";
 import { CANVAS_OCCLUDER_PROPS } from "../../shared/lib/canvas/useOccluderMask";
-import { LANDING_FROM_APP_HREF } from "../../shared/lib/navigation/landing";
-import { LOGO_RADIUS_CLASS, Logo } from "../../shared/ui/logo/Logo";
+import { LogoHomeLink } from "../../shared/ui/logo/LogoHomeLink";
 import { SolveNavTabs } from "./SolveNavTabs";
 
 interface SolveHeaderProps {
@@ -32,14 +31,7 @@ export function SolveHeader({ onLogoClick }: SolveHeaderProps) {
   return (
     <>
       <div {...CANVAS_OCCLUDER_PROPS} className="absolute top-6 left-6 z-10">
-        <a
-          href={LANDING_FROM_APP_HREF}
-          aria-label="수풀잉 홈"
-          onClick={handleLogoClick}
-          className={`focus-visible:ring-brand block ${LOGO_RADIUS_CLASS.small} outline-none focus-visible:ring-2 focus-visible:ring-offset-2`}
-        >
-          <Logo size="small" />
-        </a>
+        <LogoHomeLink onClick={handleLogoClick} />
       </div>
       <div {...CANVAS_OCCLUDER_PROPS} className="absolute top-6 left-1/2 z-10 -translate-x-1/2">
         <SolveNavTabs />
