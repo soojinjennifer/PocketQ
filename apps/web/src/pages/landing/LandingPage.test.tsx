@@ -123,7 +123,7 @@ describe("LandingPage", () => {
       "사업자등록번호: 812-88-03709",
       "통신판매업 신고번호: 제2026-서울광진-1298호",
       "주소: 서울특별시 광진구 광나루로 382, 3층 311호(화양동)",
-      "전화: 010-8701-8667",
+      "전화: 070-4506-9118",
       "이메일: soojin.jennifer@gmail.com",
     ]);
     expect(within(info).getByRole("link", { name: "soojin.jennifer@gmail.com" })).toHaveAttribute(
