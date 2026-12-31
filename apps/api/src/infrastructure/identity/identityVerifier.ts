@@ -2,7 +2,8 @@
  * 보호자 본인확인 결과 조회(POLICY §9: 포트원 V2 본인인증 + KG이니시스 통합인증 채널 — 휴대폰·간편인증, 기본 off).
  *
  * 서버 전용이다. 브라우저 SDK가 본인인증을 끝내고 넘긴 `identityVerificationId`로 업체 API를 다시 조회해 결과를 확인한다.
- * 돌려주는 값은 {verified, referenceId, isAdult}뿐이다 — 이름·전화번호·CI·DI·생년월일은 저장하지도, 호출자에게 넘기지도 않는다.
+ * 돌려주는 값은 {verified, referenceId, isAdult, nameMatches}뿐이다 — 이름·전화번호·CI·DI·생년월일은 저장하지도, 호출자에게 넘기지도 않는다.
+ * 이름은 어댑터 안에서 기대하는 이름과 비교만 하고 버린다(2026-12-31 오너 결정, L1 §4.5 D4 개정).
  */
 
 export interface IdentityVerificationResult {
@@ -11,6 +12,8 @@ export interface IdentityVerificationResult {
   referenceId: string | null;
   /** 한국 시간 오늘 기준 만 19세 이상이면 true. 확인되지 않았거나 생년월일을 읽지 못하면 null. */
   isAdult: boolean | null;
+  /** 본인인증한 사람의 이름이 기대한 이름과 같으면 true. 확인되지 않았거나 이름을 읽지 못하면 null. */
+  nameMatches: boolean | null;
 }
 
 export type IdentityVerificationErrorKind = "disabled" | "not_configured" | "invalid_id" | "not_found" | "auth" | "provider" | "timeout" | "network" | "invalid_response";
@@ -26,7 +29,8 @@ export class IdentityVerificationError extends Error {
 }
 
 export interface IdentityVerifier {
-  verify(identityVerificationId: string): Promise<IdentityVerificationResult>;
+  /** `expectedName`: 본인인증한 사람이어야 하는 이름(학생이 적은 보호자 이름). 비교에만 쓴다. */
+  verify(identityVerificationId: string, expectedName: string): Promise<IdentityVerificationResult>;
 }
 
 /** 민법상 성년(만 19세). */

@@ -93,10 +93,12 @@ export type ErrorCode =
   | "identity_verification_unavailable"
   /** 발급한 본인인증 요청이 30분을 넘겼다(410). 본인인증을 다시 시작한다. */
   | "identity_verification_expired"
-  /** 포트원 본인인증이 완료되지 않았다(미완료·실패·다른 채널·id 불일치·생년월일 확인 불가, 409). */
+  /** 포트원 본인인증이 완료되지 않았다(미완료·실패·다른 채널·id 불일치·생년월일·이름 확인 불가, 409). */
   | "identity_not_verified"
   /** 본인인증한 사람이 만 19세 미만이다 — 법정대리인(성년)만 동의할 수 있다(403). */
   | "guardian_not_adult"
+  /** 본인인증한 사람의 이름이 학생이 적은 보호자 이름과 다르다(403). 이름은 비교만 하고 저장하지 않는다. */
+  | "guardian_name_mismatch"
   /** 관리할 토스 구독이 없다(404, 결제 Phase 3). */
   | "subscription_not_found"
   /** 지금 상태에서는 해지할 수 없다(incomplete·expired·refunded·기간 종료, 409). */

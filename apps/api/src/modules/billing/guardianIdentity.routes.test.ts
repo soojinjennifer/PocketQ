@@ -97,9 +97,9 @@ async function startedId(consentToken: string): Promise<string> {
   return (res.body as { identityVerificationId: string }).identityVerificationId;
 }
 
-async function verify(consentToken: string, isAdult: boolean | null = true): Promise<string> {
+async function verify(consentToken: string, isAdult: boolean | null = true, nameMatches: boolean | null = true): Promise<string> {
   const id = await startedId(consentToken);
-  h.identityVerifier.setResult(id, { verified: true, referenceId: id, isAdult });
+  h.identityVerifier.setResult(id, { verified: true, referenceId: id, isAdult, nameMatches });
   return id;
 }
 
@@ -135,12 +135,13 @@ describe("시작 → 완료 → 승인", () => {
     expect(started.body).toEqual({ identityVerificationId: id, storeId: TEST_PORTONE_STORE_ID, channelKey: TEST_PORTONE_CHANNEL_KEY });
     expect(id).toMatch(ID_PATTERN);
 
-    h.identityVerifier.setResult(id, { verified: true, referenceId: id, isAdult: true });
+    h.identityVerifier.setResult(id, { verified: true, referenceId: id, isAdult: true, nameMatches: true });
     const done = await complete(id);
     expect(done.status).toBe(200);
     expect(done.headers["cache-control"]).toBe("no-store");
     expect(done.body).toEqual({ verified: true, verifiedAt: h.now().toISOString() });
     expect(h.identityVerifier.calls).toEqual([id]);
+    expect(h.identityVerifier.expectedNames).toEqual(["김보호"]);
     expect((await view(token)).body.identity).toMatchObject({ required: true, verified: true });
 
     // 관계 확인 없이 승인 → 403(이름 시도 횟수는 쓰지 않는다).
@@ -225,9 +226,9 @@ describe("완료 검증", () => {
   it("포트원 결과 id가 요청 id와 다르거나 VERIFIED가 아니면 409 identity_not_verified", async () => {
     const token = await requestConsent();
     const id = await startedId(token);
-    h.identityVerifier.setResult(id, { verified: true, referenceId: "gv_other", isAdult: true });
+    h.identityVerifier.setResult(id, { verified: true, referenceId: "gv_other", isAdult: true, nameMatches: true });
     expect((await complete(id)).body.error).toMatchObject({ code: "identity_not_verified" });
-    h.identityVerifier.setResult(id, { verified: false, referenceId: null, isAdult: null });
+    h.identityVerifier.setResult(id, { verified: false, referenceId: null, isAdult: null, nameMatches: null });
     const res = await complete(id);
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe("identity_not_verified");
@@ -276,6 +277,28 @@ describe("완료 검증", () => {
     expect((await decide(token, APPROVE)).status).toBe(403);
   });
 
+  it("본인인증 이름이 학생이 적은 보호자 이름과 다르면 403 guardian_name_mismatch, 기록하지 않는다. 다시 시작해 맞는 사람이 인증하면 된다", async () => {
+    const token = await requestConsent();
+    const res = await complete(await verify(token, true, false));
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe("guardian_name_mismatch");
+    expect(guardianRow().identityVerifiedAt).toBeNull();
+    expect((await decide(token, APPROVE)).status).toBe(403);
+    // 응답·로그에 이름을 싣지 않는다.
+    expect(JSON.stringify(res.body) + consoleOutput.join("\n")).not.toContain("김보호");
+
+    expect((await complete(await verify(token))).status).toBe(200);
+    expect((await decide(token, APPROVE)).status).toBe(200);
+  });
+
+  it("본인인증 이름을 읽지 못하면 409 identity_not_verified(name_unreadable), 기록하지 않는다", async () => {
+    const token = await requestConsent();
+    const res = await complete(await verify(token, true, null));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatchObject({ code: "identity_not_verified", details: { reason: "name_unreadable" } });
+    expect(guardianRow().identityVerifiedAt).toBeNull();
+  });
+
   it("포트원 장애는 503 identity_verification_unavailable, 기록 없음, 로그·알림에 id·시크릿 없음", async () => {
     const token = await requestConsent();
     const id = await startedId(token);
@@ -289,7 +312,7 @@ describe("완료 검증", () => {
     expect(logs).not.toContain(id);
     expect(logs).not.toContain(token);
     // 다시 시도하면 된다(같은 id, 30분 안).
-    h.identityVerifier.setResult(id, { verified: true, referenceId: id, isAdult: true });
+    h.identityVerifier.setResult(id, { verified: true, referenceId: id, isAdult: true, nameMatches: true });
     expect((await complete(id)).status).toBe(200);
   });
 

@@ -135,6 +135,12 @@ describe("충전 1건 동의", () => {
       false,
     ],
     [
+      "이름 불일치",
+      () => vi.mocked(api.completeGuardianIdentity).mockRejectedValue(new ApiError("guardian_name_mismatch", "x", 403)),
+      "본인확인한 이름이 학생이 적은 보호자 이름과 달라요.",
+      true,
+    ],
+    [
       "장애",
       () => vi.mocked(requestIdentityVerification).mockRejectedValue(new Error("sdk")),
       "지금은 본인확인을 할 수 없어요. 잠시 후 다시 시도해 주세요.",
@@ -156,6 +162,13 @@ describe("휴대폰 복귀", () => {
     expect(screen.getByText("본인확인 결과를 확인하고 있어요")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "본인확인을 마쳤어요" })).toBeInTheDocument();
     expect(api.completeGuardianIdentity).toHaveBeenCalledTimes(1);
+  });
+
+  it("이름이 다르면 이유를 알린다", async () => {
+    vi.mocked(api.completeGuardianIdentity).mockRejectedValue(new ApiError("guardian_name_mismatch", "x", 403));
+    renderAt(`/guardian-consent/verify-return?identityVerificationId=${IDENTITY_ID}`);
+    expect(await screen.findByRole("heading", { name: "본인확인을 확인하지 못했어요" })).toBeInTheDocument();
+    expect(screen.getByText(/학생이 적은 보호자 이름과 달라요/)).toBeInTheDocument();
   });
 
   it.each([`identityVerificationId=${IDENTITY_ID}&code=FAIL`, "identityVerificationId=bad", ""])("실패·이상한 주소(%s)는 서버를 부르지 않는다", async (query) => {

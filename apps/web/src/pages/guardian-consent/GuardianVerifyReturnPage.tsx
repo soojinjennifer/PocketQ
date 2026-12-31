@@ -10,6 +10,11 @@ const COPY: Record<Exclude<IdentityReturnState, "checking">, { title: string; de
   verified: { title: "본인확인을 마쳤어요", description: "메일의 링크를 다시 열어 동의를 이어가 주세요." },
   failed: { title: "본인확인을 확인하지 못했어요", description: "메일의 링크를 다시 열어 다시 시도해 주세요." },
   notAdult: { title: "본인확인을 확인하지 못했어요", description: "만 19세 이상 보호자만 동의할 수 있어요." },
+  // Figma 없음(임시)
+  nameMismatch: {
+    title: "본인확인을 확인하지 못했어요",
+    description: "본인확인한 이름이 학생이 적은 보호자 이름과 달라요. 보호자 본인 명의로 다시 확인하거나, 학생에게 이름을 고쳐 다시 요청해 달라고 해 주세요.",
+  },
 };
 
 /**

@@ -12,7 +12,7 @@ export interface IdentityVerificationService {
   readonly available: boolean;
   /** 브라우저 SDK에 넘길 공개값(열려 있을 때만). */
   readonly publicConfig: { storeId: string; channelKey: string } | null;
-  verify(identityVerificationId: string): Promise<IdentityVerificationResult>;
+  verify(identityVerificationId: string, expectedName: string): Promise<IdentityVerificationResult>;
 }
 
 export interface IdentityVerificationConfig {
@@ -39,9 +39,9 @@ export function createIdentityVerificationService(
   return {
     available,
     publicConfig: available ? { storeId: config.storeId.trim(), channelKey: config.channelKey.trim() } : null,
-    verify(identityVerificationId) {
+    verify(identityVerificationId, expectedName) {
       if (!available) return Promise.reject(new IdentityVerificationError("disabled"));
-      return impl.verify(identityVerificationId);
+      return impl.verify(identityVerificationId, expectedName);
     },
   };
 }

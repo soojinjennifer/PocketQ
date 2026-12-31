@@ -320,7 +320,7 @@ free_access_end   = max(trial_end, open_promo_end)
 | D1 | 본인확인 수단: 포트원 V2 본인인증 + **KG이니시스 통합인증**(휴대폰 본인확인과 간편인증 모두 허용) — 결제 동의용. 만 14세 미만 가입 동의에는 아직 쓰지 않는다(법률 질문 뒤) |
 | D2 | 웹은 포트원 브라우저 SDK를 CDN으로 불러 쓴다(npm 의존성 추가 없음) |
 | D3 | 전용 복귀 라우트 + 본인인증 id 기반 완료 API(완료에 동의 토큰 불필요) |
-| D4 | 보호자 이름과 본인인증 이름을 대조하지 않는다. 개인정보는 저장하지 않는다 — 본인인증 id·확인 시각·방법만(성년 여부는 확인 때 계산만) |
+| D4 | ~~보호자 이름과 본인인증 이름을 대조하지 않는다.~~ **(2026-12-31 오너 결정으로 대체 — 본인확인서비스 취약점 점검 "입력정보 일치여부")** 본인인증 이름이 학생이 적은 보호자 이름과 같아야 한다(다르거나 읽지 못하면 기록하지 않는다). 개인정보는 저장하지 않는다 — 본인인증 id·확인 시각·방법만(성년 여부·이름 일치는 확인 때 계산만) |
 | D5 | 정책이 열린 뒤에는 본인확인 없이 받은 예전 승인 동의를 **새 결제**에 쓰지 않는다. 정기 갱신은 그대로 |
 | D6 | Basic(토스)만 연다. Apple 구매 자격은 미성년에게 계속 닫는다. ~~충전도 닫힘(§6B.8)~~ **(2026-12-25 오너 결정으로 대체)** 충전은 별도 env `MINOR_CREDIT_PURCHASE_ENABLED`로 연다(§6B.8). 유료 오픈은 충전으로 하고 Basic은 나중에 붙인다 |
 | D7 | 동의 1건당 본인인증 시작 한국 시간 하루 5회, 발급 id 유효 30분 |
@@ -329,7 +329,7 @@ free_access_end   = max(trial_end, open_promo_end)
 | D10 | 처리방침 v1.2(본인확인 위탁 추가)를 7일 전 고지한 뒤 연다 — 지금은 문서만, 법률 질문(`docs/legal/LEGAL_REVIEW_QUESTIONS_2026-12.md`) |
 | D11 | 법정대리인 관계 확인: 본인확인이 필요한 승인 요청은 `guardianRelationshipConfirmed: true`를 담아야 한다(문구는 Figma에서 정한다) |
 
-보호자 화면 4단계(본인확인이 필요할 때): 결제 조건 확인 → **보호자 본인인증**(시작 → 포트원 SDK → 완료, 만 19세 이상만) → 이름 확인 + 관계 확인 → "동의합니다". "동의하지 않습니다"는 본인인증 없이 된다. 학생이 재발송·정보 수정하거나 링크가 만료되면 본인확인을 다시 받는다.
+보호자 화면 4단계(본인확인이 필요할 때): 결제 조건 확인 → **보호자 본인인증**(시작 → 포트원 SDK → 완료, 만 19세 이상·이름 일치만) → 이름 확인 + 관계 확인 → "동의합니다". "동의하지 않습니다"는 본인인증 없이 된다. 학생이 재발송·정보 수정하거나 링크가 만료되면 본인확인을 다시 받는다.
 
 **흐름**
 
@@ -1221,7 +1221,7 @@ iOS 앱                        수풀잉 서버                            Apple
 | `GET /api/guardian-consents/:token` | 보호자 동의 화면 데이터(결제 조건, 학생 닉네임·마스킹 이메일) | 토큰 |
 | `POST /api/guardian-consents/:token/decision` | 보호자 동의/거절. (2026-12-24) 본인확인이 필요한 승인은 본인확인 완료 + `guardianRelationshipConfirmed: true`가 없으면 `403 guardian_identity_required`(D11). 거절은 본인확인 불필요(D9) | 토큰 |
 | `POST /api/guardian-consents/:token/identity-verification` | (2026-12-24) 보호자 본인인증 시작 — 서버가 `gv_` id 발급(30분, 동의 1건당 KST 하루 5회), 포트원 `storeId`·`channelKey` 반환(D3·D7·D8) | 토큰 |
-| `POST /api/guardian-identity-verifications/:identityVerificationId/complete` | (2026-12-24) 보호자 본인인증 완료 — 포트원 재조회(VERIFIED·id·채널 일치·만 19세 이상), id·시각·방법만 저장. 오류 `identity_not_verified`(409)·`guardian_not_adult`(403)·`identity_verification_expired`(410)·`identity_verification_unavailable`(503) | 본인인증 id(D3) |
+| `POST /api/guardian-identity-verifications/:identityVerificationId/complete` | (2026-12-24) 보호자 본인인증 완료 — 포트원 재조회(VERIFIED·id·채널 일치·만 19세 이상·이름 일치), id·시각·방법만 저장. 오류 `identity_not_verified`(409)·`guardian_not_adult`(403)·`guardian_name_mismatch`(403)·`identity_verification_expired`(410)·`identity_verification_unavailable`(503) | 본인인증 id(D3) |
 | `POST /api/guardian-consents/:token/revoke` | 보호자 동의 철회 → 구독 해지 예약(Apple 구독은 철회 기록 + App Store 해지 안내, §4.5). 결제 열림 게이트를 타지 않는다 — 결제가 닫혀 있어도 철회된다(2026-12-09). (2026-12-20, C2) `scope = 'credit_packs'` 철회는 구독을 건드리지 않고 그 동의의 미결제 주문만 막는다(§6B.8) | 토큰(철회용, 동의 완료 안내 메일에 포함. 승인 직후 응답에도 한 번 포함) |
 | `GET /api/billing/apple/purchase-eligibility` | Apple 구매 자격 확인(약관 시행, `apple_iap_enabled`, 다른 결제사 구독, 연령 신고·보호자 동의) 요청: `productId`·`appAccountToken`(= customer_key)·약관 버전 → `productId`, `appAccountToken` 반환 (§6A.3) | 사용자 |
 | `POST /api/billing/apple/purchase-start` | 결제 전 동의 저장(`provider = 'apple'`, 보여 준 금액·displayPrice 기록), 자격 다시 확인 | 사용자 |
@@ -1258,7 +1258,7 @@ iOS 앱                        수풀잉 서버                            Apple
 - 결제사 관련 오류 코드(2026-11-23 추가): `subscription_exists_other_provider`(409, 다른 결제사로 진행 중인 구독이 있음), `managed_by_app_store`(409, Apple 구독은 App Store에서 관리), `apple_transaction_invalid`(400, 서명·번들·상품 검증 실패), `apple_transaction_owned_by_other_user`(409), `apple_iap_disabled`(403, Apple 결제 개시 전).
 - 구독 관리 오류 코드(결제 Phase 3 추가): `subscription_not_found`(404, 관리할 토스 구독 없음), `not_cancellable`(409, incomplete·expired·refunded·기간 종료), `cancel_not_scheduled`(409), `cancel_not_undoable`(409, 관리자 해지 예약 — Phase 3-3), `period_ended`(409, 이용 기간 종료 — 해지 취소·카드 변경·재결제), `order_not_found`(404, 관리자 환불), `refund_exceeds_amount`(409), `refund_in_progress`(409), `admin_unauthorized`(401 토큰·설정 / 403 허용 목록), `internal_unavailable`(503, `CRON_SECRET` 미설정). `managed_by_app_store`는 Apple 구독의 해지·해지 취소·카드 변경에 적용한다.
 - 웹훅 오류 코드(3-2 추가): `webhook_unavailable`(503, 웹훅 서명 키 미설정), `webhook_signature_invalid`(401).
-- 보호자 본인확인 오류 코드(2026-12-24 추가, §4.5 D1~D11): `guardian_identity_required`(403, 본인확인 필요한 승인인데 미확인·관계 확인 없음 — `details.reason` `identity_not_verified`·`relationship_not_confirmed`), `identity_verification_unavailable`(503, 미성년 Basic 닫힘·포트원 장애), `identity_verification_expired`(410, 발급 30분 초과), `identity_not_verified`(409, 포트원 미완료·불일치), `guardian_not_adult`(403, 본인인증한 사람이 만 19세 미만). 하루 시작 한도는 `429 rate_limited`, 없는 본인인증 id는 `404 guardian_token_invalid`를 재사용한다.
+- 보호자 본인확인 오류 코드(2026-12-24 추가, §4.5 D1~D11): `guardian_identity_required`(403, 본인확인 필요한 승인인데 미확인·관계 확인 없음 — `details.reason` `identity_not_verified`·`relationship_not_confirmed`), `identity_verification_unavailable`(503, 미성년 Basic 닫힘·포트원 장애), `identity_verification_expired`(410, 발급 30분 초과), `identity_not_verified`(409, 포트원 미완료·불일치), `guardian_not_adult`(403, 본인인증한 사람이 만 19세 미만), `guardian_name_mismatch`(403, 2026-12-31 추가 — 본인인증 이름이 학생이 적은 보호자 이름과 다름). 하루 시작 한도는 `429 rate_limited`, 없는 본인인증 id는 `404 guardian_token_invalid`를 재사용한다.
 - 만 19세 미만 결제 정책(2026-12-20, §4.5, 약관 v1.2 제6조의8 제2항): 새 코드 없이 `403 guardian_consent_required` + `details.reason = "guardian_verification_unavailable"`(Basic 토스 start·confirm·retry, 보호자 동의 요청 POST, Apple 구매 자격·구매 시작). `checkout-preview`는 `blocker = "guardian_verification_unavailable"`, 구독 조회 `actions.requestGuardian`은 false.
 - 토스 결제 엔드포인트(`checkout/start`·`checkout/confirm`·`retry`)도 Apple 구독이 진행 중이면 `409 subscription_exists_other_provider`를 반환한다.
 - 선불 충전 규칙(2026-12-16)
