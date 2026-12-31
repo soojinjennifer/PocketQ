@@ -1060,14 +1060,14 @@ Apple 단계만 수동 실행: `curl -sS -X POST -H "Authorization: Bearer $CRON
 1. **SQL**: Supabase SQL Editor에 `supabase/migrations/20270209000000_guardian_identity.sql`을 그대로 실행한다(재실행 안전). 확인: 파일 머리의 "적용 뒤 확인" 쿼리(컬럼 6개, `billing_guardian_decide` 6인자). **API 배포보다 먼저** 적용한다(권장). 순서가 바뀌어도 새 API는 컬럼이 없으면 예전 컬럼으로 읽고(`[guardianConsentRepository] 본인확인 컬럼이 없어…` 경고 1회) 기존 보호자 흐름은 그대로지만, 본인확인 시작·완료는 SQL 적용 뒤에만 된다.
 2. **API 배포**(이 커밋). env는 아직 넣지 않아도 된다 — 지금 동작 그대로(미성년 결제 `403 guardian_verification_unavailable`, 보호자 화면 `identity.required = false`).
 3. **Render env**: `PORTONE_API_SECRET`·`PORTONE_STORE_ID`·`PORTONE_IDENTITY_CHANNEL_KEY`(위 표). 스테이징(또는 로컬)에서만 `IDENTITY_VERIFICATION_ENABLED=true`·`MINOR_BASIC_PURCHASE_ENABLED=true`로 아래 테스트를 한다.
-4. **처리방침 고지**(2026-12-25: v1.2를 따로 만들지 않고 시행 전인 v1.1에 추가, 적용일 2027-01-02): 본인확인 처리 위탁(포트원·KG이니시스 — 표기는 법률 질문 B2-추가)을 넣은 처리방침 v1.2를 **시행 7일 전에 고지**한다(D10). 고지·시행 전에는 운영에서 `MINOR_BASIC_PURCHASE_ENABLED`를 켜지 않는다(본인확인 자체도 켜지 않는다 — 보호자 정보가 업체로 넘어가기 때문).
+4. **처리방침 고지**(2026-12-25: v1.2를 따로 만들지 않고 시행 전인 v1.1에 추가, 적용일 2027-01-02): 본인확인 처리 위탁(포트원·KG이니시스 — 표기는 법률 질문 B2-추가)을 넣은 처리방침 v1.2를 **시행 7일 전에 고지**한다(D10). 고지·시행 전에는 운영에서 `MINOR_BASIC_PURCHASE_ENABLED`를 켜지 않는다(본인확인 자체도 켜지 않는다 — 보호자 정보가 업체로 넘어가기 때문). **(2026-12-31) 게시된 v1.1 5번의 "본인확인이 끝났는지와 만 19세 이상인지만 확인하고"에 이름 비교를 더해야 한다 — 이 문구를 고치기 전에는 본인확인을 켜지 않는다.**
 5. 웹(보호자 화면 본인확인 단계) 배포 뒤, 시행일에 운영 `IDENTITY_VERIFICATION_ENABLED=true`·`MINOR_BASIC_PURCHASE_ENABLED=true`.
 
 ### 스테이징 테스트 (테스트 모드 채널)
 
 1. 미성년 신고 학생으로 보호자 동의 요청 → 보호자 링크 `GET /api/guardian-consents/:token`의 `identity`가 `{ required: true, verified: false, storeId, channelKey }`인지.
-2. `POST /api/guardian-consents/:token/identity-verification` → `gv_…` id. 포트원 SDK(테스트 모드)로 본인인증 → `POST /api/guardian-identity-verifications/:id/complete`가 `200 { verified: true }`. 실패하면 응답 코드로 원인을 본다(`identity_not_verified`의 `details.reason`, `guardian_not_adult`, 503이면 로그의 `guardian_identity_*` 알림 `code`).
-3. **실 응답 모양 3가지 확인**(코드가 문서만 보고 가정 — `portoneIdentityVerifier.ts`): ① 응답의 채널 키 위치 `channel.key`, ② 생년월일 `verifiedCustomer.birthDate` 형식 `YYYY-MM-DD`, ③ 단건 조회의 `?storeId=` 쿼리 허용. 다르면 어댑터를 고친다(그 전에는 운영을 열지 않는다). 테스트 모드 응답의 생년월일이 실제와 다를 수 있으니 만 19세 미만 판정(`guardian_not_adult`)도 확인한다.
+2. `POST /api/guardian-consents/:token/identity-verification` → `gv_…` id. 포트원 SDK(테스트 모드)로 본인인증 → `POST /api/guardian-identity-verifications/:id/complete`가 `200 { verified: true }`. 실패하면 응답 코드로 원인을 본다(`identity_not_verified`의 `details.reason`, `guardian_not_adult`, `guardian_name_mismatch`, 503이면 로그의 `guardian_identity_*` 알림 `code`).
+3. **실 응답 모양 4가지 확인**(코드가 문서만 보고 가정 — `portoneIdentityVerifier.ts`): ① 응답의 채널 키 위치 `channel.key`, ② 생년월일 `verifiedCustomer.birthDate` 형식 `YYYY-MM-DD`, ③ 단건 조회의 `?storeId=` 쿼리 허용, ④ 이름 위치 `verifiedCustomer.name`(없으면 모든 본인확인이 `409 name_unreadable`로 막힌다). 다르면 어댑터를 고친다(그 전에는 운영을 열지 않는다). 테스트 모드 응답의 생년월일이 실제와 다를 수 있으니 만 19세 미만 판정(`guardian_not_adult`)도 확인한다.
 4. 관계 확인 없이 승인 → `403 guardian_identity_required`(`relationship_not_confirmed`), 넣고 승인 → 200. 학생 체크아웃 성공.
 5. DB 확인: `select identity_verification_id, identity_verified_at, identity_verification_method from guardian_consents where id = '<id>';` — 이름·전화번호·생년월일 컬럼은 없다. `consent_events`의 그 승인 행 `verification_method = 'portone_kg_inicis_unified'`, `verification_reference = gv_…`.
 

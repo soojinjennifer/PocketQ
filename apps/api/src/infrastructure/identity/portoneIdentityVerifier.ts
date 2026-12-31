@@ -1,3 +1,4 @@
+import { normalizeNameForCompare } from "../../modules/billing/maskers";
 import {
   IdentityVerificationError,
   isAdultInKst,
@@ -9,12 +10,13 @@ import {
  * 포트원(PortOne) V2 본인인증 단건 조회 어댑터(채널: KG이니시스 통합인증 — 휴대폰 본인확인·간편인증, 2026-12-24 오너 결정 D1).
  * `GET https://api.portone.io/identity-verifications/{identityVerificationId}?storeId=…`, 헤더 `Authorization: PortOne <API_SECRET>`.
  * 응답 `status`가 "VERIFIED"일 때만 확인으로 본다("READY"·"FAILED"는 미확인). `verifiedCustomer.birthDate`(YYYY-MM-DD)로 성년 여부만 계산하고
- * 이름·전화번호·CI·DI는 읽지 않는다(저장 금지).
+ * `verifiedCustomer.name`은 기대한 이름과 비교만 한다(결과에는 같은지 여부만). 전화번호·CI·DI는 읽지 않는다. 어느 것도 저장하지 않는다.
  *
- * **실제 응답으로 확인 필요(결정 필요)** — 아래 세 가지는 포트원 V2 API 문서만 보고 정했다. KG이니시스 통합인증 테스트 채널의 실 응답을 받으면 다시 맞춘다:
+ * **실제 응답으로 확인 필요(결정 필요)** — 아래 네 가지는 포트원 V2 API 문서만 보고 정했다. KG이니시스 통합인증 테스트 채널의 실 응답을 받으면 다시 맞춘다:
  *   1. 채널 키 위치 `channel.key`(본인인증 응답에 채널 정보가 이 모양으로 오는지),
  *   2. 생년월일 형식 `verifiedCustomer.birthDate` = "YYYY-MM-DD"(다른 형식이면 `isAdult`가 null — 성년 판정 불가),
- *   3. 조회 쿼리 `?storeId=…`(단건 조회에 storeId 쿼리가 필요한지/허용되는지).
+ *   3. 조회 쿼리 `?storeId=…`(단건 조회에 storeId 쿼리가 필요한지/허용되는지),
+ *   4. 이름 위치 `verifiedCustomer.name`(없으면 `nameMatches`가 null — 호출자가 거절한다).
  *
  * - 시크릿은 헤더로만 나간다. 오류 메시지·로그에 시크릿·응답 본문을 싣지 않는다.
  * - 리다이렉트를 따라가지 않는다. 타임아웃 10초. 자동 재시도 없음(조회라 호출자가 다시 불러도 안전하다).
@@ -49,7 +51,15 @@ function isAbortLike(error: unknown): boolean {
   return error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
 }
 
-const NOT_VERIFIED: IdentityVerificationResult = { verified: false, referenceId: null, isAdult: null };
+const NOT_VERIFIED: IdentityVerificationResult = { verified: false, referenceId: null, isAdult: null, nameMatches: null };
+
+/** 이름 비교: 공백·유니코드 조합 차이와 영문 대소문자를 무시한다. 응답에 이름이 없으면 null. */
+function matchesName(verifiedName: unknown, expectedName: string): boolean | null {
+  if (typeof verifiedName !== "string") return null;
+  const actual = normalizeNameForCompare(verifiedName).toUpperCase();
+  if (actual === "") return null;
+  return actual === normalizeNameForCompare(expectedName).toUpperCase();
+}
 
 export function createPortoneIdentityVerifier({
   apiSecret,
@@ -61,7 +71,7 @@ export function createPortoneIdentityVerifier({
   timeoutMs = PORTONE_TIMEOUT_MS,
 }: PortoneIdentityVerifierOptions): IdentityVerifier {
   return {
-    async verify(identityVerificationId) {
+    async verify(identityVerificationId, expectedName) {
       if (apiSecret.trim() === "" || storeId.trim() === "") throw new IdentityVerificationError("not_configured");
       if (!IDENTITY_VERIFICATION_ID_PATTERN.test(identityVerificationId)) throw new IdentityVerificationError("invalid_id");
 
@@ -105,11 +115,13 @@ export function createPortoneIdentityVerifier({
       }
 
       // 실 응답 형식 확인 필요(위 2번): "YYYY-MM-DD"가 아니면 isAdult는 null.
-      const birthDate = asRecord(body["verifiedCustomer"])?.["birthDate"];
+      const customer = asRecord(body["verifiedCustomer"]);
+      const birthDate = customer?.["birthDate"];
       return {
         verified: true,
         referenceId: identityVerificationId,
         isAdult: typeof birthDate === "string" ? isAdultInKst(birthDate, clock()) : null,
+        nameMatches: matchesName(customer?.["name"], expectedName),
       };
     },
   };

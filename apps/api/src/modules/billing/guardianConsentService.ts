@@ -123,7 +123,7 @@ export interface GuardianConsentService {
   revoke(token: string): Promise<GuardianRevokeResponse>;
   /** 보호자 본인인증 시작: 서버가 id를 발급한다(동의 토큰 = 권한). */
   startIdentity(token: string): Promise<GuardianIdentityStartResponse>;
-  /** 보호자 본인인증 완료: 포트원 재조회로 확인하고 성년만 기록한다(id = 권한, D3). */
+  /** 보호자 본인인증 완료: 포트원 재조회로 확인하고, 성년이고 이름이 요청의 보호자 이름과 같을 때만 기록한다(id = 권한, D3). */
   completeIdentity(identityVerificationId: string): Promise<GuardianIdentityCompleteResponse>;
 }
 
@@ -596,7 +596,7 @@ export function createGuardianConsentService({
 
       let result: IdentityVerificationResult;
       try {
-        result = await identity.verify(identityVerificationId);
+        result = await identity.verify(identityVerificationId, record.guardianName);
       } catch (error) {
         if (error instanceof IdentityVerificationError && isNotVerifiedKind(error)) throw IDENTITY_NOT_VERIFIED("not_found");
         // 오류 종류·상태 코드만 남긴다(응답 본문·시크릿·id 없음).
@@ -613,6 +613,11 @@ export function createGuardianConsentService({
         throw new AppError("guardian_not_adult", "만 19세 이상인 법정대리인만 동의할 수 있어요.", 403);
       }
       if (result.isAdult !== true) throw IDENTITY_NOT_VERIFIED("birth_date_unreadable");
+      // 2026-12-31 D4 개정: 본인인증한 사람이 학생이 적은 보호자여야 한다. 이름 값은 어댑터 밖으로 나오지 않는다.
+      if (result.nameMatches === false) {
+        throw new AppError("guardian_name_mismatch", "본인확인한 이름이 학생이 적은 보호자 이름과 달라요.", 403);
+      }
+      if (result.nameMatches !== true) throw IDENTITY_NOT_VERIFIED("name_unreadable");
 
       const verifiedAt = await guardianRepo.markIdentityVerified({
         id: record.id,

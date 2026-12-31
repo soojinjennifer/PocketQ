@@ -107,7 +107,7 @@ async function identified(token: string): Promise<void> {
   const started = await startIdentity(token);
   expect(started.status).toBe(200);
   const { identityVerificationId } = started.body as { identityVerificationId: string };
-  h.identityVerifier.setResult(identityVerificationId, { verified: true, referenceId: identityVerificationId, isAdult: true });
+  h.identityVerifier.setResult(identityVerificationId, { verified: true, referenceId: identityVerificationId, isAdult: true, nameMatches: true });
   expect((await completeIdentity(identityVerificationId)).status).toBe(200);
 }
 

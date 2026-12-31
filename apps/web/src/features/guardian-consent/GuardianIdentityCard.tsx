@@ -9,6 +9,8 @@ import type { GuardianIdentityState } from "./useGuardianIdentity";
 const FAILURE_COPY: Record<Extract<GuardianIdentityState, { kind: "failed" }>["reason"], string> = {
   failed: "본인확인을 마치지 못했어요. 다시 시도해 주세요.",
   notAdult: "만 19세 이상 보호자만 동의할 수 있어요.",
+  // Figma 없음(임시) — 다른 사람 명의로 인증했거나 학생이 이름을 잘못 적은 경우.
+  nameMismatch: "본인확인한 이름이 학생이 적은 보호자 이름과 달라요. 보호자 본인 명의로 다시 확인하거나, 학생에게 이름을 고쳐 다시 요청해 달라고 해 주세요.",
   unavailable: "지금은 본인확인을 할 수 없어요. 잠시 후 다시 시도해 주세요.",
   // Figma 없음(임시) — 동의 1건당 하루 5번.
   limited: "오늘은 본인확인을 더 할 수 없어요. 내일 다시 시도해 주세요.",
@@ -59,7 +61,7 @@ export function GuardianIdentityCard({ state, onStart }: GuardianIdentityCardPro
       ) : (
         <>
           <p className={`${SCREEN_DESCRIPTION_STYLE} break-keep`}>
-            동의하려면 보호자 본인확인이 필요해요. 휴대폰이나 간편인증으로 확인해요. 이름·전화번호는 저장하지 않아요.
+            동의하려면 보호자 본인확인이 필요해요. 휴대폰이나 간편인증으로 확인해요. 이름은 학생이 적은 보호자 이름과 같은지 비교만 하고, 이름·전화번호는 저장하지 않아요.
           </p>
           <InlineAlert message={failure ? FAILURE_COPY[failure] : null} />
           {canStart ? (
