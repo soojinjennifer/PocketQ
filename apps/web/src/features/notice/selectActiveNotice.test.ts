@@ -59,8 +59,8 @@ describe("TERMS_V1_2_NOTICE 상수", () => {
       settingsValue: "1월 22일 적용",
     });
     expect(TERMS_V1_2_NOTICE.banner).toEqual({
-      upcoming: "크레딧 충전 12월 30일 시작 예정 · 약관 개정은 기존 회원 1월 22일 적용",
-      effective: "크레딧 충전 12월 30일 시작 예정 · 약관 개정은 기존 회원 1월 22일 적용",
+      upcoming: "무료 이용 1월 15일까지 · 약관 개정은 기존 회원 1월 22일 적용",
+      effective: "무료 이용 1월 15일까지 · 약관 개정은 기존 회원 1월 22일 적용",
     });
     expect(TERMS_V1_2_NOTICE.links.map((link) => link.href)).toEqual([
       "/terms-v1.2-changes.html",

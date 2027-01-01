@@ -20,7 +20,7 @@ const SUBTITLE_EFFECTIVE = `크레딧 충전은 2026년 12월 30일에 시작했
 const LINES = [
   "Basic 월 27,000원과 앞으로 제공할 크레딧 충전 상품의 이용·결제 조건을 안내합니다.",
   "Basic 중도해지·미사용 환불과 미사용 유상 크레딧 환불 절차를 마련합니다. 별도 환불 수수료는 없습니다.",
-  "미성년자 결제에는 법정대리인 동의 절차를 적용하고, 2027년 1월 2일부터 보호자 본인확인을 코리아포트원과 KG이니시스에 위탁합니다.",
+  "미성년자 결제에는 법정대리인 동의 절차를 적용하고, 만 19세 미만 회원의 충전을 시작하는 날부터 보호자 본인확인을 코리아포트원과 KG이니시스에 위탁합니다.",
   "개인정보 처리 목적·보유 기간·위탁·국외 이전 내용을 구체적으로 안내합니다.",
   "2026년 12월 30일부터 '봐 주세요' 진단 결과를 저장해 오답노트로 모아 보여 드립니다.",
   "만 14세 미만 가입은 2027년 1월 15일부터 법정대리인 동의·확인 절차를 거쳐 제공할 예정입니다.",
@@ -53,12 +53,15 @@ describe("LegalNoticeDialog (Figma 595:1268)", () => {
     expect(screen.getByRole("dialog")).toHaveAccessibleDescription(`${SUBTITLE_UPCOMING} ${LINES.join(" ")}`);
   });
 
-  it("크레딧 충전 시작 예정일(12/30, 만 19세 미만 1/2)·1/22 기존 회원 적용일과 자동 청구 없음을 밝히고, 고지 확인을 '동의'로 부르지 않는다", () => {
+  it("크레딧 충전 시작일(12/30)·무료 이용 기한(1/15)·만 19세 미만 시작일 미정·1/22 기존 회원 적용일과 자동 청구 없음을 밝히고, 고지 확인을 '동의'로 부르지 않는다", () => {
     for (const active of [UPCOMING, EFFECTIVE]) {
       const { unmount } = render(<LegalNoticeDialog active={active} onAcknowledge={vi.fn()} />);
       const dialog = screen.getByRole("dialog", { name: TITLE });
-      expect(dialog).toHaveTextContent("크레딧 충전은 2026년 12월 30일에 시작할 예정입니다");
-      expect(dialog).toHaveTextContent("만 19세 미만은 2027년 1월 2일부터");
+      expect(dialog).toHaveTextContent("크레딧 충전은 2026년 12월 30일에 시작했습니다");
+      expect(dialog).toHaveTextContent("2027년 1월 15일까지는 모든 회원이 지금처럼 무료로");
+      expect(dialog).toHaveTextContent("만 19세 미만 회원의 충전은 보호자 본인확인 준비가 늦어져, 시작일이 정해지면");
+      // 시작일이 미정인데 옛 시작일(1/2)이 팝업 어디에도 남지 않는다.
+      expect(dialog).not.toHaveTextContent("1월 2일");
       expect(dialog).not.toHaveTextContent("12월 30일부터 Basic");
       expect(dialog).toHaveTextContent("2027년 1월 22일");
       expect(dialog).toHaveTextContent("자동으로 요금이 청구되지는 않습니다");
