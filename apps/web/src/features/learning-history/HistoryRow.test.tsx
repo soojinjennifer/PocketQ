@@ -1,8 +1,18 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HistoryRow } from "./HistoryRow";
 
 const CREATED_AT = new Date(2026, 6, 12, 9, 30).toISOString();
+
+// 올해가 아닌 날짜에는 연도가 붙는다 — 해가 바뀌어도 "7월 12일" 기대가 흔들리지 않게 오늘을 고정한다.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 7, 1, 12, 0));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 function renderRow(overrides: Partial<Parameters<typeof HistoryRow>[0]> = {}) {
   return render(
