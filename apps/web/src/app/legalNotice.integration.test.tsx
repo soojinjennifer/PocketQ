@@ -61,7 +61,7 @@ const { fetchCheckoutPreview } = await import("../shared/api/billingCheckout");
 const { routeConfig } = await import("./routes");
 
 const NOTICE_TITLE = "유료 서비스 출시와 약관 개정 안내";
-const BANNER_TEXT = "크레딧 충전 12월 30일 시작 예정 · 약관 개정은 기존 회원 1월 22일 적용";
+const BANNER_TEXT = "무료 이용 1월 15일까지 · 약관 개정은 기존 회원 1월 22일 적용";
 const PAYWALL_TITLE = "Basic 구독이 필요해요";
 const BILLING_MESSAGE = "무료 운영 중이에요. 12월 29일까지 무료로 이용할 수 있어요.";
 
@@ -228,7 +228,7 @@ describe("NOTICE-1 약관 개정 고지 — 통합", () => {
     await router.navigate("/mypage");
     await screen.findByText(BILLING_MESSAGE);
     expect(screen.queryByRole("dialog", { name: NOTICE_TITLE })).toBeNull();
-    expect(screen.getByText(/크레딧 충전 12월 30일 시작 예정/)).toBeInTheDocument();
+    expect(screen.getByText(/무료 이용 1월 15일까지/)).toBeInTheDocument();
   });
 
   it("노출 시작 1초 전에는 Solve 팝업·마이페이지 배너가 없다", async () => {
